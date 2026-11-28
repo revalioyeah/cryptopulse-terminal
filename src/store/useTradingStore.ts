@@ -5,6 +5,7 @@ import type {
   AutoSignalLog,
   SetupStatus,
   SpotSetup,
+  TrackedWhaleWallet,
   TradeSetup,
 } from '../types';
 
@@ -16,9 +17,11 @@ export interface TradingPersistedData {
   scannerConfig: AutoSignalConfig;
   scannerLogs: AutoSignalLog[];
   scannerCooldowns: Record<string, number>;
+  trackedWhaleWallets?: TrackedWhaleWallet[];
 }
 
 interface TradingState extends TradingPersistedData {
+  trackedWhaleWallets: TrackedWhaleWallet[];
   demoCleanedV2?: boolean;
   toggleWatchlist: (symbol: string) => boolean;
   addToWatchlistBatch: (symbols: string[]) => number;
@@ -36,6 +39,8 @@ interface TradingState extends TradingPersistedData {
   markScannerLogTelegramSent: (id: string) => void;
   clearScannerLogs: () => void;
   setSymbolCooldown: (symbol: string, timestamp: number) => void;
+  addTrackedWhaleWallet: (wallet: TrackedWhaleWallet) => boolean;
+  removeTrackedWhaleWallet: (address: string, kind: TrackedWhaleWallet['kind']) => void;
 
   hydrateTrading: (data: Partial<TradingPersistedData>) => void;
 }
@@ -77,6 +82,7 @@ export const useTradingStore = create<TradingState>()(
       scannerConfig: DEFAULT_SCANNER_CONFIG,
       scannerLogs: [],
       scannerCooldowns: {},
+      trackedWhaleWallets: [],
       demoCleanedV2: true,
 
       toggleWatchlist: (symbol) => {
@@ -176,6 +182,30 @@ export const useTradingStore = create<TradingState>()(
           scannerCooldowns: { ...state.scannerCooldowns, [symbol]: timestamp },
         })),
 
+      addTrackedWhaleWallet: (wallet) => {
+        const norm = wallet.address.trim().toLowerCase();
+        const exists = get().trackedWhaleWallets.some(
+          (w) => w.address.toLowerCase() === norm && w.kind === wallet.kind,
+        );
+        if (exists) return false;
+        set((state) => ({
+          trackedWhaleWallets: [
+            { ...wallet, address: wallet.address.trim() },
+            ...state.trackedWhaleWallets,
+          ],
+        }));
+        return true;
+      },
+
+      removeTrackedWhaleWallet: (address, kind) => {
+        const norm = address.trim().toLowerCase();
+        set((state) => ({
+          trackedWhaleWallets: state.trackedWhaleWallets.filter(
+            (w) => !(w.address.toLowerCase() === norm && w.kind === kind),
+          ),
+        }));
+      },
+
       hydrateTrading: (data) =>
         set((state) => ({
           watchlist: Array.isArray(data.watchlist) ? data.watchlist : state.watchlist,
@@ -189,6 +219,9 @@ export const useTradingStore = create<TradingState>()(
             : state.scannerConfig,
           scannerLogs: Array.isArray(data.scannerLogs) ? data.scannerLogs : state.scannerLogs,
           scannerCooldowns: data.scannerCooldowns ?? state.scannerCooldowns,
+          trackedWhaleWallets: Array.isArray(data.trackedWhaleWallets)
+            ? data.trackedWhaleWallets
+            : state.trackedWhaleWallets,
         })),
     }),
     {

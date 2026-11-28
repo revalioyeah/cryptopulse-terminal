@@ -1,5 +1,10 @@
 import { appendFileSync } from 'node:fs';
 import { fetchBinanceTickers24h } from '../src/services/adapters/binanceAdapter';
+import {
+  computeHyperliquidConsensus,
+  fetchHyperliquidWhaleSnapshots,
+} from '../src/services/adapters/hyperliquidWhaleAdapter';
+import { fetchOnChainSpotWhaleAccumulations } from '../src/services/adapters/onChainSpotWhaleAdapter';
 import { sendTelegramHtmlMessage } from '../src/services/adapters/telegramAdapter';
 import { runFuturesProScan, runSpot100FunnelScan } from '../src/services/scannerEngine';
 import type {
@@ -10,12 +15,14 @@ import type {
   PriceAlert,
   SpotFunnelReport,
   SpotSetup,
+  TrackedWhaleWallet,
   TradeSetup,
 } from '../src/types';
-import { formatPrice } from '../src/utils/format';
+import { formatCompactUsd, formatPrice } from '../src/utils/format';
 import {
   formatAutoScannerTelegram,
   formatPriceAlertTelegram,
+  formatSpotWhaleAccumulationTelegram,
 } from '../src/utils/telegramFormatters';
 
 const GIST_API_BASE = 'https://api.github.com/gists';
@@ -33,6 +40,7 @@ interface GistStateFile {
     scannerConfig: Partial<AutoSignalConfig>;
     scannerLogs: Array<Record<string, unknown>>;
     scannerCooldowns: Record<string, number>;
+    trackedWhaleWallets?: TrackedWhaleWallet[];
   };
   portfolio: Record<string, unknown>;
   settings: {
@@ -455,13 +463,60 @@ export async function main(): Promise<void> {
     }
   }
 
-  const totalSentCount = futuresSentCount + spotSentCount;
+  // 4C) On-Chain Spot Whale Accumulation (>= $350K within 24h) + Hyperliquid Whale Consensus
+  let spotWhalesSentCount = 0;
+  const [spotWhaleEvents, hlSnapshots] = await Promise.all([
+    fetchOnChainSpotWhaleAccumulations(coinsMap, 150_000, true).catch(() => []),
+    fetchHyperliquidWhaleSnapshots(cloudGist?.state.trading.trackedWhaleWallets ?? []).catch(() => []),
+  ]);
+  const hlConsensus = computeHyperliquidConsensus(hlSnapshots);
+
+  const recentSpotAccumulations = spotWhaleEvents.filter(
+    (ev) =>
+      ev.flow === 'ACCUMULATION' &&
+      ev.amountUsd >= 350_000 &&
+      Date.now() - ev.timestamp <= 24 * 3600 * 1000,
+  );
+
+  for (const ev of recentSpotAccumulations.slice(0, 3)) {
+    const dedupeKey = `WHALE_SPOT:${ev.txHash}`;
+    if (rawCooldowns[dedupeKey]) continue;
+
+    if (telegramReady && !dryRun) {
+      const res = await sendTelegramHtmlMessage(
+        { botToken, chatId },
+        formatSpotWhaleAccumulationTelegram(ev),
+      );
+      if (res.ok) spotWhalesSentCount += 1;
+      console.log(
+        `[Telegram Spot Whale] ${ev.baseAsset} ${formatCompactUsd(ev.amountUsd)} via ${ev.exchangeLabel}: ${res.ok ? 'SENT' : `FAILED (${res.message})`}`,
+      );
+    } else {
+      console.log(
+        `[DryRun/NoTelegram Spot Whale] ${ev.baseAsset} ${formatCompactUsd(ev.amountUsd)} via ${ev.exchangeLabel} -> ${ev.whaleAddress}`,
+      );
+    }
+
+    if (cloudGist) {
+      cloudGist.state.trading.scannerCooldowns = {
+        ...(cloudGist.state.trading.scannerCooldowns ?? {}),
+        [dedupeKey]: Date.now(),
+      };
+      gistDirty = true;
+    }
+  }
+
+  console.log(
+    `[Whale Intel] On-Chain Spot Events (>= $150K): ${spotWhaleEvents.length} (Fresh >= $350K Acc: ${recentSpotAccumulations.length}) | Hyperliquid Whales Active: ${hlSnapshots.length}`,
+  );
+
+  const totalSentCount = futuresSentCount + spotSentCount + spotWhalesSentCount;
 
   // Optional manual test digest when user runs workflow manually with force_summary=true
   if (forceSummary && totalSentCount === 0 && telegramReady && !dryRun) {
     const btcPrice = coinsMap.BTCUSDT?.price ?? 0;
     const digestLines: string[] = [
-      '<b>🛰️ CryptoPulse Cloud Scanner 24/7 — Laporan Test (Futures + Spot)</b>',
+      '<b>🛰️ CryptoPulse Cloud Scanner 24/7 — Laporan Test (Futures + Spot + Whale)</b>',
       '────────────────────',
       `BTC Live: <code>${formatPrice(btcPrice)}</code> · Mode: <b>${effectiveMode}</b>`,
     ];
@@ -477,7 +532,7 @@ export async function main(): Promise<void> {
 
       digestLines.push(
         '',
-        `<b>⚡ Futures Pro 6-Layer (${futuresReport.htfTimeframe.toUpperCase()} BTC: ${futuresReport.btcHtfTrend})</b>`,
+        `<b>⚡ Futures Pro 8-Layer (${futuresReport.htfTimeframe.toUpperCase()} BTC: ${futuresReport.btcHtfTrend})</b>`,
         `Pair Dipindai: <code>${futuresReport.universeCount}</code> (Evaluasi: ${futuresReport.evaluatedCount}) · Lolos: <code>${futuresSignalsCount}</code>`,
         topAudits || '• Tidak ada kandidat lolos filter likuiditas.',
       );
@@ -501,10 +556,21 @@ export async function main(): Promise<void> {
       );
     }
 
+    if (hlConsensus.length > 0) {
+      const hlTop = hlConsensus
+        .slice(0, 3)
+        .map(
+          (h) =>
+            `• <b>${h.coin}</b>: ${h.dominantSide} <code>${h.dominancePct}%</code> (L ${formatCompactUsd(h.longUsd)} / S ${formatCompactUsd(h.shortUsd)})`,
+        )
+        .join('\n');
+      digestLines.push('', '<b>🐋 Konsensus Top Whale Hyperliquid</b>', hlTop);
+    }
+
     digestLines.push(
       '',
       `Price Alerts Terpicu: <code>${alertsTriggeredCount}</code>`,
-      '<i>Bot 24/7 aktif otomatis tiap 30 menit — memindai Futures Pro 6-Layer & Spot 100-Coin Funnel sekaligus.</i>',
+      '<i>Bot 24/7 aktif otomatis tiap 30 menit — memindai Futures Pro 8-Layer, Spot 100-Coin Funnel, & On-Chain Whale sekaligus.</i>',
     );
 
     const res = await sendTelegramHtmlMessage({ botToken, chatId }, digestLines.join('\n'));
@@ -522,7 +588,7 @@ export async function main(): Promise<void> {
   const summaryParts: string[] = [
     `## ⚡ CryptoPulse 24/7 Cloud Auto-Scanner Report`,
     `- **UTC:** \`${new Date().toISOString()}\` (${elapsedSec}s) | **Mode:** \`${effectiveMode}\``,
-    `- **BTC Live:** \`${formatPrice(coinsMap.BTCUSDT?.price ?? 0)}\` | **Price Alerts Triggered:** **${alertsTriggeredCount}**`,
+    `- **BTC Live:** \`${formatPrice(coinsMap.BTCUSDT?.price ?? 0)}\` | **Price Alerts Triggered:** **${alertsTriggeredCount}** | **Spot Whale Alerts:** **${spotWhalesSentCount}**`,
   ];
 
   if (futuresReport) {
@@ -561,6 +627,42 @@ export async function main(): Promise<void> {
       '| Coin | Rank | RS 7D vs BTC | MCap/FDV | 1D / 4H | Skor | Status |',
       '| :--- | :---: | :---: | :---: | :---: | :---: | :--- |',
       spotRows,
+    );
+  }
+
+  if (hlConsensus.length > 0) {
+    const hlRows = hlConsensus
+      .slice(0, 6)
+      .map(
+        (h) =>
+          `| **${h.coin}** | ${h.dominantSide} (${h.dominancePct}%) | ${formatCompactUsd(h.longUsd)} (${h.longCount}) | ${formatCompactUsd(h.shortUsd)} (${h.shortCount}) |`,
+      )
+      .join('\n');
+
+    summaryParts.push(
+      '',
+      `### Hyperliquid Top Whale Smart-Money Consensus (${hlSnapshots.length} Wallets)`,
+      '| Coin | Dominasi | Total LONG | Total SHORT |',
+      '| :--- | :---: | :---: | :---: |',
+      hlRows,
+    );
+  }
+
+  if (spotWhaleEvents.length > 0) {
+    const swRows = spotWhaleEvents
+      .slice(0, 8)
+      .map(
+        (ev) =>
+          `| **${ev.baseAsset}** | ${ev.flow === 'ACCUMULATION' ? '🟢 Akumulasi' : '🔴 Deposit'} | ${formatCompactUsd(ev.amountUsd)} | ${ev.exchangeLabel} | \`${ev.whaleAddress.slice(0, 10)}...\` | ${formatPrice(ev.estimatedPriceLow)}-${formatPrice(ev.estimatedPriceHigh)} |`,
+      )
+      .join('\n');
+
+    summaryParts.push(
+      '',
+      `### On-Chain Spot Whale Flows (Ethereum ERC-20)`,
+      '| Token | Arus | Nilai USD | Bursa | Dompet Whale | Est. Area Beli |',
+      '| :--- | :---: | :---: | :---: | :---: | :---: |',
+      swRows,
     );
   }
 

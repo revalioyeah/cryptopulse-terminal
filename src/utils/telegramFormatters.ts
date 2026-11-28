@@ -1,5 +1,11 @@
-import type { AutoSignalLog, PriceAlert, SpotSetup, TradeSetup } from '../types';
-import { formatPercent, formatPrice, formatUsd } from './format';
+import type {
+  AutoSignalLog,
+  OnChainSpotWhaleEvent,
+  PriceAlert,
+  SpotSetup,
+  TradeSetup,
+} from '../types';
+import { formatCompactUsd, formatPercent, formatPrice, formatUsd } from './format';
 
 function escapeHtml(text: string): string {
   return text
@@ -153,4 +159,28 @@ export function formatPriceAlertTelegram(alert: PriceAlert, livePrice: number): 
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * 5. Formatter HTML khusus Akumulasi Spot On-Chain Bandar/Whale (mirip format alert institusi)
+ */
+export function formatSpotWhaleAccumulationTelegram(ev: OnChainSpotWhaleEvent): string {
+  const isAcc = ev.flow === 'ACCUMULATION';
+  const header = isAcc ? '🟡 <b>IMPORTANT — WHALE SPOT ACCUMULATION</b>' : '🔴 <b>WHALE EXCHANGE DEPOSIT (WASPADA JUAL)</b>';
+  const actionLine = isAcc
+    ? `Whale mengakumulasi <b>${escapeHtml(formatCompactUsd(ev.amountUsd))} $${escapeHtml(ev.baseAsset)}</b> melalui <b>${escapeHtml(ev.exchangeLabel)}</b>`
+    : `Whale mendepositkan <b>${escapeHtml(formatCompactUsd(ev.amountUsd))} $${escapeHtml(ev.baseAsset)}</b> ke <b>${escapeHtml(ev.exchangeLabel)}</b>`;
+  const priceLine = `Estimasi harga beli: <code>${formatPrice(ev.estimatedPriceLow)} - ${formatPrice(ev.estimatedPriceHigh)}</code> (Live: <code>${formatPrice(ev.livePrice)}</code> · ${ev.vsLivePercent >= 0 ? '+' : ''}${ev.vsLivePercent}%)`;
+
+  return [
+    header,
+    '',
+    `💰 <b>${escapeHtml(ev.tokenName)} ($${escapeHtml(ev.baseAsset)})</b>`,
+    actionLine,
+    '',
+    `Address: <code>${escapeHtml(ev.whaleAddress)}</code>`,
+    priceLine,
+    `🕒 ${new Date(ev.timestamp).toLocaleString('id-ID')}`,
+    `<a href="${ev.arkhamAddressUrl}">Cek Entity di Arkham</a> · <a href="${ev.etherscanTxUrl}">Etherscan Tx</a>`,
+  ].join('\n');
 }

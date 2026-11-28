@@ -17,6 +17,87 @@ export interface WhaleTx {
   source: 'Binance Live' | 'Fallback';
 }
 
+export interface TrackedWhaleWallet {
+  address: string;
+  label: string;
+  kind: 'HYPERLIQUID' | 'SPOT_ERC20';
+  addedAt: number;
+}
+
+export interface OnChainSpotWhaleEvent {
+  id: string;
+  flow: 'ACCUMULATION' | 'DISTRIBUTION';
+  exchangeLabel: string;
+  baseAsset: string;
+  symbol: string; // e.g., 'ZROUSDT'
+  tokenName: string;
+  amount: number;
+  amountUsd: number;
+  whaleAddress: string;
+  estimatedPriceLow: number;
+  estimatedPriceHigh: number;
+  livePrice: number;
+  vsLivePercent: number; // negative = live price is cheaper than whale's buy range
+  timestamp: number;
+  txHash: string;
+  arkhamAddressUrl: string;
+  etherscanTxUrl: string;
+}
+
+export interface HyperliquidWhalePosition {
+  coin: string;
+  symbol: string; // e.g., 'BTCUSDT'
+  direction: 'LONG' | 'SHORT';
+  size: number;
+  positionValueUsd: number;
+  entryPx: number;
+  leverage: number;
+  liquidationPx: number | null;
+  unrealizedPnl: number;
+  returnOnEquityPct: number;
+}
+
+export interface HyperliquidOpenOrder {
+  coin: string;
+  side: 'BUY' | 'SELL';
+  limitPx: number;
+  size: number;
+  notionalUsd: number;
+  timestamp: number;
+}
+
+export interface HyperliquidFill {
+  coin: string;
+  side: 'BUY' | 'SELL';
+  dir: string;
+  price: number;
+  size: number;
+  notionalUsd: number;
+  closedPnl: number;
+  timestamp: number;
+}
+
+export interface HyperliquidWhaleSnapshot {
+  address: string;
+  label: string;
+  isCustom?: boolean;
+  accountValueUsd: number;
+  totalNotionalUsd: number;
+  totalUnrealizedPnl: number;
+  positions: HyperliquidWhalePosition[];
+}
+
+export interface HyperliquidConsensusRow {
+  coin: string;
+  symbol: string;
+  longUsd: number;
+  shortUsd: number;
+  longCount: number;
+  shortCount: number;
+  dominantSide: 'LONG' | 'SHORT';
+  dominancePct: number;
+}
+
 export type AlertCondition = 'ABOVE' | 'BELOW';
 
 export interface PriceAlert {

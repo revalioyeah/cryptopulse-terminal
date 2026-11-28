@@ -7,6 +7,8 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Sparkles,
+  Users,
   Waves,
 } from 'lucide-react';
 import type { WhaleTxType } from '../types';
@@ -14,7 +16,10 @@ import { useWhaleStream } from '../hooks/useWhaleStream';
 import { MONITORED_WHALE_PAIRS } from '../services/adapters/whaleAdapter';
 import { useAppStore } from '../store/useAppStore';
 import { formatCompactUsd, formatPrice, formatQty, formatShortTime } from '../utils/format';
+import { HyperliquidWhalePanel } from '../components/whale/HyperliquidWhalePanel';
+import { SpotAccumulationPanel } from '../components/whale/SpotAccumulationPanel';
 
+type WhaleSubTab = 'SPOT_ONCHAIN' | 'HYPERLIQUID' | 'BINANCE_TAPE';
 type MinUsdFilter = 25_000 | 50_000 | 100_000 | 250_000 | 500_000;
 
 const MIN_FILTERS: Array<{ value: MinUsdFilter; label: string }> = [
@@ -35,6 +40,7 @@ export function WhaleActivityPage() {
   const { transactions, loading, streamStatus, paused, refreshSnapshot, togglePause } = useWhaleStream();
   const openAnalysis = useAppStore((s) => s.openAnalysis);
 
+  const [subTab, setSubTab] = useState<WhaleSubTab>('SPOT_ONCHAIN');
   const [minUsd, setMinUsd] = useState<MinUsdFilter>(25_000);
   const [typeFilter, setTypeFilter] = useState<WhaleTxType | 'ALL'>('ALL');
 
@@ -101,46 +107,98 @@ export function WhaleActivityPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
-              Whale Orderflow Tracker
+              Whale & Smart-Money Intelligence
             </h1>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#00C087]/15 px-2 py-0.5 text-[10px] font-bold text-[#00C087]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#00C087]" />
-              BINANCE AGGTRADE LIVE
+              100% LIVE ON-CHAIN & EXCHANGE
             </span>
           </div>
           <p className="mt-0.5 text-xs text-[#848E9C]">
-            Eksekusi block order besar real-time (≥$25K) langsung dari tape {MONITORED_WHALE_PAIRS.length} pair utama Binance Spot — 100% data aktual tanpa simulasi.
+            Lacak akumulasi Spot bandar on-chain (Coinbase Prime/Binance/OKX/Bybit), posisi Futures Top Whale Hyperliquid, & tape block order Binance.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void refreshSnapshot()}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3.5 text-xs font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/60 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-[#F0B90B]' : ''}`} />
-            <span>Muat Ulang</span>
-          </button>
+        {subTab === 'BINANCE_TAPE' && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void refreshSnapshot()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3.5 text-xs font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/60 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-[#F0B90B]' : ''}`} />
+              <span>Muat Ulang</span>
+            </button>
 
-          <button
-            id="btn-whale-pause"
-            type="button"
-            onClick={togglePause}
-            className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition ${
-              paused
-                ? 'bg-[#00C087] text-[#0B0E11] hover:bg-[#00C087]/90'
-                : 'border border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B] hover:bg-[#F0B90B]/25'
-            }`}
-          >
-            {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-            <span>{paused ? 'Lanjutkan Stream' : 'Jeda Stream'}</span>
-          </button>
-        </div>
+            <button
+              id="btn-whale-pause"
+              type="button"
+              onClick={togglePause}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition ${
+                paused
+                  ? 'bg-[#00C087] text-[#0B0E11] hover:bg-[#00C087]/90'
+                  : 'border border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B] hover:bg-[#F0B90B]/25'
+              }`}
+            >
+              {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+              <span>{paused ? 'Lanjutkan Stream' : 'Jeda Stream'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Live Tape Flow Summary Strip */}
+      {/* 3-Mode Whale Intelligence Switcher */}
+      <div className="grid grid-cols-1 gap-1.5 rounded-2xl border border-[#2B3139] bg-[#0B0E11] p-1.5 sm:grid-cols-3">
+        <button
+          id="btn-whale-tab-spot"
+          type="button"
+          onClick={() => setSubTab('SPOT_ONCHAIN')}
+          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+            subTab === 'SPOT_ONCHAIN'
+              ? 'bg-[#F0B90B] text-[#0B0E11]'
+              : 'text-[#848E9C] hover:bg-[#161A1E] hover:text-[#EAECEF]'
+          }`}
+        >
+          <Sparkles className="h-4 w-4" />
+          <span>Spot Bandar On-Chain</span>
+        </button>
+
+        <button
+          id="btn-whale-tab-hl"
+          type="button"
+          onClick={() => setSubTab('HYPERLIQUID')}
+          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+            subTab === 'HYPERLIQUID'
+              ? 'bg-[#F0B90B] text-[#0B0E11]'
+              : 'text-[#848E9C] hover:bg-[#161A1E] hover:text-[#EAECEF]'
+          }`}
+        >
+          <Users className="h-4 w-4" />
+          <span>Hyperliquid Whales (Futures)</span>
+        </button>
+
+        <button
+          id="btn-whale-tab-tape"
+          type="button"
+          onClick={() => setSubTab('BINANCE_TAPE')}
+          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+            subTab === 'BINANCE_TAPE'
+              ? 'bg-[#F0B90B] text-[#0B0E11]'
+              : 'text-[#848E9C] hover:bg-[#161A1E] hover:text-[#EAECEF]'
+          }`}
+        >
+          <Waves className="h-4 w-4" />
+          <span>Binance Tape Live ({MONITORED_WHALE_PAIRS.length} Pair)</span>
+        </button>
+      </div>
+
+      {subTab === 'SPOT_ONCHAIN' && <SpotAccumulationPanel />}
+      {subTab === 'HYPERLIQUID' && <HyperliquidWhalePanel />}
+
+      {subTab === 'BINANCE_TAPE' && (
+        <>
+          {/* Live Tape Flow Summary Strip */}
       <section className="cp-card p-4">
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
@@ -457,6 +515,8 @@ export function WhaleActivityPage() {
           )}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }
