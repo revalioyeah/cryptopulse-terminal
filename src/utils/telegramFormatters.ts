@@ -134,6 +134,7 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
     entryBlock,
     log.stopLoss ? `Stop Loss (Invalidasi POI): <code>${formatPrice(log.stopLoss)}</code>` : '',
     log.takeProfit ? `Target TP2 Utama: <code>${formatPrice(log.takeProfit)}</code>` : '',
+    log.whaleNote ? `Konfluensi Whale: <b>${escapeHtml(log.whaleNote)}</b>` : '',
     metricsLine,
     reasonsBlock,
     `Ringkasan: <i>${escapeHtml(log.summary)}</i>`,

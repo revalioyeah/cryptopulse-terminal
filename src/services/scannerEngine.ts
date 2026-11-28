@@ -20,6 +20,11 @@ import {
   fetchBulkPerpMetricsMap,
   fetchDerivativesSnapshot,
 } from './adapters/derivativesAdapter';
+import {
+  computeHyperliquidConsensus,
+  fetchHyperliquidWhaleSnapshots,
+} from './adapters/hyperliquidWhaleAdapter';
+import { fetchOnChainSpotWhaleAccumulations } from './adapters/onChainSpotWhaleAdapter';
 import { runBacktest } from './backtestEngine';
 import {
   buildTechnicalSummary,
@@ -38,7 +43,7 @@ import {
 } from './indicators';
 import { buildSmartFuturesLevels } from './setupAdvisor';
 import { evaluateSpotQuality, generateSpotDcaPlan } from './spotScoring';
-import { generateId } from '../utils/format';
+import { formatCompactUsd, generateId } from '../utils/format';
 import { calculateFuturesRisk } from '../utils/riskCalc';
 
 const GRADE_RANK: Record<BacktestGrade, number> = {
@@ -564,12 +569,16 @@ export async function runFuturesProScan(
 
   const rankedCandidates = Array.from(candidateMap.values()).slice(0, 24);
 
-  // Stage 2: Parallel fetch BTC HTF Trend + Bulk Perpetual Funding/OI Map + Calendar/Unlock Events
-  onProgress?.(`Cek HTF BTC (${htfTimeframe.toUpperCase()}) & Funding Rate Perpetual...`, 16);
-  const [{ candles: btcHtfRaw }, bulkPerpMap] = await Promise.all([
+  // Stage 2: Parallel fetch BTC HTF Trend + Bulk Perpetual Funding/OI Map + Hyperliquid Whale Consensus
+  onProgress?.(`Cek HTF BTC (${htfTimeframe.toUpperCase()}), Funding & Konsensus Whale HL...`, 16);
+  const [{ candles: btcHtfRaw }, bulkPerpMap, hlSnaps] = await Promise.all([
     fetchBinanceKlines('BTCUSDT', htfTimeframe, 120, btcCoin?.price),
     fetchBulkPerpMetricsMap(),
+    fetchHyperliquidWhaleSnapshots().catch(() => []),
   ]);
+  const hlConsensusMap = new Map(
+    computeHyperliquidConsensus(hlSnaps).map((row) => [row.symbol, row]),
+  );
   const btcHtfClosed = btcHtfRaw.length > 2 ? btcHtfRaw.slice(0, -1) : btcHtfRaw;
   const btcHtfTrend = evaluateSingleTimeframeTrend(btcHtfClosed, htfTimeframe).trend;
 
@@ -767,6 +776,23 @@ export async function runFuturesProScan(
         extraReasons.push(`OOS Robust (PF ${bt.oos.outOfSampleProfitFactor})`);
       }
 
+      // Hyperliquid Whale Consensus Confluence (+5 bonus if aligned >=70% & >=$5M, -4 penalty if conflicting)
+      let whaleAligned: 'ALIGNED' | 'CONFLICT' | undefined;
+      let whaleNote: string | undefined;
+      const hlRow = hlConsensusMap.get(coin.symbol);
+      if (hlRow && hlRow.longUsd + hlRow.shortUsd >= 5_000_000 && hlRow.dominancePct >= 70) {
+        if (hlRow.dominantSide === chosenDir) {
+          whaleAligned = 'ALIGNED';
+          whaleNote = `🐋 Searah Whale HL (${hlRow.dominantSide} ${hlRow.dominancePct}%)`;
+          adjustedScore = Math.min(100, adjustedScore + 5);
+          extraReasons.push(whaleNote);
+        } else {
+          whaleAligned = 'CONFLICT';
+          whaleNote = `⚠️ Lawan Whale HL (${hlRow.dominantSide} ${hlRow.dominancePct}%)`;
+          adjustedScore = Math.max(0, adjustedScore - 4);
+        }
+      }
+
       if (!rejectReason) {
         try {
           const deriv = await fetchDerivativesSnapshot(coin);
@@ -839,6 +865,8 @@ export async function runFuturesProScan(
         openInterestChange24h,
         rsVsBtc24h,
         atrPercent: chosenEval.atrPercent,
+        whaleAligned,
+        whaleNote,
         reasons: mergedReasons,
         rejectReason,
       };
@@ -874,7 +902,8 @@ export async function runFuturesProScan(
         openInterestChange24h !== undefined
           ? ` | OI ${openInterestChange24h >= 0 ? '+' : ''}${openInterestChange24h.toFixed(1)}%`
           : '';
-      const summary = `Limit ${smartPoi.poiLabel} (${smartPoi.poiDistancePercent >= 0 ? '+' : ''}${smartPoi.poiDistancePercent}%) | Skor ${adjustedScore} · BT ${chosenDir} ${bt.grade} (PF ${bt.profitFactor}, ${bt.totalTrades}t)${fundingTag}${oiTag} | RS ${rsVsBtc24h >= 0 ? '+' : ''}${rsVsBtc24h}% vs BTC`;
+      const whaleTag = whaleNote ? ` | ${whaleNote}` : '';
+      const summary = `Limit ${smartPoi.poiLabel} (${smartPoi.poiDistancePercent >= 0 ? '+' : ''}${smartPoi.poiDistancePercent}%) | Skor ${adjustedScore} · BT ${chosenDir} ${bt.grade} (PF ${bt.profitFactor}, ${bt.totalTrades}t)${fundingTag}${oiTag}${whaleTag} | RS ${rsVsBtc24h >= 0 ? '+' : ''}${rsVsBtc24h}% vs BTC`;
 
       const log: AutoSignalLog = {
         id: generateId('sig'),
@@ -898,6 +927,8 @@ export async function runFuturesProScan(
         openInterestChange24h,
         rsVsBtc24h,
         atrPercent: chosenEval.atrPercent,
+        whaleAligned,
+        whaleNote,
         reasons: mergedReasons,
         scoreOrGrade: `Skor ${adjustedScore} · BT ${bt.grade}`,
         summary,
@@ -1015,11 +1046,17 @@ export async function runSpot100FunnelScan(
   const now = Date.now();
   const cooldownMs = config.cooldownSeconds * 1000;
 
-  onProgress?.('Mengambil data Top 100 Market Cap & Tokenomics...', 12);
-  const { records: top100, isFallback: isTokenomicsFallback } = await fetchTop100Tokenomics(
-    coins,
-    forceRefreshTokenomics,
-  );
+  onProgress?.('Mengambil data Top 100 Market Cap, Tokenomics & Arus Bandar On-Chain...', 12);
+  const [{ records: top100, isFallback: isTokenomicsFallback }, spotWhaleEvents] = await Promise.all([
+    fetchTop100Tokenomics(coins, forceRefreshTokenomics),
+    fetchOnChainSpotWhaleAccumulations(coinsMap, 100_000, false).catch(() => []),
+  ]);
+
+  const spotWhaleAccBySym = new Map<string, number>();
+  for (const ev of spotWhaleEvents) {
+    if (ev.flow !== 'ACCUMULATION') continue;
+    spotWhaleAccBySym.set(ev.symbol, (spotWhaleAccBySym.get(ev.symbol) ?? 0) + ev.amountUsd);
+  }
 
   // BTC benchmark performance across 24h, 7d, 30d
   const btcRec = top100.find((r) => r.symbol === 'BTCUSDT');
@@ -1279,13 +1316,20 @@ export async function runSpot100FunnelScan(
       ? evaluateSpotQuality(liveCoin, d1Closed)
       : { totalScore: 68, tier: 'Growth' as const, verdict: '', pillars: [] };
 
+    const whaleAccUsd = spotWhaleAccBySym.get(cand.symbol) ?? 0;
+    const whaleBonus = whaleAccUsd >= 150_000 ? 4 : 0;
+    if (whaleAccUsd >= 150_000) {
+      cand.whaleAccumulationUsd = whaleAccUsd;
+    }
+
     const finalScore = Math.min(
       100,
       Math.round(
         cand.outperformanceScore * 0.25 +
           cand.tokenomicsScore * 0.25 +
           trendScore * 0.3 +
-          spotQuality.totalScore * 0.2,
+          spotQuality.totalScore * 0.2 +
+          whaleBonus,
       ),
     );
     cand.finalScore = finalScore;
@@ -1311,6 +1355,9 @@ export async function runSpot100FunnelScan(
       : `1D ${mtf1d.trend} · 4H ${mtf4h.trend} · RSI ${cand.rsi1d}`;
 
     const highlights = [
+      ...(whaleAccUsd >= 150_000
+        ? [`💰 Bandar Akumulasi +${formatCompactUsd(whaleAccUsd)} On-Chain`]
+        : []),
       `Outperform BTC 7D ${cand.rsVsBtc7d >= 0 ? '+' : ''}${cand.rsVsBtc7d}%`,
       `Float ${Math.round(cand.mcapFdvRatio * 100)}% MCap/FDV`,
       trendTag,

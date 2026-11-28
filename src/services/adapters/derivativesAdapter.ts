@@ -358,14 +358,24 @@ async function fetchFromHyperliquid(coin: Coin): Promise<DerivativesSnapshot | n
  * 4) Explicit transparent "Spot Only" marker when token has no perpetual market.
  */
 export async function fetchDerivativesSnapshot(coin: Coin): Promise<DerivativesSnapshot> {
-  const gate = await fetchFromGatePerp(coin);
-  if (gate) return gate;
+  const [gate, bitget, hl] = await Promise.all([
+    fetchFromGatePerp(coin),
+    fetchFromBitgetPerp(coin),
+    fetchFromHyperliquid(coin),
+  ]);
 
-  const bitget = await fetchFromBitgetPerp(coin);
-  if (bitget) return bitget;
+  const multiExchangeFunding: NonNullable<DerivativesSnapshot['multiExchangeFunding']> = [];
+  if (gate) multiExchangeFunding.push({ exchange: 'Gate.io', fundingRate8h: gate.fundingRate8h });
+  if (bitget) multiExchangeFunding.push({ exchange: 'Bitget', fundingRate8h: bitget.fundingRate8h });
+  if (hl) multiExchangeFunding.push({ exchange: 'Hyperliquid', fundingRate8h: hl.fundingRate8h });
 
-  const hl = await fetchFromHyperliquid(coin);
-  if (hl) return hl;
+  const primary = gate ?? bitget ?? hl;
+  if (primary) {
+    return {
+      ...primary,
+      multiExchangeFunding,
+    };
+  }
 
   return {
     symbol: coin.symbol,
@@ -379,6 +389,7 @@ export async function fetchDerivativesSnapshot(coin: Coin): Promise<DerivativesS
     longShortAvailable: false,
     oiChangeAvailable: false,
     isMock: true,
+    multiExchangeFunding: [],
   };
 }
 

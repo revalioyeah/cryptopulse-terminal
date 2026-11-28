@@ -24,10 +24,12 @@ import {
 } from '../utils/format';
 import { AllocationDonutChart } from '../components/portfolio/AllocationDonutChart';
 import { EditHoldingModal } from '../components/portfolio/EditHoldingModal';
+import { PnlCalendarAndRiskCard } from '../components/portfolio/PnlCalendarAndRiskCard';
 import { PortfolioPerfChart } from '../components/portfolio/PortfolioPerfChart';
 import { PartialSellModal } from '../components/portfolio/PartialSellModal';
 import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
 import { Modal } from '../components/ui/Modal';
+import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 
 const ALLOC_COLORS = ['#F0B90B', '#00C087', '#38BDF8', '#FB923C', '#EC4899', '#94A3B8'];
 
@@ -305,6 +307,8 @@ export function PortfolioPage() {
         </button>
       </div>
 
+      <SimpleGuideBanner tab="portfolio" />
+
       {/* KPI Strip */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="cp-card p-4">
@@ -417,6 +421,14 @@ export function PortfolioPage() {
           </div>
         </div>
       </div>
+
+      {/* Monthly PnL Calendar, Sector/Risk Concentration Alerts & 1-Click CSV Export */}
+      <PnlCalendarAndRiskCard
+        holdings={holdings}
+        coinsMap={coinsMap}
+        totalPortfolioUsdt={metrics.totalPortfolioUsdt}
+        activityLogs={activityLogs}
+      />
 
       {/* Manajemen Kas USDT + Form Pembelian / DCA */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">

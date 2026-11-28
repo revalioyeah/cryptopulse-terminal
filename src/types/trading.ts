@@ -257,6 +257,8 @@ export interface AutoSignalLog {
   openInterestChange24h?: number;
   rsVsBtc24h?: number;
   atrPercent?: number;
+  whaleAligned?: 'ALIGNED' | 'CONFLICT';
+  whaleNote?: string;
   mcapFdvPercent?: number;
   rsVsBtc7d?: number;
   reasons?: string[];
@@ -290,6 +292,8 @@ export interface FuturesScanCandidateAudit {
   openInterestChange24h?: number;
   rsVsBtc24h?: number;
   atrPercent?: number;
+  whaleAligned?: 'ALIGNED' | 'CONFLICT';
+  whaleNote?: string;
   reasons: string[];
   rejectReason?: string;
 }
@@ -354,6 +358,7 @@ export interface SpotFunnelCandidate {
   tp2?: number;
   tp3?: number;
   sellPercentAtTp2?: number;
+  whaleAccumulationUsd?: number;
   stageReached: SpotFunnelStage;
   rejectReason?: string;
   highlights: string[];
@@ -373,6 +378,11 @@ export interface SpotFunnelReport {
   candidates: SpotFunnelCandidate[];
 }
 
+export interface MultiExchangeFundingItem {
+  exchange: 'Gate.io' | 'Bitget' | 'Hyperliquid';
+  fundingRate8h: number;
+}
+
 export interface DerivativesSnapshot {
   symbol: string;
   fundingRate8h: number; // percentage e.g., 0.012
@@ -385,6 +395,7 @@ export interface DerivativesSnapshot {
   longShortAvailable: boolean;
   oiChangeAvailable: boolean;
   isMock: boolean;
+  multiExchangeFunding?: MultiExchangeFundingItem[];
 }
 
 export interface LiquidationCluster {

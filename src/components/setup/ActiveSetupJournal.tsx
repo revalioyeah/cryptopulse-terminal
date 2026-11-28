@@ -3,6 +3,7 @@ import {
   BookOpen,
   BrainCircuit,
   CandlestickChart,
+  Download,
   Send,
   SlidersHorizontal,
   Trash2,
@@ -13,6 +14,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { usePortfolioStore } from '../../store/usePortfolioStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useTradingStore } from '../../store/useTradingStore';
+import { exportTradingJournalCsv } from '../../utils/csvExport';
 import { formatDateTime, formatPercent, formatPrice, formatUsd } from '../../utils/format';
 import { formatFuturesSetupTelegram, formatSpotSetupTelegram } from '../../utils/telegramFormatters';
 import { ConfirmModal } from '../ui/ConfirmModal';
@@ -34,6 +36,7 @@ export function ActiveSetupJournal() {
   const openSettingsModal = useAppStore((s) => s.openSettingsModal);
 
   const addActivityLog = usePortfolioStore((s) => s.addActivityLog);
+  const activityLogs = usePortfolioStore((s) => s.activityLogs);
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
 
   const [journalTab, setJournalTab] = useState<'FUTURES' | 'SPOT'>('FUTURES');
@@ -177,6 +180,15 @@ export function ActiveSetupJournal() {
     setDeleteTarget(null);
   };
 
+  const handleExportCsv = () => {
+    const count = exportTradingJournalCsv({ futuresSetups, spotSetups, activityLogs });
+    pushToast(
+      'CSV Jurnal Berhasil Diunduh',
+      `${count} baris data Futures, Spot DCA, & Riwayat siap dibuka di Excel.`,
+      'success',
+    );
+  };
+
   return (
     <section aria-label="Active Setup Tracker dan Mini Journal" className="space-y-4">
       {/* KPI + AI Journal Reviewer */}
@@ -252,25 +264,36 @@ export function ActiveSetupJournal() {
             </h2>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setJournalTab('FUTURES')}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
-                journalTab === 'FUTURES' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
-              }`}
+              onClick={handleExportCsv}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/60 hover:text-[#F0B90B]"
             >
-              Futures ({futuresSetups.length})
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setJournalTab('SPOT')}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
-                journalTab === 'SPOT' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
-              }`}
-            >
-              Spot DCA ({spotSetups.length})
-            </button>
+
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
+              <button
+                type="button"
+                onClick={() => setJournalTab('FUTURES')}
+                className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
+                  journalTab === 'FUTURES' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
+                }`}
+              >
+                Futures ({futuresSetups.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setJournalTab('SPOT')}
+                className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
+                  journalTab === 'SPOT' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
+                }`}
+              >
+                Spot DCA ({spotSetups.length})
+              </button>
+            </div>
           </div>
         </div>
 

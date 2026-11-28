@@ -3,6 +3,7 @@ import type { BacktestResult } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { formatPercent, formatPrice } from '../utils/format';
 import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
+import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 import { BacktestPanel } from '../components/setup/BacktestPanel';
 import { FuturesSetupForm } from '../components/setup/FuturesSetupForm';
 import { SpotModePanel } from '../components/setup/SpotModePanel';
@@ -58,6 +59,8 @@ export function SetupRiskPage() {
 
   return (
     <div className="space-y-4">
+      <SimpleGuideBanner tab="setup" />
+
       {/* Header + Mode Switcher + Coin Selector */}
       <div className="cp-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div>

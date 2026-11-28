@@ -16,6 +16,7 @@ import type { WhaleTxType } from '../types';
 import { useWhaleStream } from '../hooks/useWhaleStream';
 import { MONITORED_WHALE_PAIRS } from '../services/adapters/whaleAdapter';
 import { useAppStore } from '../store/useAppStore';
+import { useSettingsStore } from '../store/useSettingsStore';
 import { formatCompactUsd, formatPrice, formatQty, formatShortTime } from '../utils/format';
 import { HyperliquidWhalePanel } from '../components/whale/HyperliquidWhalePanel';
 import { SpotAccumulationPanel } from '../components/whale/SpotAccumulationPanel';
@@ -40,9 +41,10 @@ const TYPE_FILTERS: Array<{ value: WhaleTxType | 'ALL'; label: string }> = [
 export function WhaleActivityPage() {
   const { transactions, loading, streamStatus, paused, refreshSnapshot, togglePause } = useWhaleStream();
   const openAnalysis = useAppStore((s) => s.openAnalysis);
+  const showSimpleGuide = useSettingsStore((s) => s.beginnerMode);
+  const toggleBeginnerMode = useSettingsStore((s) => s.toggleBeginnerMode);
 
   const [subTab, setSubTab] = useState<WhaleSubTab>('SPOT_ONCHAIN');
-  const [showSimpleGuide, setShowSimpleGuide] = useState<boolean>(true);
   const [minUsd, setMinUsd] = useState<MinUsdFilter>(25_000);
   const [typeFilter, setTypeFilter] = useState<WhaleTxType | 'ALL'>('ALL');
 
@@ -124,7 +126,7 @@ export function WhaleActivityPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowSimpleGuide((v) => !v)}
+            onClick={toggleBeginnerMode}
             className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
               showSimpleGuide
                 ? 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#38BDF8]'

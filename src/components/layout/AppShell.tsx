@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import {
   Activity,
   Bell,
+  BookOpenCheck,
   Briefcase,
   CandlestickChart,
   Cloud,
@@ -58,6 +59,8 @@ export function AppShell({ children }: AppShellProps) {
   const { canPromptInstall, promptInstall } = usePwaInstall();
 
   const scannerEnabled = useTradingStore((s) => s.scannerConfig.enabled);
+  const beginnerMode = useSettingsStore((s) => s.beginnerMode);
+  const toggleBeginnerMode = useSettingsStore((s) => s.toggleBeginnerMode);
   const activeAlertsCount = useSettingsStore(
     (s) => s.priceAlerts.filter((a) => a.active && !a.triggered).length,
   );
@@ -156,8 +159,33 @@ export function AppShell({ children }: AppShellProps) {
           })}
         </nav>
 
-        {/* Shortcuts: Price Alerts, Mobile Sync, Settings + WS Status */}
+        {/* Shortcuts: Bahasa Gampang, Price Alerts, Mobile Sync, Settings + WS Status */}
         <div className="space-y-2 border-t border-[#2B3139] p-3">
+          <button
+            id="btn-desktop-beginner-mode"
+            type="button"
+            onClick={toggleBeginnerMode}
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl border px-3 text-xs font-medium transition ${
+              beginnerMode
+                ? 'border-[#38BDF8]/50 bg-[#38BDF8]/12 text-[#38BDF8]'
+                : 'border-[#2B3139] bg-[#1E2329] text-[#848E9C] hover:text-[#EAECEF]'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <BookOpenCheck className="h-4 w-4 shrink-0" />
+              <span>Bahasa Gampang</span>
+            </span>
+            <span
+              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                beginnerMode
+                  ? 'bg-[#38BDF8]/20 text-[#38BDF8]'
+                  : 'bg-[#0B0E11] text-[#5E6673]'
+              }`}
+            >
+              {beginnerMode ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
           <button
             id="btn-desktop-alerts"
             type="button"
@@ -255,6 +283,21 @@ export function AppShell({ children }: AppShellProps) {
 
         <div className="flex shrink-0 items-center gap-1.5">
           <WsStatusBadge status={wsStatus} compact />
+
+          <button
+            id="btn-mobile-beginner-mode"
+            type="button"
+            onClick={toggleBeginnerMode}
+            aria-label="Mode Bahasa Gampang"
+            title={beginnerMode ? 'Bahasa Gampang: AKTIF' : 'Aktifkan Bahasa Gampang'}
+            className={`flex h-10 w-10 items-center justify-center rounded-lg border ${
+              beginnerMode
+                ? 'border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#38BDF8]'
+                : 'border-[#2B3139] bg-[#1E2329] text-[#848E9C]'
+            }`}
+          >
+            <BookOpenCheck className="h-4 w-4" />
+          </button>
 
           {canPromptInstall && (
             <button

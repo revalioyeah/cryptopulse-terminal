@@ -13,6 +13,7 @@ import { useAppStore } from '../store/useAppStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { formatCompactUsd, formatPercent, formatPrice } from '../utils/format';
 import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
+import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 import { InteractiveCandleChart } from '../components/analysis/InteractiveCandleChart';
 import { OrderbookCvdCard } from '../components/analysis/OrderbookCvdCard';
 import {
@@ -77,6 +78,8 @@ export function AnalysisPage() {
 
   return (
     <div className="space-y-4">
+      <SimpleGuideBanner tab="analysis" />
+
       {/* Header & Coin Switcher */}
       <div className="cp-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-3">

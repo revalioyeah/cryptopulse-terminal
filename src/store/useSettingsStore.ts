@@ -7,10 +7,12 @@ export interface SettingsPersistedData {
   priceAlerts: PriceAlert[];
   telegramConfig: TelegramConfig;
   cloudSyncConfig?: CloudSyncConfig;
+  beginnerMode?: boolean;
 }
 
 interface SettingsState extends SettingsPersistedData {
   cloudSyncConfig: CloudSyncConfig;
+  beginnerMode: boolean;
   demoCleanedV2?: boolean;
   addPriceAlert: (input: {
     symbol: string;
@@ -25,6 +27,7 @@ interface SettingsState extends SettingsPersistedData {
   deletePriceAlert: (id: string) => void;
   updateTelegramConfig: (partial: Partial<TelegramConfig>) => void;
   updateCloudSyncConfig: (partial: Partial<CloudSyncConfig>) => void;
+  toggleBeginnerMode: () => void;
   hydrateSettings: (data: Partial<SettingsPersistedData>) => void;
 }
 
@@ -54,6 +57,7 @@ export const useSettingsStore = create<SettingsState>()(
       priceAlerts: [],
       telegramConfig: DEFAULT_TELEGRAM,
       cloudSyncConfig: DEFAULT_CLOUD_SYNC,
+      beginnerMode: true,
       demoCleanedV2: true,
 
       addPriceAlert: (input) => {
@@ -118,6 +122,11 @@ export const useSettingsStore = create<SettingsState>()(
       updateCloudSyncConfig: (partial) =>
         set((state) => ({
           cloudSyncConfig: { ...state.cloudSyncConfig, ...partial },
+        })),
+
+      toggleBeginnerMode: () =>
+        set((state) => ({
+          beginnerMode: !state.beginnerMode,
         })),
 
       hydrateSettings: (data) =>

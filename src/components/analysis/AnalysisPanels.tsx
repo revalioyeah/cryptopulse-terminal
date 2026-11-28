@@ -205,6 +205,33 @@ export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot })
               </p>
             )}
           </div>
+
+          {/* 3-Exchange Funding Comparison (Gate.io vs Bitget vs Hyperliquid) */}
+          {data.multiExchangeFunding && data.multiExchangeFunding.length >= 2 && (
+            <div className="mt-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
+              <span className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-[#848E9C]">
+                Perbandingan Funding 8h Lintas Bursa
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {data.multiExchangeFunding.map((ex) => (
+                  <div
+                    key={ex.exchange}
+                    className="rounded-lg border border-[#1E2329] bg-[#161A1E] px-2 py-1.5 text-center"
+                  >
+                    <span className="block text-[10px] text-[#848E9C]">{ex.exchange}</span>
+                    <span
+                      className={`font-mono tabular-nums text-[11px] font-bold ${
+                        ex.fundingRate8h >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
+                      }`}
+                    >
+                      {ex.fundingRate8h >= 0 ? '+' : ''}
+                      {ex.fundingRate8h.toFixed(4)}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -15,6 +15,7 @@ import { useAppStore } from '../store/useAppStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { formatCompactUsd, formatPercent, formatPrice } from '../utils/format';
 import { AutoSignalBotPanel } from '../components/screener/AutoSignalBotPanel';
+import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 
 type SortKey = 'price' | 'priceChangePercent24h' | 'quoteVolume24h' | 'rsi14' | 'oiChange24h' | 'volumeSpikeRatio';
 
@@ -159,6 +160,8 @@ export function ScreenerPage() {
           Filter momentum teknikal real-time, narasi sektor, dan pemindai sinyal otomatis.
         </p>
       </div>
+
+      <SimpleGuideBanner tab="screener" />
 
       {/* Auto-Signal Scanner Bot */}
       <AutoSignalBotPanel />

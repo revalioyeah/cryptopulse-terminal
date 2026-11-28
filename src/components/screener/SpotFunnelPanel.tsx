@@ -312,6 +312,11 @@ export function SpotFunnelPanel({
                       <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] font-semibold text-[#F0B90B]">
                         Skor {cand.finalScore}/100
                       </span>
+                      {cand.whaleAccumulationUsd && cand.whaleAccumulationUsd >= 150_000 && (
+                        <span className="font-mono tabular-nums rounded bg-[#F0B90B]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
+                          💰 Bandar +{formatCompactUsd(cand.whaleAccumulationUsd)}
+                        </span>
+                      )}
                     </div>
 
                     {/* 3 Stage Telemetry Pills */}

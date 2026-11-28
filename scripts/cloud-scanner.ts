@@ -1,9 +1,11 @@
 import { appendFileSync } from 'node:fs';
 import { fetchBinanceTickers24h } from '../src/services/adapters/binanceAdapter';
+import { getMacroAndUnlockEvents } from '../src/services/adapters/calendarAdapter';
 import {
   computeHyperliquidConsensus,
   fetchHyperliquidWhaleSnapshots,
 } from '../src/services/adapters/hyperliquidWhaleAdapter';
+import { fetchStablecoinLiquidity } from '../src/services/adapters/macroLiquidityAdapter';
 import { fetchOnChainSpotWhaleAccumulations } from '../src/services/adapters/onChainSpotWhaleAdapter';
 import { sendTelegramHtmlMessage } from '../src/services/adapters/telegramAdapter';
 import { runFuturesProScan, runSpot100FunnelScan } from '../src/services/scannerEngine';
@@ -28,6 +30,12 @@ import {
 const GIST_API_BASE = 'https://api.github.com/gists';
 const GIST_FILENAME = 'cryptopulse-sync.json';
 
+interface HlCachedPosition {
+  direction: 'LONG' | 'SHORT';
+  notionalUsd: number;
+  entryPx: number;
+}
+
 interface GistStateFile {
   app: 'CryptoPulse Terminal';
   schemaVersion: 1;
@@ -41,6 +49,7 @@ interface GistStateFile {
     scannerLogs: Array<Record<string, unknown>>;
     scannerCooldowns: Record<string, number>;
     trackedWhaleWallets?: TrackedWhaleWallet[];
+    hlWhalePositionsCache?: Record<string, HlCachedPosition>;
   };
   portfolio: Record<string, unknown>;
   settings: {
@@ -387,7 +396,117 @@ export async function main(): Promise<void> {
       }
     }
     if (setupEventsCount > 0) {
-      console.log(`[Setup Monitor] ${setupEventsCount} perubahan status setup aktif diproses.`);
+      console.log(`[Setup Monitor] ${setupEventsCount} perubahan status setup Futures diproses.`);
+    }
+  }
+
+  // 3C) Auto-Monitor Active Spot DCA Setups (Layer 1-3 Buy Zones & TP1 / TP2 Balik Modal / TP3 Moonbag)
+  let spotSetupEventsCount = 0;
+  if (cloudGist && Array.isArray(cloudGist.state.trading.spotSetups)) {
+    for (const setup of cloudGist.state.trading.spotSetups) {
+      if (setup.status !== 'Waiting' && setup.status !== 'Running') continue;
+      const liveCoin = coinsMap[setup.symbol];
+      if (!liveCoin || liveCoin.price <= 0) continue;
+
+      const px = liveCoin.price;
+      const cd = cloudGist.state.trading.scannerCooldowns ?? {};
+
+      // Check DCA Layer 1, 2, 3 buy zones touched (within +0.3% tolerance)
+      for (const layer of setup.layers ?? []) {
+        const layerKey = `SPOT_LAYER:${setup.id}:L${layer.layer}`;
+        if (cd[layerKey]) continue;
+        if (px <= layer.price * 1.003) {
+          if (setup.status === 'Waiting') {
+            setup.status = 'Running';
+          }
+          setup.updatedAt = Date.now();
+          cloudGist.state.trading.scannerCooldowns = {
+            ...(cloudGist.state.trading.scannerCooldowns ?? {}),
+            [layerKey]: Date.now(),
+          };
+          gistDirty = true;
+          spotSetupEventsCount += 1;
+          console.log(
+            `[Spot DCA Monitor] LAYER ${layer.layer} HIT ${setup.symbol} @ live ${formatPrice(px)} (target ${formatPrice(layer.price)})`,
+          );
+
+          if (telegramReady && !dryRun) {
+            const msg = [
+              `🟢 <b>SPOT DCA LAYER ${layer.layer} TERSENTUH — ${setup.symbol}</b>`,
+              '────────────────────',
+              `Zona: <b>${layer.label}</b> (${layer.allocationPercent}% = $${layer.budgetUsdt.toFixed(0)})`,
+              `Target Beli: <code>${formatPrice(layer.price)}</code> · Live: <code>${formatPrice(px)}</code>`,
+              `Est. Avg Entry 3-Layer: <code>${formatPrice(setup.projectedAvgEntry)}</code>`,
+              `Target TP2 (Balik Modal): <code>${formatPrice(setup.tp2)}</code>`,
+              '<i>Status Spot DCA otomatis aktif (Running). Eksekusi cicilan sesuai rencana!</i>',
+            ].join('\n');
+            await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+          }
+        }
+      }
+
+      // Check Spot TP3 (Moonbag), TP2 (Balik Modal), TP1 when Running
+      if (setup.status === 'Running') {
+        const cdNow = cloudGist.state.trading.scannerCooldowns ?? {};
+        if (setup.tp3 > 0 && px >= setup.tp3) {
+          setup.status = 'Hit TP';
+          setup.updatedAt = Date.now();
+          gistDirty = true;
+          spotSetupEventsCount += 1;
+          console.log(`[Spot DCA Monitor] HIT TP3 MOONBAG ${setup.symbol} @ ${formatPrice(px)}`);
+
+          if (telegramReady && !dryRun) {
+            const msg = [
+              `🚀 <b>SPOT TP3 (MOONBAG) TERCAPAI — ${setup.symbol}</b>`,
+              '────────────────────',
+              `Target TP3: <code>${formatPrice(setup.tp3)}</code> · Live: <code>${formatPrice(px)}</code>`,
+              `Est. ROI vs Avg: <code>+${setup.roiTp3Percent.toFixed(0)}%</code> · Nilai Moonbag: <code>$${setup.moonbagValueAtTp3Usdt.toFixed(0)}</code>`,
+              '<i>Status di Jurnal Spot DCA otomatis diperbarui ke Hit TP.</i>',
+            ].join('\n');
+            await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+          }
+        } else if (setup.tp2 > 0 && px >= setup.tp2 && !cdNow[`SPOT_TP2:${setup.id}`]) {
+          cloudGist.state.trading.scannerCooldowns = {
+            ...cdNow,
+            [`SPOT_TP2:${setup.id}`]: Date.now(),
+          };
+          gistDirty = true;
+          spotSetupEventsCount += 1;
+          console.log(`[Spot DCA Monitor] HIT TP2 BALIK MODAL ${setup.symbol} @ ${formatPrice(px)}`);
+
+          if (telegramReady && !dryRun) {
+            const msg = [
+              `🎯 <b>SPOT TP2 (BALIK MODAL) TERCAPAI — ${setup.symbol}</b>`,
+              '────────────────────',
+              `Target TP2: <code>${formatPrice(setup.tp2)}</code> · Live: <code>${formatPrice(px)}</code>`,
+              `<b>Aksi Pro:</b> Jual <b>${setup.sellPercentAtTp2ForBreakEven.toFixed(0)}%</b> posisi sekarang agar modal awal ($${setup.budgetUsdt.toFixed(0)}) kembali 100%, lalu biarkan sisa koin jadi <b>Moonbag Gratis</b> menuju TP3 (${formatPrice(setup.tp3)})!`,
+            ].join('\n');
+            await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+          }
+        } else if (setup.tp1 > 0 && px >= setup.tp1 && !cdNow[`SPOT_TP1:${setup.id}`]) {
+          cloudGist.state.trading.scannerCooldowns = {
+            ...cdNow,
+            [`SPOT_TP1:${setup.id}`]: Date.now(),
+          };
+          gistDirty = true;
+          spotSetupEventsCount += 1;
+          console.log(`[Spot DCA Monitor] HIT TP1 ${setup.symbol} @ ${formatPrice(px)}`);
+
+          if (telegramReady && !dryRun) {
+            const msg = [
+              `✅ <b>SPOT TP1 TERCAPAI — ${setup.symbol}</b>`,
+              '────────────────────',
+              `Target TP1: <code>${formatPrice(setup.tp1)}</code> · Live: <code>${formatPrice(px)}</code>`,
+              `Est. ROI: <code>+${setup.roiTp1Percent.toFixed(0)}%</code> · Target TP2 (Balik Modal): <code>${formatPrice(setup.tp2)}</code>`,
+              '<i>Anda bisa mengamankan sebagian profit atau hold menuju TP2 Balik Modal.</i>',
+            ].join('\n');
+            await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+          }
+        }
+      }
+    }
+    if (spotSetupEventsCount > 0) {
+      console.log(`[Spot DCA Monitor] ${spotSetupEventsCount} event Spot DCA diproses.`);
     }
   }
 
@@ -617,11 +736,179 @@ export async function main(): Promise<void> {
     }
   }
 
+  // 4C-2) Hyperliquid Whale New Position (>= $1M) or Direction Flip (LONG <-> SHORT, >= $500K) Detector
+  let hlWhaleMovesSentCount = 0;
+  const currentHlPosMap: Record<string, HlCachedPosition> = {};
+  for (const snap of hlSnapshots) {
+    for (const pos of snap.positions) {
+      const key = `${snap.address.toLowerCase()}:${pos.coin}`;
+      currentHlPosMap[key] = {
+        direction: pos.direction,
+        notionalUsd: pos.positionValueUsd,
+        entryPx: pos.entryPx,
+      };
+    }
+  }
+
+  const prevHlPosMap = cloudGist?.state.trading.hlWhalePositionsCache;
+  const hasPrevCache = Boolean(prevHlPosMap && Object.keys(prevHlPosMap).length > 0);
+  const hlAlertsToSend: string[] = [];
+
+  if (hasPrevCache && prevHlPosMap) {
+    for (const snap of hlSnapshots) {
+      for (const pos of snap.positions) {
+        if (hlAlertsToSend.length >= 4) break;
+        const key = `${snap.address.toLowerCase()}:${pos.coin}`;
+        const prev = prevHlPosMap[key];
+
+        const isFlip = Boolean(prev && prev.direction !== pos.direction && pos.positionValueUsd >= 500_000);
+        const isNewBig = Boolean(!prev && pos.positionValueUsd >= 1_000_000);
+        if (!isFlip && !isNewBig) continue;
+
+        const dirEmoji = pos.direction === 'LONG' ? '🟢 LONG' : '🔴 SHORT';
+        const header = isFlip
+          ? `🔄 <b>WHALE HYPERLIQUID BALIK ARAH (${prev?.direction} → ${pos.direction}) — ${pos.coin}</b>`
+          : `🐋 <b>WHALE HYPERLIQUID BUKA POSISI BARU — ${pos.coin}</b>`;
+
+        hlAlertsToSend.push(
+          [
+            header,
+            '────────────────────',
+            `Dompet: <b>${snap.label}</b> (<code>${snap.address.slice(0, 8)}...${snap.address.slice(-4)}</code>)`,
+            `Posisi: <b>${dirEmoji} ${pos.leverage}x</b> · Ukuran: <b>${formatCompactUsd(pos.positionValueUsd)}</b>`,
+            `Harga Entry: <code>${formatPrice(pos.entryPx)}</code>${pos.liquidationPx ? ` · Liq: <code>${formatPrice(pos.liquidationPx)}</code>` : ''}`,
+            '<i>Pantau konfluensi chart & struktur HTF sebelum ikut masuk posisi.</i>',
+          ].join('\n'),
+        );
+      }
+    }
+  }
+
+  for (const msg of hlAlertsToSend) {
+    if (telegramReady && !dryRun) {
+      const res = await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+      if (res.ok) hlWhaleMovesSentCount += 1;
+      console.log(`[Telegram HL Whale Move] ${res.ok ? 'SENT' : `FAILED (${res.message})`}`);
+    } else {
+      console.log(`[DryRun/NoTelegram HL Whale Move] ${msg.split('\n')[0]}`);
+    }
+  }
+
+  if (cloudGist && Object.keys(currentHlPosMap).length > 0) {
+    const prevSerialized = JSON.stringify(prevHlPosMap ?? {});
+    const nextSerialized = JSON.stringify(currentHlPosMap);
+    if (prevSerialized !== nextSerialized) {
+      cloudGist.state.trading.hlWhalePositionsCache = currentHlPosMap;
+      gistDirty = true;
+    }
+  }
+
   console.log(
-    `[Whale Intel] On-Chain Spot Events (>= $150K): ${spotWhaleEvents.length} (Fresh >= $350K Acc: ${recentSpotAccumulations.length}) | Hyperliquid Whales Active: ${hlSnapshots.length}`,
+    `[Whale Intel] On-Chain Spot Events (>= $150K): ${spotWhaleEvents.length} (Fresh >= $350K Acc: ${recentSpotAccumulations.length}) | Hyperliquid Whales Active: ${hlSnapshots.length} (Moves: ${hlAlertsToSend.length})`,
   );
 
-  const totalSentCount = futuresSentCount + spotSentCount + spotWhalesSentCount;
+  // 4D) Daily Morning & Evening Executive Telegram Briefing (07:00 WIB = 00:xx UTC & 19:00 WIB = 12:xx UTC)
+  const forceBriefing = process.env.FORCE_BRIEFING === 'true';
+  const wibDate = new Date(Date.now() + 7 * 3600 * 1000);
+  const wibHour = wibDate.getUTCHours();
+  const wibDayKey = wibDate.toISOString().slice(0, 10);
+  const briefingSlot =
+    wibHour === 7 ? 'PAGI' : wibHour === 19 ? 'MALAM' : forceBriefing ? 'MANUAL' : null;
+  const briefingDedupeKey = briefingSlot ? `BRIEFING:${wibDayKey}:${briefingSlot}` : '';
+  const alreadySentBriefing = Boolean(
+    briefingDedupeKey && cloudGist?.state.trading.scannerCooldowns?.[briefingDedupeKey],
+  );
+  let briefingSent = false;
+
+  if (briefingSlot && (!alreadySentBriefing || forceBriefing)) {
+    const liquidCoins = coins.filter((c) => c.quoteVolume24h >= 1_000_000);
+    const advancers = liquidCoins.filter((c) => c.priceChangePercent24h > 0).length;
+    const greenPct = liquidCoins.length > 0 ? Math.round((advancers / liquidCoins.length) * 100) : 50;
+    const regimeLabel =
+      greenPct >= 62
+        ? '🟢 RISK-ON (Mayoritas Naik)'
+        : greenPct <= 38
+          ? '🔴 RISK-OFF (Mayoritas Turun)'
+          : '🟡 NETRAL / SELEKTIF';
+
+    const stableSummary = await fetchStablecoinLiquidity().catch(() => null);
+    const stableLine = stableSummary
+      ? `Stablecoin 7D: <b>${stableSummary.change7dUsd >= 0 ? '+' : ''}${formatCompactUsd(stableSummary.change7dUsd)}</b> (${stableSummary.change7dPercent >= 0 ? '+' : ''}${stableSummary.change7dPercent}%) · <b>${stableSummary.verdict}</b>`
+      : 'Stablecoin 7D: Data DeFiLlama sedang sibuk';
+
+    const btcCoin = coinsMap.BTCUSDT;
+    const btcLine = btcCoin
+      ? `BTC Live: <code>${formatPrice(btcCoin.price)}</code> (${btcCoin.priceChangePercent24h >= 0 ? '+' : ''}${btcCoin.priceChangePercent24h.toFixed(2)}%)`
+      : 'BTC Live: -';
+
+    const hlTopLines =
+      hlConsensus.length > 0
+        ? hlConsensus
+            .slice(0, 3)
+            .map(
+              (h) =>
+                `• <b>${h.coin}</b>: ${h.dominantSide} <code>${h.dominancePct}%</code> (L ${formatCompactUsd(h.longUsd)} / S ${formatCompactUsd(h.shortUsd)})`,
+            )
+            .join('\n')
+        : '• Data Hyperliquid Whale belum tersedia.';
+
+    const activeFuturesCount = (cloudGist?.state.trading.futuresSetups ?? []).filter(
+      (s) => s.status === 'Waiting' || s.status === 'Running',
+    ).length;
+    const activeSpotCount = (cloudGist?.state.trading.spotSetups ?? []).filter(
+      (s) => s.status === 'Waiting' || s.status === 'Running',
+    ).length;
+
+    const upcomingMacro = getMacroAndUnlockEvents().find((e) => e.impact === 'High');
+    const macroLine = upcomingMacro
+      ? `${upcomingMacro.title} (${new Date(upcomingMacro.timestamp).toISOString().slice(0, 10)})`
+      : 'Belum ada jadwal High-Impact dalam waktu dekat';
+
+    const slotTitle =
+      briefingSlot === 'PAGI'
+        ? '☀️ BRIEFING PAGI (07:00 WIB)'
+        : briefingSlot === 'MALAM'
+          ? '🌙 BRIEFING MALAM (19:00 WIB)'
+          : '📋 BRIEFING MARKET HARIAN';
+
+    const briefingMsg = [
+      `<b>${slotTitle} — CryptoPulse Terminal</b>`,
+      '────────────────────',
+      `Cuaca Market: <b>${regimeLabel}</b> (${greenPct}% koin hijau)`,
+      btcLine,
+      stableLine,
+      '',
+      '<b>🐋 Konsensus Top Whale Hyperliquid:</b>',
+      hlTopLines,
+      '',
+      `<b>📌 Jurnal Aktif:</b> Futures <code>${activeFuturesCount}</code> · Spot DCA <code>${activeSpotCount}</code>`,
+      `<b>📅 Event Makro Terdekat:</b> ${macroLine}`,
+      '<i>Gunakan panduan ini sebelum membuka posisi baru hari ini. Jaga disiplin SL & risiko 1%!</i>',
+    ].join('\n');
+
+    if (telegramReady && !dryRun) {
+      const res = await sendTelegramHtmlMessage({ botToken, chatId }, briefingMsg);
+      briefingSent = res.ok;
+      console.log(`[Telegram Daily Briefing ${briefingSlot}] ${res.ok ? 'SENT' : `FAILED (${res.message})`}`);
+    } else {
+      console.log(`[DryRun/NoTelegram Daily Briefing ${briefingSlot}]\n${briefingMsg}`);
+    }
+
+    if (cloudGist && briefingSlot !== 'MANUAL') {
+      cloudGist.state.trading.scannerCooldowns = {
+        ...(cloudGist.state.trading.scannerCooldowns ?? {}),
+        [briefingDedupeKey]: Date.now(),
+      };
+      gistDirty = true;
+    }
+  }
+
+  const totalSentCount =
+    futuresSentCount +
+    spotSentCount +
+    spotWhalesSentCount +
+    hlWhaleMovesSentCount +
+    (briefingSent ? 1 : 0);
 
   // Optional manual test digest when user runs workflow manually with force_summary=true
   if (forceSummary && totalSentCount === 0 && telegramReady && !dryRun) {

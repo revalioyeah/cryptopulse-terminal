@@ -9,6 +9,7 @@ import { SectorHeatmap } from '../components/dashboard/SectorHeatmap';
 import { WatchlistStrip } from '../components/dashboard/WatchlistStrip';
 import { TopMovers } from '../components/dashboard/TopMovers';
 import { MacroCalendar } from '../components/dashboard/MacroCalendar';
+import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 
 export function DashboardPage() {
   const coins = useAppStore((s) => s.coins);
@@ -82,6 +83,8 @@ export function DashboardPage() {
           <span>Segarkan KPI</span>
         </button>
       </div>
+
+      <SimpleGuideBanner tab="dashboard" />
 
       <GlobalKpiCards
         globalData={globalData}

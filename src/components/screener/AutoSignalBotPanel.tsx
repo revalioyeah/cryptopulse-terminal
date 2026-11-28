@@ -709,6 +709,17 @@ export function AutoSignalBotPanel() {
                           {a.poiDistancePercent ?? 0}%)
                         </span>
                       )}
+                      {a.whaleNote && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            a.whaleAligned === 'ALIGNED'
+                              ? 'bg-[#00C087]/15 text-[#00C087]'
+                              : 'bg-[#F6465D]/15 text-[#F6465D]'
+                          }`}
+                        >
+                          {a.whaleNote}
+                        </span>
+                      )}
                     </div>
                     <p
                       className={`mt-0.5 text-[11px] ${
@@ -822,6 +833,17 @@ export function AutoSignalBotPanel() {
                     {log.poiLabel && (
                       <span className="rounded bg-[#38BDF8]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#38BDF8]">
                         Limit {log.poiLabel}
+                      </span>
+                    )}
+                    {log.whaleNote && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          log.whaleAligned === 'CONFLICT'
+                            ? 'bg-[#F6465D]/15 text-[#F6465D]'
+                            : 'bg-[#00C087]/15 text-[#00C087]'
+                        }`}
+                      >
+                        {log.whaleNote}
                       </span>
                     )}
                     <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] text-[#F0B90B]">
