@@ -249,7 +249,7 @@ export function SpotAccumulationPanel() {
 
           <div>
             <span className="text-[10px] uppercase tracking-wide text-[#848E9C]">
-              Estimasi Area Beli Bandar vs Live
+              Perkiraan Modal Bandar vs Harga Sekarang
             </span>
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
               <span className="font-mono tabular-nums text-xs font-semibold text-[#EAECEF]">
@@ -266,6 +266,13 @@ export function SpotAccumulationPanel() {
                 {ev.vsLivePercent}%)
               </span>
             </div>
+            <p className={`mt-1 text-[10px] ${isCheapNow ? 'text-[#00C087]' : 'text-[#F0B90B]'}`}>
+              {isAcc
+                ? isCheapNow
+                  ? '✅ Harga sekarang masih murah / dekat modal bandar — layak pantau DCA.'
+                  : '⚠️ Harga sudah naik jauh dari modal bandar — tunggu koreksi, jangan FOMO.'
+                : '⚠️ Bandar setor ke bursa — hati-hati jika mau beli sekarang.'}
+            </p>
           </div>
         </div>
 

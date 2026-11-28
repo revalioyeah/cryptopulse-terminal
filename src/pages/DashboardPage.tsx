@@ -4,6 +4,7 @@ import { buildFallbackFearGreed, buildFallbackGlobalMarket } from '../services/a
 import { useAppStore } from '../store/useAppStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { GlobalKpiCards } from '../components/dashboard/GlobalKpiCards';
+import { MarketRegimeAndSqueezePanel } from '../components/dashboard/MarketRegimeAndSqueezePanel';
 import { SectorHeatmap } from '../components/dashboard/SectorHeatmap';
 import { WatchlistStrip } from '../components/dashboard/WatchlistStrip';
 import { TopMovers } from '../components/dashboard/TopMovers';
@@ -64,7 +65,7 @@ export function DashboardPage() {
             )}
           </div>
           <p className="mt-0.5 text-xs text-[#848E9C]">
-            Intelijen pasar real-time, rotasi narasi 24 jam, dan kalender katalis makro.
+            Intelijen pasar real-time, kondisi breadth &amp; likuiditas stablecoin, radar funding squeeze, dan kalender makro.
           </p>
         </div>
 
@@ -99,6 +100,8 @@ export function DashboardPage() {
         </div>
       ) : (
         <>
+          <MarketRegimeAndSqueezePanel coins={coins} onSelectCoin={openAnalysis} />
+
           <SectorHeatmap coins={coins} onSelectSector={openScreenerForSector} />
 
           <WatchlistStrip

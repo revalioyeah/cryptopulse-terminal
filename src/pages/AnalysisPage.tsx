@@ -14,6 +14,7 @@ import { useTradingStore } from '../store/useTradingStore';
 import { formatCompactUsd, formatPercent, formatPrice } from '../utils/format';
 import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
 import { InteractiveCandleChart } from '../components/analysis/InteractiveCandleChart';
+import { OrderbookCvdCard } from '../components/analysis/OrderbookCvdCard';
 import {
   DerivativesSnapshotCard,
   LiquidationClustersCard,
@@ -178,6 +179,9 @@ export function AnalysisPage() {
           {derivativesQuery.data && <DerivativesSnapshotCard data={derivativesQuery.data} />}
         </div>
       </div>
+
+      {/* Live Orderbook Imbalance & CVD */}
+      <OrderbookCvdCard symbol={coin.symbol} />
 
       {/* MTF Matrix & Liquidation Clusters */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">

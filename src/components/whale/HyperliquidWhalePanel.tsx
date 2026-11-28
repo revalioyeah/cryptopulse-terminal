@@ -282,12 +282,12 @@ export function HyperliquidWhalePanel() {
                   <table className="w-full min-w-[660px] text-left text-xs">
                     <thead>
                       <tr className="border-b border-[#2B3139] text-[10px] uppercase text-[#848E9C]">
-                        <th className="py-1.5 pr-2">Coin</th>
+                        <th className="py-1.5 pr-2">Koin</th>
                         <th className="py-1.5 pr-2">Arah</th>
-                        <th className="py-1.5 pr-2 text-right">Size USD</th>
-                        <th className="py-1.5 pr-2 text-right">Entry</th>
-                        <th className="py-1.5 pr-2 text-right">Liq Price</th>
-                        <th className="py-1.5 pr-2 text-right">Unrealized PnL</th>
+                        <th className="py-1.5 pr-2 text-right">Nilai Posisi</th>
+                        <th className="py-1.5 pr-2 text-right">Harga Modal</th>
+                        <th className="py-1.5 pr-2 text-right">Batas Hangus (Liq)</th>
+                        <th className="py-1.5 pr-2 text-right">Untung / Rugi</th>
                         <th className="py-1.5 text-right">Aksi</th>
                       </tr>
                     </thead>

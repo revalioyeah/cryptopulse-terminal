@@ -280,6 +280,117 @@ export async function main(): Promise<void> {
     }
   }
 
+  // 3B) Auto-Monitor Active Futures Setups (Entry Trigger, TP1 -> Move SL to BE, TP2 Hit, SL Hit)
+  let setupEventsCount = 0;
+  if (cloudGist && Array.isArray(cloudGist.state.trading.futuresSetups)) {
+    const cooldownsRef = cloudGist.state.trading.scannerCooldowns ?? {};
+    for (const setup of cloudGist.state.trading.futuresSetups) {
+      if (setup.status !== 'Waiting' && setup.status !== 'Running') continue;
+      const liveCoin = coinsMap[setup.symbol];
+      if (!liveCoin || liveCoin.price <= 0) continue;
+
+      const px = liveCoin.price;
+      const isLong = setup.direction === 'LONG';
+      const firstEntry = setup.entries?.[0]?.price ?? setup.avgEntry;
+      const tp1 = setup.takeProfits?.find((t) => t.label === 'TP1')?.price;
+      const tp2 = setup.takeProfits?.find((t) => t.label === 'TP2')?.price;
+
+      // Case 1: Waiting -> Running when live price touches Limit Entry 1
+      if (setup.status === 'Waiting') {
+        const hitEntry = isLong ? px <= firstEntry * 1.0015 : px >= firstEntry * 0.9985;
+        if (hitEntry) {
+          setup.status = 'Running';
+          setup.updatedAt = Date.now();
+          gistDirty = true;
+          setupEventsCount += 1;
+          console.log(`[Setup Monitor] ENTRY FILLED ${setup.direction} ${setup.symbol} @ live ${formatPrice(px)}`);
+
+          if (telegramReady && !dryRun) {
+            const msg = [
+              `⚡ <b>SETUP AKTIF (LIMIT ENTRY TERSENTUH) — ${setup.symbol}</b>`,
+              '────────────────────',
+              `Arah: <b>${setup.direction}</b> (${setup.leverage}x)`,
+              `Harga Entry: <code>${formatPrice(firstEntry)}</code> · Live: <code>${formatPrice(px)}</code>`,
+              `Stop Loss: <code>${formatPrice(setup.stopLoss)}</code>`,
+              tp1 ? `Target TP1 (40%): <code>${formatPrice(tp1)}</code>` : '',
+              '<i>Status di Jurnal otomatis diubah menjadi Running.</i>',
+            ]
+              .filter(Boolean)
+              .join('\n');
+            await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+          }
+        }
+        continue;
+      }
+
+      // Case 2: Running -> Check SL Hit, TP2 Hit, or TP1 Hit (Move SL to BE reminder)
+      const hitSl = isLong ? px <= setup.stopLoss : px >= setup.stopLoss;
+      const hitTp2 = tp2 ? (isLong ? px >= tp2 : px <= tp2) : false;
+      const hitTp1 = tp1 ? (isLong ? px >= tp1 : px <= tp1) : false;
+
+      if (hitSl) {
+        setup.status = 'Hit SL';
+        setup.realizedPnlUsdt = -Math.abs(setup.riskAmountUsdt);
+        setup.closedAt = Date.now();
+        setup.updatedAt = Date.now();
+        gistDirty = true;
+        setupEventsCount += 1;
+        console.log(`[Setup Monitor] HIT SL ${setup.direction} ${setup.symbol} @ ${formatPrice(px)}`);
+
+        if (telegramReady && !dryRun) {
+          const msg = [
+            `🛑 <b>STOP LOSS TERSENTUH — ${setup.symbol} (${setup.direction})</b>`,
+            '────────────────────',
+            `SL: <code>${formatPrice(setup.stopLoss)}</code> · Live: <code>${formatPrice(px)}</code>`,
+            `Est. Risiko: <code>-$${setup.riskAmountUsdt.toFixed(2)}</code>`,
+            '<i>Status di Jurnal otomatis diubah ke Hit SL. Jaga disiplin risiko!</i>',
+          ].join('\n');
+          await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+        }
+      } else if (hitTp2 && tp2) {
+        setup.status = 'Hit TP';
+        setup.realizedPnlUsdt = Number((setup.riskAmountUsdt * setup.rrTp2).toFixed(2));
+        setup.closedAt = Date.now();
+        setup.updatedAt = Date.now();
+        gistDirty = true;
+        setupEventsCount += 1;
+        console.log(`[Setup Monitor] HIT TP2 ${setup.direction} ${setup.symbol} @ ${formatPrice(px)}`);
+
+        if (telegramReady && !dryRun) {
+          const msg = [
+            `🎯 <b>TARGET TP2 TERCAPAI — ${setup.symbol} (${setup.direction})</b>`,
+            '────────────────────',
+            `TP2: <code>${formatPrice(tp2)}</code> · Live: <code>${formatPrice(px)}</code>`,
+            `Est. Profit: <code>+$${(setup.riskAmountUsdt * setup.rrTp2).toFixed(2)}</code> (1:${setup.rrTp2.toFixed(2)})`,
+            '<i>Status di Jurnal otomatis diperbarui ke Hit TP.</i>',
+          ].join('\n');
+          await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+        }
+      } else if (hitTp1 && tp1 && !cooldownsRef[`SETUP_TP1:${setup.id}`]) {
+        cloudGist.state.trading.scannerCooldowns = {
+          ...cooldownsRef,
+          [`SETUP_TP1:${setup.id}`]: Date.now(),
+        };
+        gistDirty = true;
+        setupEventsCount += 1;
+        console.log(`[Setup Monitor] HIT TP1 (BE REMINDER) ${setup.direction} ${setup.symbol} @ ${formatPrice(px)}`);
+
+        if (telegramReady && !dryRun) {
+          const msg = [
+            `✅ <b>TP1 TERCAPAI — ${setup.symbol} (${setup.direction})</b>`,
+            '────────────────────',
+            `TP1: <code>${formatPrice(tp1)}</code> · Live: <code>${formatPrice(px)}</code>`,
+            `<b>Saran Pro:</b> Amankan profit 40% sekarang &amp; pindahkan Stop Loss sisa posisi ke <b>Breakeven (${formatPrice(setup.avgEntry)})</b> agar bebas risiko!`,
+          ].join('\n');
+          await sendTelegramHtmlMessage({ botToken, chatId }, msg);
+        }
+      }
+    }
+    if (setupEventsCount > 0) {
+      console.log(`[Setup Monitor] ${setupEventsCount} perubahan status setup aktif diproses.`);
+    }
+  }
+
   // Build merged scanner config (Cloud always runs BOTH Futures + Spot by default unless SCAN_MODE overrides)
   const mergedConfig: AutoSignalConfig = {
     ...DEFAULT_CLOUD_SCANNER_CONFIG,

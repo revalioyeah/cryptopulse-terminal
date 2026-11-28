@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CandlestickSeries,
   ColorType,
+  HistogramSeries,
   LineSeries,
   LineStyle,
   createChart,
@@ -9,7 +10,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import type { Candle, TechnicalSummary, Timeframe } from '../../types';
-import { calculateEMA, calculateRSI } from '../../services/indicators';
+import { calculateEMA, calculateRSI, detectPoiZones } from '../../services/indicators';
 import { formatRawPrice } from '../../utils/format';
 
 interface InteractiveCandleChartProps {
@@ -46,14 +47,39 @@ export function InteractiveCandleChart({
   const [showEma20, setShowEma20] = useState(true);
   const [showEma50, setShowEma50] = useState(true);
   const [showEma200, setShowEma200] = useState(false);
+  const [showVwap, setShowVwap] = useState(true);
+  const [showVolume, setShowVolume] = useState(true);
+  const [showPoi, setShowPoi] = useState(true);
   const [showSR, setShowSR] = useState(true);
 
   const indicatorData = useMemo(() => {
+    const vwapSeries: Array<{ time: number; value: number }> = [];
+    for (let i = 0; i < candles.length; i++) {
+      const start = Math.max(0, i - 23);
+      let pv = 0;
+      let vSum = 0;
+      for (let j = start; j <= i; j++) {
+        const c = candles[j];
+        pv += ((c.high + c.low + c.close) / 3) * c.volume;
+        vSum += c.volume;
+      }
+      vwapSeries.push({
+        time: candles[i].time,
+        value: vSum > 0 ? pv / vSum : candles[i].close,
+      });
+    }
+
+    const closed = candles.length > 35 ? candles.slice(0, -1) : candles;
+    const livePx = candles[candles.length - 1]?.close ?? 1;
+    const poi = closed.length >= 20 ? detectPoiZones(closed, livePx) : null;
+
     return {
       ema20: calculateEMA(candles, 20),
       ema50: calculateEMA(candles, 50),
       ema200: calculateEMA(candles, 200),
       rsi14: calculateRSI(candles, 14),
+      vwap: vwapSeries,
+      poi,
     };
   }, [candles]);
 
@@ -114,6 +140,23 @@ export function InteractiveCandleChart({
       })),
     );
 
+    if (showVolume) {
+      const volSeries = mainChart.addSeries(HistogramSeries, {
+        priceFormat: { type: 'volume' },
+        priceScaleId: 'vol',
+      });
+      mainChart.priceScale('vol').applyOptions({
+        scaleMargins: { top: 0.8, bottom: 0 },
+      });
+      volSeries.setData(
+        candles.map((c) => ({
+          time: c.time as UTCTimestamp,
+          value: c.volume,
+          color: c.close >= c.open ? 'rgba(0, 192, 135, 0.25)' : 'rgba(246, 70, 93, 0.25)',
+        })),
+      );
+    }
+
     if (showEma20 && indicatorData.ema20.length > 0) {
       const ema20Series = mainChart.addSeries(LineSeries, {
         color: '#F0B90B',
@@ -148,6 +191,44 @@ export function InteractiveCandleChart({
       ema200Series.setData(
         indicatorData.ema200.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })),
       );
+    }
+
+    if (showVwap && indicatorData.vwap.length > 0) {
+      const vwapSeries = mainChart.addSeries(LineSeries, {
+        color: '#A78BFA',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      vwapSeries.setData(
+        indicatorData.vwap.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })),
+      );
+    }
+
+    if (showPoi && indicatorData.poi) {
+      const bullPoi = indicatorData.poi.bestLongPoi;
+      const bearPoi = indicatorData.poi.bestShortPoi;
+      if (bullPoi && bullPoi.entryPrice > 0) {
+        candleSeries.createPriceLine({
+          price: bullPoi.entryPrice,
+          color: '#00C087',
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `POI BUY (${bullPoi.kind})`,
+        });
+      }
+      if (bearPoi && bearPoi.entryPrice > 0) {
+        candleSeries.createPriceLine({
+          price: bearPoi.entryPrice,
+          color: '#F6465D',
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `POI SELL (${bearPoi.kind})`,
+        });
+      }
     }
 
     if (showSR) {
@@ -281,7 +362,20 @@ export function InteractiveCandleChart({
       mainChart.remove();
       rsiChart.remove();
     };
-  }, [candles, timeframe, showEma20, showEma50, showEma200, showSR, indicatorData, summary.resistances, summary.supports]);
+  }, [
+    candles,
+    timeframe,
+    showEma20,
+    showEma50,
+    showEma200,
+    showVwap,
+    showVolume,
+    showPoi,
+    showSR,
+    indicatorData,
+    summary.resistances,
+    summary.supports,
+  ]);
 
   return (
     <section aria-label="Grafik Candlestick Interaktif" className="cp-card p-3.5 sm:p-4">
@@ -311,7 +405,7 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowEma20((v) => !v)}
-            className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-medium transition ${
+            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
               showEma20
                 ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]'
                 : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
@@ -322,7 +416,7 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowEma50((v) => !v)}
-            className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-medium transition ${
+            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
               showEma50
                 ? 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#38BDF8]'
                 : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
@@ -333,7 +427,7 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowEma200((v) => !v)}
-            className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-medium transition ${
+            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
               showEma200
                 ? 'border-[#E2E8F0]/50 bg-[#E2E8F0]/15 text-[#EAECEF]'
                 : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
@@ -343,8 +437,41 @@ export function InteractiveCandleChart({
           </button>
           <button
             type="button"
+            onClick={() => setShowVwap((v) => !v)}
+            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+              showVwap
+                ? 'border-[#A78BFA]/60 bg-[#A78BFA]/15 text-[#A78BFA]'
+                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+            }`}
+          >
+            VWAP
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowVolume((v) => !v)}
+            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+              showVolume
+                ? 'border-[#00C087]/50 bg-[#00C087]/10 text-[#EAECEF]'
+                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+            }`}
+          >
+            Vol
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPoi((v) => !v)}
+            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+              showPoi
+                ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]'
+                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+            }`}
+          >
+            Zona POI
+          </button>
+          <button
+            type="button"
             onClick={() => setShowSR((v) => !v)}
-            className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-medium transition ${
+            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
               showSR
                 ? 'border-[#00C087]/50 bg-[#00C087]/15 text-[#00C087]'
                 : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
