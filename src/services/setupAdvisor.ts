@@ -635,10 +635,13 @@ export function compareBacktestStrategies(
   timeframe: Timeframe,
   targetRR: number,
   atrMultiplier: number,
+  directionFilter?: TradeDirection,
+  exitMode: 'PARTIAL_BE' | 'FIXED_RR' = 'PARTIAL_BE',
 ): StrategyComparisonItem[] {
   const defs: Array<{ id: BacktestStrategyId; label: string }> = [
-    { id: 'high_conviction', label: 'High-Conviction Trend' },
-    { id: 'ema_pullback', label: 'EMA 20/50 Pullback' },
+    { id: 'high_conviction', label: 'High-Conviction' },
+    { id: 'smc_sweep', label: 'SMC Sweep' },
+    { id: 'ema_pullback', label: 'EMA Pullback' },
     { id: 'breakout_volume', label: 'Breakout + Vol' },
     { id: 'rsi_reversal', label: 'RSI Reversal' },
   ];
@@ -654,12 +657,27 @@ export function compareBacktestStrategies(
         targetRR,
         atrMultiplier,
         feeRate: 0.001,
+        slippageRate: 0.0004,
+        directionFilter,
+        exitMode,
       }),
     }))
     .sort((a, b) => {
-      const score = (r: BacktestResult) =>
-        (r.totalTrades >= 3 ? 1 : 0.3) *
-        (r.profitFactor * 10 + r.expectancyR * 15 + r.netPnlPercent * 0.4);
+      const score = (r: BacktestResult) => {
+        const oosAdj =
+          r.oos.verdict === 'ROBUST'
+            ? 8
+            : r.oos.verdict === 'MODERATE'
+              ? 3
+              : r.oos.verdict === 'OVERFIT'
+                ? -6
+                : 0;
+        return (
+          (r.totalTrades >= 4 ? 1 : r.totalTrades >= 3 ? 0.65 : 0.25) *
+            (Math.min(r.profitFactor, 3.5) * 10 + r.expectancyR * 16 + r.netPnlPercent * 0.35) +
+          oosAdj
+        );
+      };
       return score(b.result) - score(a.result);
     });
 }

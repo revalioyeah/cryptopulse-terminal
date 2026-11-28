@@ -700,7 +700,7 @@ export async function runFuturesProScan(
         adjustedScore = Math.max(0, adjustedScore - 4);
       }
 
-      // Run DIRECTIONAL Anti-Look-Ahead Backtest on 500 real closed candles with slippage
+      // Run DIRECTIONAL Anti-Look-Ahead Backtest on 500 real closed candles (Partial TP1+BE + Slippage)
       const bt = runBacktest(closed, {
         symbol: coin.symbol,
         strategy,
@@ -710,7 +710,14 @@ export async function runFuturesProScan(
         feeRate: 0.001,
         slippageRate: 0.0004,
         directionFilter: chosenDir,
+        exitMode: 'PARTIAL_BE',
       });
+
+      if (bt.oos.verdict === 'ROBUST') {
+        adjustedScore = Math.min(100, adjustedScore + 4);
+      } else if (bt.oos.verdict === 'OVERFIT') {
+        adjustedScore = Math.max(0, adjustedScore - 6);
+      }
 
       const slDist = Math.abs(smartPoi.avgEntry - smartPoi.stopLoss);
       const nearestSup = chosenEval.supports[0];
@@ -749,10 +756,16 @@ export async function runFuturesProScan(
       if (!rejectReason && bt.profitFactor < config.minProfitFactor) {
         rejectReason = `Backtest ${chosenDir} PF ${bt.profitFactor} < min ${config.minProfitFactor}`;
       }
+      if (!rejectReason && bt.oos.verdict === 'OVERFIT' && bt.oos.outOfSampleTrades >= 3) {
+        rejectReason = `Walk-Forward OOS ${chosenDir} Overfit (30% bar terbaru PF ${bt.oos.outOfSampleProfitFactor})`;
+      }
 
       // Deep per-coin Live Derivatives check (OI 24h Change & Long/Short Crowding) ONLY for finalists!
       let openInterestChange24h: number | undefined;
       const extraReasons: string[] = [];
+      if (bt.oos.verdict === 'ROBUST') {
+        extraReasons.push(`OOS Robust (PF ${bt.oos.outOfSampleProfitFactor})`);
+      }
 
       if (!rejectReason) {
         try {

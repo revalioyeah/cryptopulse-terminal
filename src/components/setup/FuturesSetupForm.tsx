@@ -331,48 +331,62 @@ export function FuturesSetupForm({
     clearPendingSetupDraft();
   }, [pendingSetupDraft, coin.symbol, primaryCandles.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Apply 1-Click Backtest suggestion — automatically aligns to Limit POI when in POI_LIMIT mode!
+  // Apply 1-Click Backtest suggestion — aligns Limit POI + SL + TP1/TP2/TP3 to backtested R:R & ATR!
   useEffect(() => {
     if (!appliedBacktest) return;
     setTimeframe(appliedBacktest.params.timeframe);
     setSource('Backtest');
+    const dir = appliedBacktest.suggestedDirection;
+    const isLong = dir === 'LONG';
+    const btRR = appliedBacktest.params.targetRR;
+    const tp1Mult = Math.min(1.2, Math.max(0.95, btRR * 0.55));
+    const tp3Mult = Number((btRR * 1.45).toFixed(2));
+    const exitTag =
+      appliedBacktest.params.exitMode === 'PARTIAL_BE' ? 'TP1 40%+BE' : 'Fixed R:R';
 
     if (entryStyle === 'POI_LIMIT' && primaryCandles.length > 40) {
       const closed = primaryCandles.slice(0, -1);
       const smart = buildSmartFuturesLevels(
         closed,
         coin.price,
-        appliedBacktest.suggestedDirection,
+        dir,
         appliedBacktest.params.atrMultiplier,
         'POI_LIMIT',
       );
-      setDirection(appliedBacktest.suggestedDirection);
+      const slDist = Math.abs(smart.avgEntry - smart.stopLoss);
+      const scaledTp1 = isLong ? smart.avgEntry + slDist * tp1Mult : smart.avgEntry - slDist * tp1Mult;
+      const scaledTp2 = isLong ? smart.avgEntry + slDist * btRR : smart.avgEntry - slDist * btRR;
+      const scaledTp3 = isLong ? smart.avgEntry + slDist * tp3Mult : smart.avgEntry - slDist * tp3Mult;
+
+      setDirection(dir);
       setEntryMode('LAYERING');
       setActivePoiLabel(
-        `Backtest + Limit POI · ${smart.poiLabel} (${smart.poiDistancePercent >= 0 ? '+' : ''}${smart.poiDistancePercent}% dari Live)`,
+        `Backtest (${appliedBacktest.grade} · OOS ${appliedBacktest.oos.verdict}) + Limit ${smart.poiLabel}`,
       );
       setEntry1(Number(formatRawPrice(smart.entry1)));
       setEntry2(Number(formatRawPrice(smart.entry2)));
       setEntry3(Number(formatRawPrice(smart.entry3)));
       setStopLoss(Number(formatRawPrice(smart.stopLoss)));
-      setTp1(Number(formatRawPrice(smart.tp1)));
-      setTp2(Number(formatRawPrice(smart.tp2)));
-      setTp3(Number(formatRawPrice(smart.tp3)));
+      setTp1(Number(formatRawPrice(Math.max(scaledTp1, coin.price * 0.1))));
+      setTp2(Number(formatRawPrice(Math.max(scaledTp2, coin.price * 0.08))));
+      setTp3(Number(formatRawPrice(Math.max(scaledTp3, coin.price * 0.05))));
       setLeverage(smart.recommendedLeverage);
       setNotes(
-        `Backtest ${appliedBacktest.params.strategy} (${appliedBacktest.params.timeframe.toUpperCase()} · Grade ${appliedBacktest.grade} · PF ${appliedBacktest.profitFactor}) + Limit ${smart.poiLabel}`,
+        `Backtest ${appliedBacktest.params.strategy} (${appliedBacktest.params.timeframe.toUpperCase()} · ${exitTag} · R:R 1:${btRR} · Grade ${appliedBacktest.grade} · PF ${appliedBacktest.profitFactor} · OOS ${appliedBacktest.oos.verdict}) + Limit ${smart.poiLabel}`,
       );
     } else {
-      setDirection(appliedBacktest.suggestedDirection);
+      setDirection(dir);
       setEntryMode('SINGLE');
-      setActivePoiLabel('Backtest Market Execution');
+      setActivePoiLabel(
+        `Backtest Market (${appliedBacktest.grade} · OOS ${appliedBacktest.oos.verdict})`,
+      );
       setEntry1(Number(formatRawPrice(appliedBacktest.suggestedEntry)));
       setStopLoss(Number(formatRawPrice(appliedBacktest.suggestedStopLoss)));
       setTp1(Number(formatRawPrice(appliedBacktest.suggestedTp1)));
       setTp2(Number(formatRawPrice(appliedBacktest.suggestedTp2)));
       setTp3(Number(formatRawPrice(appliedBacktest.suggestedTp3)));
       setNotes(
-        `Backtest ${appliedBacktest.params.strategy} (${appliedBacktest.params.timeframe.toUpperCase()}) · Grade ${appliedBacktest.grade} · WR ${appliedBacktest.winRate}% · PF ${appliedBacktest.profitFactor}`,
+        `Backtest ${appliedBacktest.params.strategy} (${appliedBacktest.params.timeframe.toUpperCase()} · ${exitTag} · R:R 1:${btRR}) · Grade ${appliedBacktest.grade} · WR ${appliedBacktest.winRate}% · PF ${appliedBacktest.profitFactor} · OOS ${appliedBacktest.oos.verdict}`,
       );
     }
     onClearApplied();

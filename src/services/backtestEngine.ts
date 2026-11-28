@@ -1,25 +1,175 @@
 import type {
+  BacktestExitMode,
   BacktestGrade,
+  BacktestOosSummary,
   BacktestParams,
   BacktestResult,
+  BacktestStrategyId,
   BacktestTrade,
   Candle,
   EquityPoint,
+  Timeframe,
   TradeDirection,
 } from '../types';
-import { calculateATR, calculateEMA, calculateMACD, calculateRSI } from './indicators';
+import { calculateATR, calculateEMA, calculateMACD, calculateRSI, type MacdPoint } from './indicators';
 
 function buildMapByTime(points: Array<{ time: number; value: number }>): Map<number, number> {
   return new Map(points.map((p) => [p.time, p.value]));
 }
 
+function calcProfitFactor(trades: BacktestTrade[]): number {
+  const grossProfit = trades
+    .filter((t) => t.netPnlPercent > 0)
+    .reduce((acc, t) => acc + t.netPnlPercent, 0);
+  const grossLoss = Math.abs(
+    trades.filter((t) => t.netPnlPercent < 0).reduce((acc, t) => acc + t.netPnlPercent, 0),
+  );
+  if (grossLoss > 0) return Number((grossProfit / grossLoss).toFixed(2));
+  return grossProfit > 0 ? 3.5 : 0;
+}
+
+function evaluateStrategyBarSignal(
+  candles: Candle[],
+  i: number,
+  strategy: BacktestStrategyId,
+  ema20Map: Map<number, number>,
+  ema50Map: Map<number, number>,
+  rsiMap: Map<number, number>,
+  atrMap: Map<number, number>,
+  macdMap: Map<number, MacdPoint>,
+): TradeDirection | null {
+  const bar = candles[i];
+  const prevBar = candles[i - 1];
+  if (!bar || !prevBar) return null;
+
+  const ema20 = ema20Map.get(bar.time);
+  const ema50 = ema50Map.get(bar.time);
+  const rsi = rsiMap.get(bar.time);
+  const atr = atrMap.get(bar.time);
+  if (ema20 === undefined || ema50 === undefined || rsi === undefined || atr === undefined) {
+    return null;
+  }
+
+  if (strategy === 'high_conviction') {
+    const macdCur = macdMap.get(bar.time);
+    const macdPrev = macdMap.get(prevBar.time);
+    const distAtr = Math.abs(bar.close - ema20) / Math.max(atr, 1e-9);
+    const bullMacd = Boolean(
+      macdCur && macdPrev && (macdCur.histogram > 0 || macdCur.histogram > macdPrev.histogram),
+    );
+    const bearMacd = Boolean(
+      macdCur && macdPrev && (macdCur.histogram < 0 || macdCur.histogram < macdPrev.histogram),
+    );
+    if (
+      bar.close > ema20 &&
+      ema20 > ema50 &&
+      rsi >= 46 &&
+      rsi <= 69 &&
+      distAtr <= 2.0 &&
+      bullMacd &&
+      bar.close >= bar.open
+    ) {
+      return 'LONG';
+    }
+    if (
+      bar.close < ema20 &&
+      ema20 < ema50 &&
+      rsi >= 31 &&
+      rsi <= 54 &&
+      distAtr <= 2.0 &&
+      bearMacd &&
+      bar.close <= bar.open
+    ) {
+      return 'SHORT';
+    }
+    return null;
+  }
+
+  if (strategy === 'smc_sweep') {
+    // Institutional Liquidity Sweep & Reclaim: sweeps 15-bar swing high/low with >=42% rejection wick
+    // and closes back inside structure aligned with EMA50 trend bias
+    const lookback = candles.slice(Math.max(0, i - 15), i);
+    if (lookback.length < 10) return null;
+    const prevLow = Math.min(...lookback.map((c) => c.low));
+    const prevHigh = Math.max(...lookback.map((c) => c.high));
+    const barRange = Math.max(bar.high - bar.low, 1e-9);
+    const lowerWick = Math.min(bar.open, bar.close) - bar.low;
+    const upperWick = bar.high - Math.max(bar.open, bar.close);
+
+    if (
+      bar.low < prevLow &&
+      bar.close > prevLow &&
+      lowerWick / barRange >= 0.42 &&
+      bar.close >= ema50 * 0.992 &&
+      rsi >= 30 &&
+      rsi <= 62
+    ) {
+      return 'LONG';
+    }
+    if (
+      bar.high > prevHigh &&
+      bar.close < prevHigh &&
+      upperWick / barRange >= 0.42 &&
+      bar.close <= ema50 * 1.008 &&
+      rsi >= 38 &&
+      rsi <= 70
+    ) {
+      return 'SHORT';
+    }
+    return null;
+  }
+
+  if (strategy === 'ema_pullback') {
+    if (ema20 > ema50 && bar.low <= ema20 * 1.003 && bar.close > ema20 && rsi > 45 && rsi < 68) {
+      return 'LONG';
+    }
+    if (
+      ema20 < ema50 &&
+      bar.high >= ema20 * 0.997 &&
+      bar.close < ema20 &&
+      rsi < 55 &&
+      rsi > 32
+    ) {
+      return 'SHORT';
+    }
+    return null;
+  }
+
+  if (strategy === 'breakout_volume') {
+    const lookbackBars = candles.slice(Math.max(0, i - 20), i);
+    const avgVol =
+      lookbackBars.reduce((acc, c) => acc + c.volume, 0) / Math.max(lookbackBars.length, 1);
+    const prevHigh = Math.max(...lookbackBars.map((c) => c.high));
+    const prevLow = Math.min(...lookbackBars.map((c) => c.low));
+    const volSpike = bar.volume >= avgVol * 1.35;
+
+    if (volSpike && bar.close > prevHigh && bar.close > ema50) {
+      return 'LONG';
+    }
+    if (volSpike && bar.close < prevLow && bar.close < ema50) {
+      return 'SHORT';
+    }
+    return null;
+  }
+
+  // rsi_reversal
+  const prevRsi = rsiMap.get(prevBar.time) ?? rsi;
+  if (prevRsi < 33 && rsi >= 33 && bar.close > bar.open) {
+    return 'LONG';
+  }
+  if (prevRsi > 67 && rsi <= 67 && bar.close < bar.open) {
+    return 'SHORT';
+  }
+  return null;
+}
+
 /**
- * Anti Look-Ahead Bias Backtest Engine (Directional & Slippage-Aware):
+ * Institutional Anti Look-Ahead Bias Backtest Engine:
  * - Sinyal dievaluasi ketat hanya pada bar tertutup `i` menggunakan data `<= i`.
  * - Eksekusi entry selalu dilakukan di harga `open` bar berikutnya `i + 1`.
- * - Mendukung filter arah (`LONG` saja / `SHORT` saja) agar sinyal live diaudit terhadap edge arah yang sama.
- * - Jika SL dan TP keduanya tersentuh di bar yang sama, SL diprioritaskan (konservatif).
- * - Potongan fee trading (default 0.1%) + slippage eksekusi (default 0.04% per sisi).
+ * - Mendukung mode Exit `PARTIAL_BE` (40% TP1 + Move SL to Breakeven) & `FIXED_RR` + Time-Stop 48 bar.
+ * - Mendukung filter arah (`LONG` saja / `SHORT` saja) + fee + slippage realistis.
+ * - Menyertakan Walk-Forward Out-of-Sample Validation (70% In-Sample vs 30% Out-of-Sample terbaru).
  */
 export function runBacktest(candles: Candle[], params: BacktestParams): BacktestResult {
   const ema20Map = buildMapByTime(calculateEMA(candles, 20));
@@ -39,17 +189,27 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
   const riskPerTradePct = 1.0; // 1% account risk per backtest trade
   const feeRate = params.feeRate || 0.001; // 0.1%
   const slippageRate = params.slippageRate ?? 0.0004; // 0.04% realistic perp execution slippage per side
+  const exitMode: BacktestExitMode = params.exitMode ?? 'PARTIAL_BE';
+  const maxHoldBars = 48;
+  const tp1Weight = 0.4;
+  const tp1R = Number(Math.min(1.2, Math.max(0.95, params.targetRR * 0.55)).toFixed(2));
 
   let openPosition: {
     direction: TradeDirection;
+    entryIndex: number;
     entryTime: number;
     entryPrice: number;
     stopLoss: number;
+    tp1Price: number;
     takeProfit: number;
+    stopDistance: number;
     stopDistPct: number;
+    tp1Hit: boolean;
   } | null = null;
 
   const startIndex = Math.min(55, Math.max(20, Math.floor(candles.length * 0.15)));
+  const oosSplitIndex = Math.floor(startIndex + (candles.length - startIndex) * 0.7);
+  const oosSplitTime = candles[oosSplitIndex]?.time ?? 0;
 
   if (candles.length > startIndex) {
     equityCurve.push({ time: candles[startIndex].time, equity: 100 });
@@ -59,34 +219,82 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     const bar = candles[i];
     const nextBar = candles[i + 1];
 
-    // 1. Manage active position on current bar `i` (conservative SL-first check)
+    // 1. Manage active position on current bar `i` (conservative SL-first check!)
     if (openPosition) {
       let exitPrice: number | null = null;
-      let outcome: 'WIN' | 'LOSS' | null = null;
+      let outcome: BacktestTrade['outcome'] | null = null;
+      let rawR = 0;
+      const holdBars = Math.max(1, i - openPosition.entryIndex);
 
       if (openPosition.direction === 'LONG') {
-        if (bar.low <= openPosition.stopLoss) {
+        const hitSl = bar.low <= openPosition.stopLoss;
+        const hitTp2 = bar.high >= openPosition.takeProfit;
+        const hitTp1 =
+          exitMode === 'PARTIAL_BE' && !openPosition.tp1Hit && bar.high >= openPosition.tp1Price;
+
+        if (hitSl) {
           exitPrice = openPosition.stopLoss;
-          outcome = 'LOSS';
-        } else if (bar.high >= openPosition.takeProfit) {
+          if (openPosition.tp1Hit) {
+            // Remaining 60% stopped at Breakeven after 40% TP1 already banked!
+            outcome = 'PARTIAL_BE';
+            rawR = tp1Weight * tp1R;
+          } else {
+            outcome = 'LOSS';
+            rawR = -1;
+          }
+        } else if (hitTp2) {
           exitPrice = openPosition.takeProfit;
           outcome = 'WIN';
+          rawR =
+            exitMode === 'PARTIAL_BE'
+              ? tp1Weight * tp1R + (1 - tp1Weight) * params.targetRR
+              : params.targetRR;
+        } else if (hitTp1) {
+          // Lock 40% at TP1 and move SL to Breakeven (+ tiny fee buffer) for remaining 60%
+          openPosition.tp1Hit = true;
+          openPosition.stopLoss = openPosition.entryPrice * (1 + feeRate * 0.5);
+        } else if (holdBars >= maxHoldBars) {
+          exitPrice = bar.close;
+          const remR = (bar.close - openPosition.entryPrice) / Math.max(openPosition.stopDistance, 1e-9);
+          rawR = openPosition.tp1Hit ? tp1Weight * tp1R + (1 - tp1Weight) * remR : remR;
+          outcome = openPosition.tp1Hit && rawR > 0 ? 'PARTIAL_BE' : 'TIMEOUT';
         }
       } else {
-        if (bar.high >= openPosition.stopLoss) {
+        const hitSl = bar.high >= openPosition.stopLoss;
+        const hitTp2 = bar.low <= openPosition.takeProfit;
+        const hitTp1 =
+          exitMode === 'PARTIAL_BE' && !openPosition.tp1Hit && bar.low <= openPosition.tp1Price;
+
+        if (hitSl) {
           exitPrice = openPosition.stopLoss;
-          outcome = 'LOSS';
-        } else if (bar.low <= openPosition.takeProfit) {
+          if (openPosition.tp1Hit) {
+            outcome = 'PARTIAL_BE';
+            rawR = tp1Weight * tp1R;
+          } else {
+            outcome = 'LOSS';
+            rawR = -1;
+          }
+        } else if (hitTp2) {
           exitPrice = openPosition.takeProfit;
           outcome = 'WIN';
+          rawR =
+            exitMode === 'PARTIAL_BE'
+              ? tp1Weight * tp1R + (1 - tp1Weight) * params.targetRR
+              : params.targetRR;
+        } else if (hitTp1) {
+          openPosition.tp1Hit = true;
+          openPosition.stopLoss = openPosition.entryPrice * (1 - feeRate * 0.5);
+        } else if (holdBars >= maxHoldBars) {
+          exitPrice = bar.close;
+          const remR = (openPosition.entryPrice - bar.close) / Math.max(openPosition.stopDistance, 1e-9);
+          rawR = openPosition.tp1Hit ? tp1Weight * tp1R + (1 - tp1Weight) * remR : remR;
+          outcome = openPosition.tp1Hit && rawR > 0 ? 'PARTIAL_BE' : 'TIMEOUT';
         }
       }
 
       if (exitPrice !== null && outcome !== null) {
-        // Calculate round-trip fee + slippage impact normalized to risk unit
         const totalCostPct = (feeRate + slippageRate) * 2;
         const feeInR = totalCostPct / Math.max(openPosition.stopDistPct, 0.003);
-        const rawR = outcome === 'WIN' ? params.targetRR : -1;
         const netR = rawR - feeInR;
         const netPnlPercent = netR * riskPerTradePct;
 
@@ -106,6 +314,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
           outcome,
           netPnlPercent: Number(netPnlPercent.toFixed(2)),
           rMultiple: Number(netR.toFixed(2)),
+          holdBars,
         });
 
         equityCurve.push({ time: bar.time, equity: Number(equity.toFixed(2)) });
@@ -115,93 +324,30 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     }
 
     // 2. Evaluate strategy entry signal strictly on closed bar `i`, enter at `nextBar.open`
-    const ema20 = ema20Map.get(bar.time);
-    const ema50 = ema50Map.get(bar.time);
-    const rsi = rsiMap.get(bar.time);
-    const atr = atrMap.get(bar.time);
-    const prevBar = candles[i - 1];
-    if (ema20 === undefined || ema50 === undefined || rsi === undefined || atr === undefined) {
-      continue;
-    }
+    let signal = evaluateStrategyBarSignal(
+      candles,
+      i,
+      params.strategy,
+      ema20Map,
+      ema50Map,
+      rsiMap,
+      atrMap,
+      macdMap,
+    );
 
-    let signal: TradeDirection | null = null;
-
-    if (params.strategy === 'high_conviction') {
-      // Mirrors live HIGH_CONVICTION scanner: EMA20/50 trend + MACD momentum + healthy RSI + non-overextended
-      const macdCur = macdMap.get(bar.time);
-      const macdPrev = macdMap.get(prevBar.time);
-      const distAtr = Math.abs(bar.close - ema20) / Math.max(atr, 1e-9);
-      const bullMacd = Boolean(
-        macdCur && macdPrev && (macdCur.histogram > 0 || macdCur.histogram > macdPrev.histogram),
-      );
-      const bearMacd = Boolean(
-        macdCur && macdPrev && (macdCur.histogram < 0 || macdCur.histogram < macdPrev.histogram),
-      );
-      if (
-        bar.close > ema20 &&
-        ema20 > ema50 &&
-        rsi >= 46 &&
-        rsi <= 69 &&
-        distAtr <= 2.0 &&
-        bullMacd &&
-        bar.close >= bar.open
-      ) {
-        signal = 'LONG';
-      } else if (
-        bar.close < ema20 &&
-        ema20 < ema50 &&
-        rsi >= 31 &&
-        rsi <= 54 &&
-        distAtr <= 2.0 &&
-        bearMacd &&
-        bar.close <= bar.open
-      ) {
-        signal = 'SHORT';
-      }
-    } else if (params.strategy === 'ema_pullback') {
-      // Trend pullback to EMA20 with close confirmation
-      if (ema20 > ema50 && bar.low <= ema20 * 1.003 && bar.close > ema20 && rsi > 45 && rsi < 68) {
-        signal = 'LONG';
-      } else if (
-        ema20 < ema50 &&
-        bar.high >= ema20 * 0.997 &&
-        bar.close < ema20 &&
-        rsi < 55 &&
-        rsi > 32
-      ) {
-        signal = 'SHORT';
-      }
-    } else if (params.strategy === 'breakout_volume') {
-      const lookbackBars = candles.slice(Math.max(0, i - 20), i);
-      const avgVol =
-        lookbackBars.reduce((acc, c) => acc + c.volume, 0) / Math.max(lookbackBars.length, 1);
-      const prevHigh = Math.max(...lookbackBars.map((c) => c.high));
-      const prevLow = Math.min(...lookbackBars.map((c) => c.low));
-      const volSpike = bar.volume >= avgVol * 1.35;
-
-      if (volSpike && bar.close > prevHigh && bar.close > ema50) {
-        signal = 'LONG';
-      } else if (volSpike && bar.close < prevLow && bar.close < ema50) {
-        signal = 'SHORT';
-      }
-    } else if (params.strategy === 'rsi_reversal') {
-      const prevRsi = rsiMap.get(prevBar.time) ?? rsi;
-      if (prevRsi < 33 && rsi >= 33 && bar.close > bar.open) {
-        signal = 'LONG';
-      } else if (prevRsi > 67 && rsi <= 67 && bar.close < bar.open) {
-        signal = 'SHORT';
-      }
-    }
-
-    // Strict directional filter when auditing a specific live LONG or SHORT candidate
     if (signal && params.directionFilter && signal !== params.directionFilter) {
       signal = null;
     }
 
     if (signal) {
+      const atr = atrMap.get(bar.time) ?? bar.close * 0.015;
       const entryPrice = nextBar.open;
       const stopDistance = Math.max(atr * params.atrMultiplier, entryPrice * 0.004);
       const stopLoss = signal === 'LONG' ? entryPrice - stopDistance : entryPrice + stopDistance;
+      const tp1Price =
+        signal === 'LONG'
+          ? entryPrice + stopDistance * tp1R
+          : entryPrice - stopDistance * tp1R;
       const takeProfit =
         signal === 'LONG'
           ? entryPrice + stopDistance * params.targetRR
@@ -209,11 +355,15 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
 
       openPosition = {
         direction: signal,
+        entryIndex: i + 1,
         entryTime: nextBar.time,
         entryPrice,
         stopLoss,
+        tp1Price,
         takeProfit,
+        stopDistance,
         stopDistPct: stopDistance / entryPrice,
+        tp1Hit: false,
       };
     }
   }
@@ -227,7 +377,8 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
   }
 
   const totalTrades = trades.length;
-  const wins = trades.filter((t) => t.outcome === 'WIN').length;
+  const wins = trades.filter((t) => t.netPnlPercent > 0).length;
+  const partialBeCount = trades.filter((t) => t.outcome === 'PARTIAL_BE').length;
   const losses = totalTrades - wins;
   const winRate = totalTrades > 0 ? (wins / totalTrades) * 100 : 0;
 
@@ -235,22 +386,43 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
   const shortTrades = trades.filter((t) => t.direction === 'SHORT');
   const longWinRate =
     longTrades.length > 0
-      ? (longTrades.filter((t) => t.outcome === 'WIN').length / longTrades.length) * 100
+      ? (longTrades.filter((t) => t.netPnlPercent > 0).length / longTrades.length) * 100
       : 0;
   const shortWinRate =
     shortTrades.length > 0
-      ? (shortTrades.filter((t) => t.outcome === 'WIN').length / shortTrades.length) * 100
+      ? (shortTrades.filter((t) => t.netPnlPercent > 0).length / shortTrades.length) * 100
       : 0;
+  const longProfitFactor = calcProfitFactor(longTrades);
+  const shortProfitFactor = calcProfitFactor(shortTrades);
 
   const expectancyR =
     totalTrades > 0
       ? trades.reduce((acc, t) => acc + t.rMultiple, 0) / totalTrades
       : 0;
 
+  // Trade-level Sharpe ratio (mean R / stdDev R * sqrt(N))
+  let sharpeRatio = 0;
+  if (totalTrades >= 3) {
+    const meanR = expectancyR;
+    const variance =
+      trades.reduce((acc, t) => acc + (t.rMultiple - meanR) ** 2, 0) / Math.max(totalTrades - 1, 1);
+    const stdR = Math.sqrt(variance);
+    sharpeRatio = stdR > 0 ? Number(((meanR / stdR) * Math.sqrt(totalTrades)).toFixed(2)) : 0;
+  }
+
+  const avgHoldBars =
+    totalTrades > 0
+      ? Number(
+          (
+            trades.reduce((acc, t) => acc + (t.holdBars ?? 1), 0) / totalTrades
+          ).toFixed(1),
+        )
+      : 0;
+
   let maxConsecutiveLosses = 0;
   let currentLossStreak = 0;
   for (const t of trades) {
-    if (t.outcome === 'LOSS') {
+    if (t.netPnlPercent <= 0) {
       currentLossStreak += 1;
       if (currentLossStreak > maxConsecutiveLosses) {
         maxConsecutiveLosses = currentLossStreak;
@@ -260,41 +432,147 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     }
   }
 
-  const grossProfit = trades
-    .filter((t) => t.netPnlPercent > 0)
-    .reduce((acc, t) => acc + t.netPnlPercent, 0);
-  const grossLoss = Math.abs(
-    trades.filter((t) => t.netPnlPercent < 0).reduce((acc, t) => acc + t.netPnlPercent, 0),
-  );
-  const profitFactor =
-    grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 3.5 : 0;
+  const profitFactor = calcProfitFactor(trades);
   const netPnlPercent = equity - 100;
 
+  // Walk-Forward Out-of-Sample Validation (70% In-Sample vs 30% Recent Out-of-Sample)
+  const isTrades = trades.filter((t) => t.entryTime < oosSplitTime);
+  const oosTrades = trades.filter((t) => t.entryTime >= oosSplitTime);
+  const isWinRate =
+    isTrades.length > 0
+      ? (isTrades.filter((t) => t.netPnlPercent > 0).length / isTrades.length) * 100
+      : 0;
+  const isExpR =
+    isTrades.length > 0
+      ? isTrades.reduce((acc, t) => acc + t.rMultiple, 0) / isTrades.length
+      : 0;
+  const oosWinRate =
+    oosTrades.length > 0
+      ? (oosTrades.filter((t) => t.netPnlPercent > 0).length / oosTrades.length) * 100
+      : 0;
+  const oosExpR =
+    oosTrades.length > 0
+      ? oosTrades.reduce((acc, t) => acc + t.rMultiple, 0) / oosTrades.length
+      : 0;
+  const oosPf = calcProfitFactor(oosTrades);
+
+  let oosVerdict: BacktestOosSummary['verdict'] = 'INSUFFICIENT';
+  if (isTrades.length >= 2 && oosTrades.length >= 2) {
+    if (oosPf >= 1.25 && oosExpR > 0.08 && isExpR >= -0.05) {
+      oosVerdict = 'ROBUST';
+    } else if (oosPf >= 1.0 && oosExpR >= 0) {
+      oosVerdict = 'MODERATE';
+    } else {
+      oosVerdict = 'OVERFIT';
+    }
+  }
+
+  const oos: BacktestOosSummary = {
+    inSampleTrades: isTrades.length,
+    inSampleWinRate: Number(isWinRate.toFixed(1)),
+    inSampleExpectancyR: Number(isExpR.toFixed(2)),
+    outOfSampleTrades: oosTrades.length,
+    outOfSampleWinRate: Number(oosWinRate.toFixed(1)),
+    outOfSampleProfitFactor: oosPf,
+    outOfSampleExpectancyR: Number(oosExpR.toFixed(2)),
+    verdict: oosVerdict,
+  };
+
   let grade: BacktestGrade = 'C';
-  if (totalTrades >= 6 && profitFactor >= 1.8 && winRate >= 48 && netPnlPercent > 8 && maxDrawdownPercent < 10) {
+  if (
+    totalTrades >= 6 &&
+    profitFactor >= 1.75 &&
+    expectancyR >= 0.2 &&
+    netPnlPercent > 6 &&
+    maxDrawdownPercent < 10 &&
+    oosVerdict !== 'OVERFIT'
+  ) {
     grade = 'A+';
-  } else if (totalTrades >= 5 && profitFactor >= 1.45 && netPnlPercent > 4) {
+  } else if (totalTrades >= 5 && profitFactor >= 1.4 && netPnlPercent > 3) {
     grade = 'A';
-  } else if (totalTrades >= 4 && profitFactor >= 1.2 && netPnlPercent > 0) {
+  } else if (totalTrades >= 4 && profitFactor >= 1.15 && netPnlPercent > 0) {
     grade = 'B+';
   } else if (totalTrades >= 3 && profitFactor >= 0.95) {
     grade = 'B';
   }
 
-  // Derive latest actionable setup parameters for 1-Click Apply
+  // Real Live Signal Audit on latest 3 closed candles (index length-1, length-2, length-3)
+  const latestIdx = candles.length - 1;
+  const latestSignal =
+    latestIdx >= 20
+      ? evaluateStrategyBarSignal(
+          candles,
+          latestIdx,
+          params.strategy,
+          ema20Map,
+          ema50Map,
+          rsiMap,
+          atrMap,
+          macdMap,
+        )
+      : null;
+
+  let recentSignal: TradeDirection | null = null;
+  let recentBarsAgo = 0;
+  if (!latestSignal) {
+    for (let offset = 1; offset <= 3; offset++) {
+      const idx = latestIdx - offset;
+      if (idx < 20) break;
+      const sig = evaluateStrategyBarSignal(
+        candles,
+        idx,
+        params.strategy,
+        ema20Map,
+        ema50Map,
+        rsiMap,
+        atrMap,
+        macdMap,
+      );
+      if (sig && (!params.directionFilter || sig === params.directionFilter)) {
+        recentSignal = sig;
+        recentBarsAgo = offset;
+        break;
+      }
+    }
+  }
+
   const latestClose = lastCandle?.close ?? 100;
   const latestAtr = atrArr[atrArr.length - 1]?.value ?? latestClose * 0.015;
   const latestEma20 = ema20Map.get(lastCandle?.time ?? 0) ?? latestClose;
   const latestEma50 = ema50Map.get(lastCandle?.time ?? 0) ?? latestClose;
 
-  const suggestedDirection: TradeDirection = latestEma20 >= latestEma50 ? 'LONG' : 'SHORT';
+  const validLatestSignal =
+    latestSignal && (!params.directionFilter || latestSignal === params.directionFilter)
+      ? latestSignal
+      : null;
+
+  let liveSignalStatus: BacktestResult['liveSignalStatus'] = 'STANDBY';
+  let liveSignalNote = 'Menunggu konfirmasi bar tertutup sesuai aturan strategi.';
+  let suggestedDirection: TradeDirection =
+    params.directionFilter ?? (latestEma20 >= latestEma50 ? 'LONG' : 'SHORT');
+
+  if (validLatestSignal) {
+    liveSignalStatus = 'ACTIVE_NOW';
+    suggestedDirection = validLatestSignal;
+    liveSignalNote = `Bar tertutup terakhir MEMICU sinyal ${validLatestSignal} (${params.strategy}) — siap pasang Limit POI.`;
+  } else if (recentSignal) {
+    liveSignalStatus = 'RECENT_3BARS';
+    suggestedDirection = recentSignal;
+    liveSignalNote = `Trigger ${recentSignal} muncul ${recentBarsAgo} bar lalu — pantau Limit Pullback POI (hindari kejar Market).`;
+  } else if (!params.directionFilter) {
+    // Prefer direction with stronger historical edge if EMA trend agrees
+    const trendDir: TradeDirection = latestEma20 >= latestEma50 ? 'LONG' : 'SHORT';
+    suggestedDirection = trendDir;
+    liveSignalNote = `Trend EMA ${trendDir === 'LONG' ? 'Bullish (20>50)' : 'Bearish (20<50)'} — tunggu pullback ke zona POI.`;
+  }
+
   const slDist = Math.max(latestAtr * params.atrMultiplier, latestClose * 0.005);
   const suggestedStopLoss =
     suggestedDirection === 'LONG' ? latestClose - slDist : latestClose + slDist;
   const suggestedTp1 =
     suggestedDirection === 'LONG'
-      ? latestClose + slDist * Math.max(1.2, params.targetRR * 0.6)
-      : latestClose - slDist * Math.max(1.2, params.targetRR * 0.6);
+      ? latestClose + slDist * tp1R
+      : latestClose - slDist * tp1R;
   const suggestedTp2 =
     suggestedDirection === 'LONG'
       ? latestClose + slDist * params.targetRR
@@ -305,19 +583,29 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
       : latestClose - slDist * (params.targetRR * 1.45);
 
   return {
-    params,
+    params: { ...params, exitMode, slippageRate },
     candleCount: candles.length,
     totalTrades,
     wins,
     losses,
+    partialBeCount,
     winRate: Number(winRate.toFixed(1)),
-    profitFactor: Number(profitFactor.toFixed(2)),
+    profitFactor,
     netPnlPercent: Number(netPnlPercent.toFixed(2)),
     maxDrawdownPercent: Number(maxDrawdownPercent.toFixed(2)),
     expectancyR: Number(expectancyR.toFixed(2)),
+    sharpeRatio,
+    avgHoldBars,
     maxConsecutiveLosses,
     longWinRate: Number(longWinRate.toFixed(1)),
     shortWinRate: Number(shortWinRate.toFixed(1)),
+    longProfitFactor,
+    shortProfitFactor,
+    longTradesCount: longTrades.length,
+    shortTradesCount: shortTrades.length,
+    oos,
+    liveSignalStatus,
+    liveSignalNote,
     grade,
     equityCurve,
     trades,
@@ -329,4 +617,82 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     suggestedTp3: Number(suggestedTp3.toPrecision(6)),
     atrValue: latestAtr,
   };
+}
+
+export interface OptimizedBacktestPick {
+  strategy: BacktestStrategyId;
+  targetRR: number;
+  atrMultiplier: number;
+  result: BacktestResult;
+  robustScore: number;
+}
+
+/**
+ * Anti-Overfit Grid Optimizer:
+ * Scans Strategy x Target R:R x ATR Multiplier and prioritizes Walk-Forward OOS robustness
+ * instead of pure curve-fitted past PnL.
+ */
+export function optimizeBacktestSetup(
+  candles: Candle[],
+  symbol: string,
+  timeframe: Timeframe,
+  directionFilter?: TradeDirection,
+  exitMode: BacktestExitMode = 'PARTIAL_BE',
+): OptimizedBacktestPick | null {
+  if (candles.length < 80) return null;
+
+  const strategies: BacktestStrategyId[] = [
+    'high_conviction',
+    'smc_sweep',
+    'ema_pullback',
+    'breakout_volume',
+    'rsi_reversal',
+  ];
+  const rrGrid = [1.8, 2.2, 2.6, 3.0];
+  const atrGrid = [1.2, 1.5, 1.8, 2.2];
+
+  let best: OptimizedBacktestPick | null = null;
+
+  for (const strategy of strategies) {
+    for (const targetRR of rrGrid) {
+      for (const atrMultiplier of atrGrid) {
+        const res = runBacktest(candles, {
+          symbol,
+          strategy,
+          timeframe,
+          targetRR,
+          atrMultiplier,
+          feeRate: 0.001,
+          slippageRate: 0.0004,
+          directionFilter,
+          exitMode,
+        });
+
+        const sampleWeight = res.totalTrades >= 6 ? 1.0 : res.totalTrades >= 4 ? 0.72 : 0.25;
+        const oosBonus =
+          res.oos.verdict === 'ROBUST'
+            ? 14
+            : res.oos.verdict === 'MODERATE'
+              ? 6
+              : res.oos.verdict === 'OVERFIT'
+                ? -10
+                : 0;
+        const ddPenalty = Math.max(0, res.maxDrawdownPercent - 8) * 0.9;
+        const robustScore =
+          sampleWeight *
+            (Math.min(res.profitFactor, 3.5) * 10 +
+              res.expectancyR * 18 +
+              res.sharpeRatio * 4 +
+              res.oos.outOfSampleExpectancyR * 12) +
+          oosBonus -
+          ddPenalty;
+
+        if (!best || robustScore > best.robustScore) {
+          best = { strategy, targetRR, atrMultiplier, result: res, robustScore };
+        }
+      }
+    }
+  }
+
+  return best;
 }

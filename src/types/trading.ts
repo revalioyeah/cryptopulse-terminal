@@ -98,10 +98,12 @@ export interface SpotSetup {
 
 export type BacktestStrategyId =
   | 'high_conviction'
+  | 'smc_sweep'
   | 'ema_pullback'
   | 'breakout_volume'
   | 'rsi_reversal';
 export type BacktestGrade = 'A+' | 'A' | 'B+' | 'B' | 'C';
+export type BacktestExitMode = 'PARTIAL_BE' | 'FIXED_RR';
 
 export interface BacktestParams {
   symbol: string;
@@ -112,6 +114,7 @@ export interface BacktestParams {
   feeRate: number; // default 0.001 (0.1%)
   slippageRate?: number; // default 0.0004 (0.04% per side)
   directionFilter?: TradeDirection; // evaluate ONLY LONG or SHORT trades when set
+  exitMode?: BacktestExitMode; // default 'PARTIAL_BE' (40% TP1 + Move SL to BE) or 'FIXED_RR'
 }
 
 export interface BacktestTrade {
@@ -122,9 +125,21 @@ export interface BacktestTrade {
   exitPrice: number;
   stopLoss: number;
   takeProfit: number;
-  outcome: 'WIN' | 'LOSS';
+  outcome: 'WIN' | 'PARTIAL_BE' | 'LOSS' | 'TIMEOUT';
   netPnlPercent: number;
   rMultiple: number;
+  holdBars?: number;
+}
+
+export interface BacktestOosSummary {
+  inSampleTrades: number;
+  inSampleWinRate: number;
+  inSampleExpectancyR: number;
+  outOfSampleTrades: number;
+  outOfSampleWinRate: number;
+  outOfSampleProfitFactor: number;
+  outOfSampleExpectancyR: number;
+  verdict: 'ROBUST' | 'MODERATE' | 'OVERFIT' | 'INSUFFICIENT';
 }
 
 export interface EquityPoint {
@@ -138,14 +153,24 @@ export interface BacktestResult {
   totalTrades: number;
   wins: number;
   losses: number;
+  partialBeCount: number;
   winRate: number;
   profitFactor: number;
   netPnlPercent: number;
   maxDrawdownPercent: number;
   expectancyR: number;
+  sharpeRatio: number;
+  avgHoldBars: number;
   maxConsecutiveLosses: number;
   longWinRate: number;
   shortWinRate: number;
+  longProfitFactor: number;
+  shortProfitFactor: number;
+  longTradesCount: number;
+  shortTradesCount: number;
+  oos: BacktestOosSummary;
+  liveSignalStatus: 'ACTIVE_NOW' | 'RECENT_3BARS' | 'STANDBY';
+  liveSignalNote: string;
   grade: BacktestGrade;
   equityCurve: EquityPoint[];
   trades: BacktestTrade[];
