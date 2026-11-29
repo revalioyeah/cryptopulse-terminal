@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import type {
   AutoSignalConfig,
   AutoSignalLog,
+  HlCachedPosition,
   SetupStatus,
   SpotSetup,
   TrackedWhaleWallet,
@@ -19,10 +20,12 @@ export interface TradingPersistedData {
   scannerLogs: AutoSignalLog[];
   scannerCooldowns: Record<string, number>;
   trackedWhaleWallets?: TrackedWhaleWallet[];
+  hlWhalePositionsCache?: Record<string, HlCachedPosition>;
 }
 
 interface TradingState extends TradingPersistedData {
   trackedWhaleWallets: TrackedWhaleWallet[];
+  hlWhalePositionsCache: Record<string, HlCachedPosition>;
   demoCleanedV2?: boolean;
   toggleWatchlist: (symbol: string) => boolean;
   addToWatchlistBatch: (symbols: string[]) => number;
@@ -40,6 +43,7 @@ interface TradingState extends TradingPersistedData {
   markScannerLogTelegramSent: (id: string) => void;
   clearScannerLogs: () => void;
   setSymbolCooldown: (symbol: string, timestamp: number) => void;
+  setHlWhalePositionsCache: (cache: Record<string, HlCachedPosition>) => void;
   addTrackedWhaleWallet: (wallet: TrackedWhaleWallet) => boolean;
   removeTrackedWhaleWallet: (address: string, kind: TrackedWhaleWallet['kind']) => void;
 
@@ -84,6 +88,7 @@ export const useTradingStore = create<TradingState>()(
       scannerLogs: [],
       scannerCooldowns: {},
       trackedWhaleWallets: [],
+      hlWhalePositionsCache: {},
       demoCleanedV2: true,
 
       toggleWatchlist: (symbol) => {
@@ -183,6 +188,8 @@ export const useTradingStore = create<TradingState>()(
           scannerCooldowns: { ...state.scannerCooldowns, [symbol]: timestamp },
         })),
 
+      setHlWhalePositionsCache: (cache) => set({ hlWhalePositionsCache: cache }),
+
       addTrackedWhaleWallet: (wallet) => {
         const norm = wallet.address.trim().toLowerCase();
         const exists = get().trackedWhaleWallets.some(
@@ -225,6 +232,10 @@ export const useTradingStore = create<TradingState>()(
           trackedWhaleWallets: Array.isArray(data.trackedWhaleWallets)
             ? data.trackedWhaleWallets
             : state.trackedWhaleWallets,
+          hlWhalePositionsCache:
+            data.hlWhalePositionsCache && Object.keys(data.hlWhalePositionsCache).length > 0
+              ? data.hlWhalePositionsCache
+              : state.hlWhalePositionsCache,
         })),
     }),
     {

@@ -8,6 +8,7 @@ import { useGlobalAutoScanner } from './hooks/useAutoScanner';
 import { useBinanceStream } from './hooks/useBinanceStream';
 import { useCloudSync } from './hooks/useCloudSync';
 import { usePriceAlertWatcher } from './hooks/usePriceAlertWatcher';
+import { useWhaleSetupGuard } from './hooks/useWhaleSetupGuard';
 import { useAppStore } from './store/useAppStore';
 import { formatDateTime, formatUsd } from './utils/format';
 
@@ -61,6 +62,7 @@ function TerminalApp() {
   useBinanceStream();
   usePriceAlertWatcher();
   useGlobalAutoScanner();
+  useWhaleSetupGuard();
   const { incomingPrompt, confirmIncomingPrompt, cancelIncomingPrompt } = useCloudSync();
 
   const activeTab = useAppStore((s) => s.activeTab);

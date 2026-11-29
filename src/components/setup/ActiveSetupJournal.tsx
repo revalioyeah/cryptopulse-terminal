@@ -258,11 +258,17 @@ export function ActiveSetupJournal() {
       {/* Journal List */}
       <div className="cp-card p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <BookOpen className="h-4 w-4 text-[#F0B90B]" />
             <h2 className="text-sm font-semibold text-[#EAECEF]">
               Active Setup Tracker &amp; Mini Journal
             </h2>
+            <span
+              title="Whale Setup Guard aktif otomatis (Live 2m + Cloud 24/7): memberi alert Toast & Telegram jika Whale Futures Hyperliquid Open, Close, Flip, atau Pangkas ≥60% posisi pada koin yang sama dengan setup aktif Anda."
+              className="inline-flex items-center gap-1 rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/10 px-2 py-0.5 text-[10px] font-semibold text-[#38BDF8]"
+            >
+              <span>🛡️ Whale Guard Aktif (Open/Close/Flip)</span>
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

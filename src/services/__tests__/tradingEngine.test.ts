@@ -13,8 +13,10 @@ import {
 import {
   formatAutoScannerDigestTelegram,
   formatAutoScannerTelegram,
+  formatWhaleSetupGuardTelegram,
 } from '../../utils/telegramFormatters';
 import { sendTelegramHtmlMessage } from '../adapters/telegramAdapter';
+import { buildHlPositionsCache, detectWhaleSetupMoves } from '../whaleSetupGuard';
 
 function buildSyntheticCandles(count: number): Candle[] {
   const candles: Candle[] = [];
@@ -349,4 +351,154 @@ describe('Telegram Transport Guard', () => {
     expect(res.message).toContain('bot sendiri');
   });
 });
+
+describe('Whale Setup Guard (OPEN / CLOSE / FLIP / TRIM on User Active Setups)', () => {
+  const walletA = '0x7fdafde5cfb5465924316eced2d3715494c517d1';
+  const walletB = '0xecb63caa47c7c4e77f60f1ce858cf28dc2b82b00';
+
+  const baseSetup = {
+    id: 'fut-btc',
+    symbol: 'BTCUSDT',
+    baseAsset: 'BTC',
+    direction: 'LONG' as const,
+    timeframe: '1h' as const,
+    entryMode: 'SINGLE' as const,
+    entries: [{ price: 60000, weightPercent: 100 }],
+    avgEntry: 60000,
+    stopLoss: 59000,
+    takeProfits: [],
+    accountEquity: 5000,
+    riskPercent: 1,
+    leverage: 5,
+    riskAmountUsdt: 50,
+    positionSizeUsdt: 3000,
+    positionQty: 0.05,
+    marginRequiredUsdt: 600,
+    estimatedLiquidation: 50000,
+    rrTp1: 1.2,
+    rrTp2: 2.2,
+    rrTp3: 3.2,
+    btcBetaAligned: true,
+    confluenceChecks: [],
+    notes: '',
+    status: 'Running' as const,
+    source: 'Manual' as const,
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+  };
+
+  it('detects Whale CLOSE same-side, OPEN opposite-side, and TRIM >=60% while ignoring timed-out wallets', () => {
+    const prevCache = {
+      // Wallet A was LONG BTC $2.5M -> now CLOSED!
+      [`${walletA}:BTC`]: { direction: 'LONG' as const, notionalUsd: 2_500_000, entryPx: 60500, label: 'BobbyBigSize' },
+      // Wallet A was LONG SOL $1.2M -> now TRIMMED to $300K (dropped 75%)!
+      [`${walletA}:SOL`]: { direction: 'LONG' as const, notionalUsd: 1_200_000, entryPx: 140, label: 'BobbyBigSize' },
+      // Wallet B timed out (NOT present in currentSnapshots) -> must NOT trigger false CLOSE!
+      [`${walletB}:BTC`]: { direction: 'LONG' as const, notionalUsd: 4_000_000, entryPx: 61000, label: 'Mega Whale #1' },
+    };
+
+    const currentSnapshots = [
+      {
+        address: walletA,
+        label: 'BobbyBigSize ($29M)',
+        isCustom: false,
+        accountValueUsd: 29_000_000,
+        totalNotionalUsd: 1_100_000,
+        totalUnrealizedPnl: 50_000,
+        positions: [
+          // SOL trimmed from $1.2M -> $300K (user holds Spot SOL)
+          {
+            coin: 'SOL',
+            symbol: 'SOLUSDT',
+            direction: 'LONG' as const,
+            size: 2000,
+            entryPx: 140,
+            positionValueUsd: 300_000,
+            unrealizedPnl: 10_000,
+            returnOnEquityPct: 5,
+            leverage: 5,
+            liquidationPx: 110,
+          },
+          // ETH newly opened SHORT $600K (user has Spot DCA ETH)
+          {
+            coin: 'ETH',
+            symbol: 'ETHUSDT',
+            direction: 'SHORT' as const,
+            size: 200,
+            entryPx: 3000,
+            positionValueUsd: 600_000,
+            unrealizedPnl: 0,
+            returnOnEquityPct: 0,
+            leverage: 10,
+            liquidationPx: 3300,
+          },
+        ],
+      },
+    ];
+
+    const { setupAlerts } = detectWhaleSetupMoves({
+      prevCache,
+      currentSnapshots,
+      futuresSetups: [baseSetup],
+      spotSetups: [
+        {
+          id: 'spot-eth',
+          symbol: 'ETHUSDT',
+          baseAsset: 'ETH',
+          qualityScore: 80,
+          tier: 'Core',
+          budgetUsdt: 1000,
+          layers: [],
+          projectedAvgEntry: 2950,
+          tp1: 3400,
+          tp2: 4000,
+          tp3: 5000,
+          roiTp1Percent: 15,
+          roiTp2Percent: 35,
+          roiTp3Percent: 70,
+          sellPercentAtTp2ForBreakEven: 74,
+          moonbagQty: 0.09,
+          moonbagValueAtTp3Usdt: 450,
+          notes: '',
+          status: 'Waiting',
+          source: 'Manual',
+          createdAt: 1_700_000_000_000,
+          updatedAt: 1_700_000_000_000,
+        },
+      ],
+      spotHoldings: [
+        {
+          id: 'hold-sol',
+          symbol: 'SOLUSDT',
+          baseAsset: 'SOL',
+          name: 'Solana',
+          quantity: 10,
+          avgBuyPrice: 130,
+          totalCostUsdt: 1300,
+          targetSellPrice: 200,
+          realizedPnlUsdt: 0,
+          updatedAt: 1_700_000_000_000,
+        },
+      ],
+    });
+
+    // Must catch BTC CLOSE (walletA), ETH OPEN opposite (walletA), SOL TRIM (walletA) — and ZERO alert for walletB!
+    expect(setupAlerts.some((a) => a.coin === 'BTC' && a.action === 'CLOSE' && a.relation === 'CLOSE_SAME_SIDE')).toBe(true);
+    expect(setupAlerts.some((a) => a.coin === 'ETH' && a.action === 'OPEN' && a.relation === 'OPEN_OPPOSITE_SIDE')).toBe(true);
+    expect(setupAlerts.some((a) => a.coin === 'SOL' && a.action === 'TRIM' && a.relation === 'CLOSE_SAME_SIDE')).toBe(true);
+    expect(setupAlerts.some((a) => a.whaleAddress === walletB)).toBe(false);
+
+    // Preserving timed-out walletB in cache prevents false CLOSE on next run too
+    const nextCache = buildHlPositionsCache(currentSnapshots, prevCache);
+    expect(nextCache[`${walletB}:BTC`]).toBeDefined();
+    expect(nextCache[`${walletA}:BTC`]).toBeUndefined();
+
+    // Formatter produces concise, clear Indonesian HTML alert
+    const html = formatWhaleSetupGuardTelegram(setupAlerts);
+    expect(html).toContain('WHALE GUARD · SETUP ANDA');
+    expect(html).toContain('BTC · Whale TUTUP LONG');
+    expect(html).toContain('ETH · Whale BUKA SHORT');
+  });
+});
+
 

@@ -40,6 +40,7 @@ export function buildBackupPayload(includeTelegramSecrets = true): CryptoPulseBa
       scannerLogs: t.scannerLogs,
       scannerCooldowns: t.scannerCooldowns,
       trackedWhaleWallets: t.trackedWhaleWallets,
+      hlWhalePositionsCache: t.hlWhalePositionsCache,
     },
     portfolio: {
       usdtBalance: p.usdtBalance,

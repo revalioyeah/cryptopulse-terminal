@@ -1,9 +1,11 @@
 import type {
   AutoSignalLog,
+  GeneralHlWhaleMove,
   OnChainSpotWhaleEvent,
   PriceAlert,
   SpotSetup,
   TradeSetup,
+  WhaleSetupAlert,
 } from '../types';
 import { formatCompactUsd, formatPrice, formatUsd } from './format';
 
@@ -171,3 +173,75 @@ export function formatSpotWhaleAccumulationTelegram(ev: OnChainSpotWhaleEvent): 
     `Dompet: <code>${ev.whaleAddress.slice(0, 8)}...${ev.whaleAddress.slice(-4)}</code> · <a href="${ev.arkhamAddressUrl}">Arkham</a> · <a href="${ev.etherscanTxUrl}">Tx</a>`,
   ].join('\n');
 }
+
+/**
+ * 6. Whale Setup Guard — Alert khusus saat Whale Futures Open / Close / Flip / Pangkas
+ *    pada koin yang sama dengan Jurnal Futures/Spot aktif atau Holding Portofolio Anda.
+ */
+export function formatWhaleSetupGuardTelegram(alerts: WhaleSetupAlert[]): string {
+  if (alerts.length === 0) return '';
+  const items = alerts.slice(0, 4);
+  const headerIcon = items.some((a) => a.severity === 'HIGH') ? '🚨' : '🐋';
+  const lines: string[] = [
+    `${headerIcon} <b>WHALE GUARD · SETUP ANDA (${items.length})</b>`,
+  ];
+
+  for (const a of items) {
+    const badge =
+      a.relation === 'CLOSE_SAME_SIDE'
+        ? '🚨'
+        : a.relation === 'OPEN_OPPOSITE_SIDE'
+          ? '⚠️'
+          : a.relation === 'OPEN_SAME_SIDE'
+            ? '🟢'
+            : '💡';
+
+    const actionText =
+      a.action === 'CLOSE'
+        ? `TUTUP ${a.whaleDirection}`
+        : a.action === 'TRIM'
+          ? `PANGKAS ${a.whaleDirection} ≥60%`
+          : a.action === 'FLIP'
+            ? `BALIK ${a.prevDirection ?? ''}→${a.whaleDirection}`
+            : `BUKA ${a.whaleDirection}`;
+
+    const sizeDetail =
+      a.action === 'TRIM' && a.prevNotionalUsd
+        ? `${formatCompactUsd(a.prevNotionalUsd)} → <b>${formatCompactUsd(a.notionalUsd)}</b>`
+        : a.action === 'CLOSE'
+          ? `Nilai ditutup <b>${formatCompactUsd(a.notionalUsd)}</b>`
+          : `Nilai <b>${formatCompactUsd(a.notionalUsd)}</b>${a.leverage ? ` (${a.leverage}x)` : ''} @ <code>${formatPrice(a.entryPx)}</code>`;
+
+    lines.push(
+      '',
+      `${badge} <b>${escapeHtml(a.coin)} · Whale ${actionText}</b> (Anda: ${escapeHtml(a.userContextLabel)})`,
+      `   ${sizeDetail} · ${escapeHtml(a.whaleLabel)}`,
+      `   <i>Aksi: ${escapeHtml(a.actionAdvice)}</i>`,
+    );
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * 7. Gerakan Umum Mega Whale Hyperliquid (koin di luar setup aktif) — 1 pesan ringkas.
+ */
+export function formatGeneralHlWhaleMovesTelegram(moves: GeneralHlWhaleMove[]): string {
+  if (moves.length === 0) return '';
+  const lines: string[] = ['🐋 <b>GERAKAN WHALE HYPERLIQUID</b>'];
+  for (const m of moves.slice(0, 3)) {
+    const tag =
+      m.action === 'FLIP'
+        ? `🔄 Balik ${m.prevDirection ?? ''}→${m.direction}`
+        : m.action === 'CLOSE'
+          ? `🏁 Tutup ${m.direction}`
+          : `🐋 Buka ${m.direction}`;
+    const lev = m.leverage ? ` ${m.leverage}x` : '';
+    const entry = m.action === 'CLOSE' ? '' : ` @ <code>${formatPrice(m.entryPx)}</code>`;
+    lines.push(
+      `• <b>${escapeHtml(m.coin)}</b> ${tag}${lev} · <b>${formatCompactUsd(m.notionalUsd)}</b>${entry} (${escapeHtml(m.whaleLabel)})`,
+    );
+  }
+  return lines.join('\n');
+}
+

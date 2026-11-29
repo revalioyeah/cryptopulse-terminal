@@ -10,14 +10,17 @@ import { fetchOnChainSpotWhaleAccumulations } from '../src/services/adapters/onC
 import { sendTelegramHtmlMessage } from '../src/services/adapters/telegramAdapter';
 import { runFuturesProScan, runSpot100FunnelScan } from '../src/services/scannerEngine';
 import { computeSpotPortfolioAllocation } from '../src/services/spotScoring';
+import { buildHlPositionsCache, detectWhaleSetupMoves } from '../src/services/whaleSetupGuard';
 import type {
   AutoSignalConfig,
   AutoSignalLog,
   AutoSignalMode,
   Coin,
   FuturesScanReport,
+  HlCachedPosition,
   PriceAlert,
   SpotFunnelReport,
+  SpotHolding,
   SpotSetup,
   TrackedWhaleWallet,
   TradeSetup,
@@ -30,18 +33,14 @@ import {
 } from '../src/utils/telegramDedupe';
 import {
   formatAutoScannerDigestTelegram,
+  formatGeneralHlWhaleMovesTelegram,
   formatPriceAlertTelegram,
   formatSpotWhaleAccumulationTelegram,
+  formatWhaleSetupGuardTelegram,
 } from '../src/utils/telegramFormatters';
 
 const GIST_API_BASE = 'https://api.github.com/gists';
 const GIST_FILENAME = 'cryptopulse-sync.json';
-
-interface HlCachedPosition {
-  direction: 'LONG' | 'SHORT';
-  notionalUsd: number;
-  entryPx: number;
-}
 
 interface GistStateFile {
   app: 'CryptoPulse Terminal';
@@ -58,7 +57,7 @@ interface GistStateFile {
     trackedWhaleWallets?: TrackedWhaleWallet[];
     hlWhalePositionsCache?: Record<string, HlCachedPosition>;
   };
-  portfolio: Record<string, unknown>;
+  portfolio: Record<string, unknown> & { holdings?: SpotHolding[] };
   settings: {
     priceAlerts: PriceAlert[];
     telegramConfig: {
@@ -791,56 +790,69 @@ export async function main(): Promise<void> {
     }
   }
 
-  // 4C-2) Hyperliquid Whale New Position (>= $1M) or Direction Flip (LONG <-> SHORT, >= $500K) Detector
+  // 4C-2) Whale Setup Guard (OPEN / CLOSE / FLIP / TRIM >=60% on coins matching user's active setups & Spot holdings)
+  //       + General Mega Hyperliquid Whale Moves (non-setup coins)
   let hlWhaleMovesSentCount = 0;
-  const currentHlPosMap: Record<string, HlCachedPosition> = {};
-  for (const snap of hlSnapshots) {
-    for (const pos of snap.positions) {
-      const key = `${snap.address.toLowerCase()}:${pos.coin}`;
-      currentHlPosMap[key] = {
-        direction: pos.direction,
-        notionalUsd: pos.positionValueUsd,
-        entryPx: pos.entryPx,
-      };
-    }
-  }
-
   const prevHlPosMap = cloudGist?.state.trading.hlWhalePositionsCache;
-  const hasPrevCache = Boolean(prevHlPosMap && Object.keys(prevHlPosMap).length > 0);
-  const hlMoveLines: string[] = [];
+  const currentHlPosMap = buildHlPositionsCache(hlSnapshots, prevHlPosMap);
+  const { setupAlerts: whaleSetupAlerts, generalMoves: generalHlMoves } = detectWhaleSetupMoves({
+    prevCache: prevHlPosMap,
+    currentSnapshots: hlSnapshots,
+    futuresSetups: cloudGist?.state.trading.futuresSetups ?? [],
+    spotSetups: cloudGist?.state.trading.spotSetups ?? [],
+    spotHoldings: Array.isArray(cloudGist?.state.portfolio?.holdings)
+      ? cloudGist.state.portfolio.holdings
+      : [],
+    cooldowns: cloudGist?.state.trading.scannerCooldowns ?? rawCooldowns,
+  });
 
-  if (hasPrevCache && prevHlPosMap) {
-    for (const snap of hlSnapshots) {
-      for (const pos of snap.positions) {
-        if (hlMoveLines.length >= 3) break;
-        const key = `${snap.address.toLowerCase()}:${pos.coin}`;
-        const prev = prevHlPosMap[key];
+  // High-priority Setup-Matched Whale Guard Alert (1 bundled concise message)
+  if (whaleSetupAlerts.length > 0) {
+    const guardMsg = formatWhaleSetupGuardTelegram(whaleSetupAlerts);
+    if (telegramReady && !dryRun) {
+      const res = await sendTelegramHtmlMessage({ botToken, chatId }, guardMsg);
+      if (res.ok) hlWhaleMovesSentCount += 1;
+      console.log(
+        `[Telegram Whale Setup Guard] ${whaleSetupAlerts.length} alert: ${res.ok ? 'SENT (1 pesan)' : `FAILED (${res.message})`}`,
+      );
+    } else {
+      console.log(`[DryRun/NoTelegram Whale Setup Guard]\n${guardMsg}`);
+    }
 
-        const isFlip = Boolean(prev && prev.direction !== pos.direction && pos.positionValueUsd >= 500_000);
-        const isNewBig = Boolean(!prev && pos.positionValueUsd >= 1_000_000);
-        if (!isFlip && !isNewBig) continue;
-
-        const tag = isFlip ? `🔄 Balik ${prev?.direction}→${pos.direction}` : `🐋 Buka ${pos.direction}`;
-        hlMoveLines.push(
-          `• <b>${pos.coin}</b> ${tag} ${pos.leverage}x · <b>${formatCompactUsd(pos.positionValueUsd)}</b> @ <code>${formatPrice(pos.entryPx)}</code> (${snap.label})`,
-        );
+    if (cloudGist) {
+      const tsNow = Date.now();
+      const cdUpdate: Record<string, number> = {
+        ...(cloudGist.state.trading.scannerCooldowns ?? {}),
+      };
+      for (const a of whaleSetupAlerts) {
+        cdUpdate[a.dedupeKey] = tsNow;
       }
+      cloudGist.state.trading.scannerCooldowns = cdUpdate;
+      gistDirty = true;
     }
   }
 
-  // Bundle HL Whale moves into 1 single concise message (max 1 ping!)
-  if (hlMoveLines.length > 0) {
-    const hlMsg = [
-      '🐋 <b>GERAKAN WHALE HYPERLIQUID</b>',
-      ...hlMoveLines,
-    ].join('\n');
-
+  // Bundle general non-setup HL Whale moves into 1 single concise message (max 1 ping!)
+  if (generalHlMoves.length > 0) {
+    const hlMsg = formatGeneralHlWhaleMovesTelegram(generalHlMoves);
     if (telegramReady && !dryRun) {
       const res = await sendTelegramHtmlMessage({ botToken, chatId }, hlMsg);
-      if (res.ok) hlWhaleMovesSentCount = 1;
+      if (res.ok) hlWhaleMovesSentCount += 1;
       console.log(`[Telegram HL Whale Move] ${res.ok ? 'SENT (1 pesan)' : `FAILED (${res.message})`}`);
     } else {
       console.log(`[DryRun/NoTelegram HL Whale Move]\n${hlMsg}`);
+    }
+
+    if (cloudGist) {
+      const tsNow = Date.now();
+      const cdUpdate: Record<string, number> = {
+        ...(cloudGist.state.trading.scannerCooldowns ?? {}),
+      };
+      for (const m of generalHlMoves) {
+        cdUpdate[m.dedupeKey] = tsNow;
+      }
+      cloudGist.state.trading.scannerCooldowns = cdUpdate;
+      gistDirty = true;
     }
   }
 
@@ -854,7 +866,7 @@ export async function main(): Promise<void> {
   }
 
   console.log(
-    `[Whale Intel] On-Chain Spot Events (>= $150K): ${spotWhaleEvents.length} (Fresh >= $350K Acc: ${recentSpotAccumulations.length}) | Hyperliquid Whales Active: ${hlSnapshots.length} (Moves: ${hlMoveLines.length})`,
+    `[Whale Intel] On-Chain Spot Events (>= $150K): ${spotWhaleEvents.length} (Fresh >= $350K Acc: ${recentSpotAccumulations.length}) | Hyperliquid Whales Active: ${hlSnapshots.length} (Setup Guard: ${whaleSetupAlerts.length} · General Moves: ${generalHlMoves.length})`,
   );
 
   // 4D) Daily Morning & Evening Executive Telegram Briefing (07:00 WIB = 00:xx UTC & 19:00 WIB = 12:xx UTC)

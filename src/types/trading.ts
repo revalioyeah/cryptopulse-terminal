@@ -430,3 +430,53 @@ export interface TechnicalSummary {
   rsi14: number;
   atr14: number;
 }
+
+export interface HlCachedPosition {
+  direction: TradeDirection;
+  notionalUsd: number;
+  entryPx: number;
+  label?: string;
+  symbol?: string;
+}
+
+export type WhaleMoveAction = 'OPEN' | 'CLOSE' | 'FLIP' | 'TRIM';
+
+export type WhaleSetupRelation =
+  | 'CLOSE_SAME_SIDE'
+  | 'OPEN_OPPOSITE_SIDE'
+  | 'OPEN_SAME_SIDE'
+  | 'CLOSE_OPPOSITE_SIDE';
+
+export interface WhaleSetupAlert {
+  dedupeKey: string;
+  coin: string;
+  symbol: string;
+  whaleAddress: string;
+  whaleLabel: string;
+  action: WhaleMoveAction;
+  whaleDirection: TradeDirection;
+  prevDirection?: TradeDirection;
+  notionalUsd: number;
+  prevNotionalUsd?: number;
+  entryPx: number;
+  leverage?: number;
+  userContextLabel: string;
+  userDirection: TradeDirection;
+  relation: WhaleSetupRelation;
+  severity: 'HIGH' | 'MEDIUM' | 'INFO';
+  actionAdvice: string;
+}
+
+export interface GeneralHlWhaleMove {
+  dedupeKey: string;
+  coin: string;
+  symbol: string;
+  whaleLabel: string;
+  action: 'OPEN' | 'CLOSE' | 'FLIP';
+  direction: TradeDirection;
+  prevDirection?: TradeDirection;
+  notionalUsd: number;
+  entryPx: number;
+  leverage?: number;
+}
+
