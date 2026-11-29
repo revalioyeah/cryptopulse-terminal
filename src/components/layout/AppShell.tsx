@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   Activity,
   Bell,
@@ -47,6 +47,7 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const closeQuickSearch = useCallback(() => setQuickSearchOpen(false), []);
 
   const activeTab = useAppStore((s) => s.activeTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
@@ -460,7 +461,7 @@ export function AppShell({ children }: AppShellProps) {
       </nav>
 
       {/* Global Quick Command Search (Ctrl+K / Mobile Search) */}
-      <QuickSearchModal open={quickSearchOpen} onClose={() => setQuickSearchOpen(false)} />
+      <QuickSearchModal open={quickSearchOpen} onClose={closeQuickSearch} />
 
       {/* Internal Toast Queue */}
       <ToastContainer />

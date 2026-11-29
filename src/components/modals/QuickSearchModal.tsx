@@ -22,7 +22,7 @@ interface QuickSearchModalProps {
 
 const QUICK_PAGES: Array<{ id: NavTabId; label: string; desc: string; Icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Market Overview', desc: 'KPI Global, Sektor, Berita & Kalender', Icon: LayoutDashboard },
-  { id: 'screener', label: 'Screener & Auto-Bot', desc: '518 Pair Live + 8-Layer Scanner', Icon: Radar },
+  { id: 'screener', label: 'Screener & Auto-Bot', desc: '500+ Pair Live + 8-Layer Scanner', Icon: Radar },
   { id: 'analysis', label: 'Analisa Coin', desc: 'Chart POI, Orderbook CVD & Derivatif', Icon: CandlestickChart },
   { id: 'setup', label: 'Setup & Risk + Jurnal', desc: 'Backtest, Kalkulator & Jurnal Aktif', Icon: ShieldCheck },
   { id: 'whale', label: 'Pantauan Whale', desc: 'Spot Bandar, Hyperliquid & Tape Live', Icon: Waves },
@@ -30,6 +30,11 @@ const QUICK_PAGES: Array<{ id: NavTabId; label: string; desc: string; Icon: type
 ];
 
 export function QuickSearchModal({ open, onClose }: QuickSearchModalProps) {
+  if (!open) return null;
+  return <QuickSearchModalDialog onClose={onClose} />;
+}
+
+function QuickSearchModalDialog({ onClose }: { onClose: () => void }) {
   const coins = useAppStore((s) => s.coins);
   const coinsMap = useAppStore((s) => s.coinsMap);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
@@ -40,20 +45,23 @@ export function QuickSearchModal({ open, onClose }: QuickSearchModalProps) {
 
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const onCloseRef = useRef(onClose);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery('');
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
     const focusId = window.setTimeout(() => inputRef.current?.focus(), 40);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.clearTimeout(focusId);
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, []);
 
   const matchingCoins = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,6 +77,7 @@ export function QuickSearchModal({ open, onClose }: QuickSearchModalProps) {
         (c) =>
           c.baseAsset.toLowerCase().includes(q) ||
           c.symbol.toLowerCase().includes(q) ||
+          (c.futuresSymbol && c.futuresSymbol.toLowerCase().includes(q)) ||
           c.name.toLowerCase().includes(q),
       )
       .sort((a, b) => {
@@ -86,8 +95,6 @@ export function QuickSearchModal({ open, onClose }: QuickSearchModalProps) {
       (p) => p.label.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q),
     );
   }, [query]);
-
-  if (!open) return null;
 
   return (
     <div
@@ -108,9 +115,33 @@ export function QuickSearchModal({ open, onClose }: QuickSearchModalProps) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari 518 koin (BTC, SOL, SUI) atau lompat ke halaman..."
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && query.trim()) {
+                if (matchingCoins.length > 0) {
+                  openAnalysis(matchingCoins[0].symbol);
+                  onClose();
+                } else if (matchingPages.length > 0) {
+                  setActiveTab(matchingPages[0].id);
+                  onClose();
+                }
+              }
+            }}
+            placeholder={`Cari ${coins.length} koin (BTC, SOL, SUI) atau lompat ke halaman...`}
             className="min-h-[34px] w-full bg-transparent text-sm text-[#EAECEF] placeholder-[#5E6673] focus:outline-none focus:shadow-none"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+              aria-label="Hapus kata kunci"
+              className="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-[#8B949E] hover:bg-white/[0.06] hover:text-[#EAECEF]"
+            >
+              Clear
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
