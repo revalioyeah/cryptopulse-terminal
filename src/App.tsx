@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from './components/layout/AppShell';
 import { PriceAlertsModal } from './components/modals/PriceAlertsModal';
@@ -7,14 +8,28 @@ import { useGlobalAutoScanner } from './hooks/useAutoScanner';
 import { useBinanceStream } from './hooks/useBinanceStream';
 import { useCloudSync } from './hooks/useCloudSync';
 import { usePriceAlertWatcher } from './hooks/usePriceAlertWatcher';
-import { AnalysisPage } from './pages/AnalysisPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { PortfolioPage } from './pages/PortfolioPage';
-import { ScreenerPage } from './pages/ScreenerPage';
-import { SetupRiskPage } from './pages/SetupRiskPage';
-import { WhaleActivityPage } from './pages/WhaleActivityPage';
 import { useAppStore } from './store/useAppStore';
 import { formatDateTime, formatUsd } from './utils/format';
+
+// Route-level code splitting for faster mobile/PWA startup & smaller initial JS bundle
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const ScreenerPage = lazy(() =>
+  import('./pages/ScreenerPage').then((m) => ({ default: m.ScreenerPage })),
+);
+const AnalysisPage = lazy(() =>
+  import('./pages/AnalysisPage').then((m) => ({ default: m.AnalysisPage })),
+);
+const SetupRiskPage = lazy(() =>
+  import('./pages/SetupRiskPage').then((m) => ({ default: m.SetupRiskPage })),
+);
+const WhaleActivityPage = lazy(() =>
+  import('./pages/WhaleActivityPage').then((m) => ({ default: m.WhaleActivityPage })),
+);
+const PortfolioPage = lazy(() =>
+  import('./pages/PortfolioPage').then((m) => ({ default: m.PortfolioPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -24,6 +39,23 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+function PageLoadingFallback() {
+  return (
+    <div className="space-y-4">
+      <div className="h-14 animate-pulse rounded-2xl border border-[#2B3139] bg-[#161A1E]" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-24 animate-pulse rounded-xl border border-[#2B3139] bg-[#161A1E]"
+          />
+        ))}
+      </div>
+      <div className="h-64 animate-pulse rounded-2xl border border-[#2B3139] bg-[#161A1E]" />
+    </div>
+  );
+}
 
 function TerminalApp() {
   useBinanceStream();
@@ -35,12 +67,14 @@ function TerminalApp() {
 
   return (
     <AppShell>
-      {activeTab === 'dashboard' && <DashboardPage />}
-      {activeTab === 'screener' && <ScreenerPage />}
-      {activeTab === 'analysis' && <AnalysisPage />}
-      {activeTab === 'setup' && <SetupRiskPage />}
-      {activeTab === 'whale' && <WhaleActivityPage />}
-      {activeTab === 'portfolio' && <PortfolioPage />}
+      <Suspense fallback={<PageLoadingFallback />}>
+        {activeTab === 'dashboard' && <DashboardPage />}
+        {activeTab === 'screener' && <ScreenerPage />}
+        {activeTab === 'analysis' && <AnalysisPage />}
+        {activeTab === 'setup' && <SetupRiskPage />}
+        {activeTab === 'whale' && <WhaleActivityPage />}
+        {activeTab === 'portfolio' && <PortfolioPage />}
+      </Suspense>
 
       <PriceAlertsModal />
       <SettingsBackupModal />

@@ -9,7 +9,11 @@ import { useAppStore } from '../store/useAppStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { generateId } from '../utils/format';
-import { formatAutoScannerTelegram } from '../utils/telegramFormatters';
+import { buildSignalDedupeKey, isSignalAllowedByCooldown } from '../utils/telegramDedupe';
+import {
+  formatAutoScannerDigestTelegram,
+  formatAutoScannerTelegram,
+} from '../utils/telegramFormatters';
 
 let scanInFlight = false;
 
@@ -53,6 +57,7 @@ export async function executeScannerCycle(manual = false): Promise<void> {
     let futuresEvaluated = 0;
     let spotSignalsCount = 0;
     let spotWatchlistReady = 0;
+    const digestLogsToSend: AutoSignalLog[] = [];
 
     if (runFutures) {
       const { report, signals } = await runFuturesProScan(
@@ -71,24 +76,27 @@ export async function executeScannerCycle(manual = false): Promise<void> {
 
       futuresSignalsCount = signals.length;
       futuresEvaluated = report.evaluatedCount;
+      const minFutCdSec = Math.max(3600, config.cooldownSeconds);
 
       for (const item of signals) {
         const { log, setup } = item;
-        if (config.autoSaveJournal) {
+        const freshCooldowns = useTradingStore.getState().scannerCooldowns;
+        const allowedForTelegram = isSignalAllowedByCooldown(
+          freshCooldowns,
+          log,
+          minFutCdSec,
+          now,
+        );
+
+        if (config.autoSaveJournal && allowedForTelegram) {
           useTradingStore.getState().addFuturesSetup(setup);
           log.savedToJournal = true;
         }
-        if (shouldAutoSend) {
-          const res = await sendTelegramHtmlMessage(
-            settingsState.telegramConfig,
-            formatAutoScannerTelegram(log),
-          );
-          log.telegramSent = res.ok;
-          if (!res.ok) {
-            appState.pushToast('Auto-Kirim Telegram Gagal', res.message, 'error');
-          }
+        if (shouldAutoSend && allowedForTelegram) {
+          digestLogsToSend.push(log);
         }
         useTradingStore.getState().setSymbolCooldown(log.symbol, now);
+        useTradingStore.getState().setSymbolCooldown(buildSignalDedupeKey(log), now);
         useTradingStore.getState().addScannerLog(log);
       }
 
@@ -134,23 +142,26 @@ export async function executeScannerCycle(manual = false): Promise<void> {
         }
       }
 
+      const minSpotCdSec = Math.max(14_400, config.cooldownSeconds);
       for (const item of signals) {
         const { log, spotSetup } = item;
-        if (config.autoSaveJournal) {
+        const freshCooldowns = useTradingStore.getState().scannerCooldowns;
+        const allowedForTelegram = isSignalAllowedByCooldown(
+          freshCooldowns,
+          log,
+          minSpotCdSec,
+          now,
+        );
+
+        if (config.autoSaveJournal && allowedForTelegram) {
           useTradingStore.getState().addSpotSetup(spotSetup);
           log.savedToJournal = true;
         }
-        if (shouldAutoSend) {
-          const res = await sendTelegramHtmlMessage(
-            settingsState.telegramConfig,
-            formatAutoScannerTelegram(log),
-          );
-          log.telegramSent = res.ok;
-          if (!res.ok) {
-            appState.pushToast('Auto-Kirim Telegram Gagal', res.message, 'error');
-          }
+        if (shouldAutoSend && allowedForTelegram) {
+          digestLogsToSend.push(log);
         }
         useTradingStore.getState().setSymbolCooldown(`SPOT:${log.symbol}`, now);
+        useTradingStore.getState().setSymbolCooldown(buildSignalDedupeKey(log), now);
         useTradingStore.getState().addScannerLog(log);
       }
 
@@ -158,6 +169,21 @@ export async function executeScannerCycle(manual = false): Promise<void> {
         lastScanAt: now,
         lastSpotFunnelReport: report,
       });
+    }
+
+    // Send at most 1 clean bundled Telegram message per scan cycle (never multi-ping spam!)
+    if (shouldAutoSend && digestLogsToSend.length > 0) {
+      const res = await sendTelegramHtmlMessage(
+        settingsState.telegramConfig,
+        formatAutoScannerDigestTelegram(digestLogsToSend),
+      );
+      if (res.ok) {
+        for (const sentLog of digestLogsToSend) {
+          useTradingStore.getState().markScannerLogTelegramSent(sentLog.id);
+        }
+      } else {
+        appState.pushToast('Auto-Kirim Telegram Gagal', res.message, 'error');
+      }
     }
 
     if (runFutures && runSpot) {

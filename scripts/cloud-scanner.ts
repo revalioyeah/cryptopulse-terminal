@@ -11,6 +11,7 @@ import { sendTelegramHtmlMessage } from '../src/services/adapters/telegramAdapte
 import { runFuturesProScan, runSpot100FunnelScan } from '../src/services/scannerEngine';
 import type {
   AutoSignalConfig,
+  AutoSignalLog,
   AutoSignalMode,
   Coin,
   FuturesScanReport,
@@ -22,7 +23,12 @@ import type {
 } from '../src/types';
 import { formatCompactUsd, formatPrice } from '../src/utils/format';
 import {
-  formatAutoScannerTelegram,
+  buildSignalDedupeKey,
+  buildWhaleCoinDedupeKey,
+  isSignalAllowedByCooldown,
+} from '../src/utils/telegramDedupe';
+import {
+  formatAutoScannerDigestTelegram,
   formatPriceAlertTelegram,
   formatSpotWhaleAccumulationTelegram,
 } from '../src/utils/telegramFormatters';
@@ -89,7 +95,7 @@ const DEFAULT_CLOUD_SCANNER_CONFIG: AutoSignalConfig = {
   minSpotScore: 68,
   minMcapFdvRatio: 0.55,
   autoAddWatchlist: false,
-  cooldownSeconds: 10_800, // 3 hours anti-spam default for Futures 24/7 cloud runs
+  cooldownSeconds: 21_600, // 6 hours anti-spam default for Futures 24/7 cloud runs
   autoSendTelegram: true,
   autoSaveJournal: false,
   defaultFuturesEquity: 5000,
@@ -316,16 +322,10 @@ export async function main(): Promise<void> {
 
           if (telegramReady && !dryRun) {
             const msg = [
-              `⚡ <b>SETUP AKTIF (LIMIT ENTRY TERSENTUH) — ${setup.symbol}</b>`,
-              '────────────────────',
-              `Arah: <b>${setup.direction}</b> (${setup.leverage}x)`,
-              `Harga Entry: <code>${formatPrice(firstEntry)}</code> · Live: <code>${formatPrice(px)}</code>`,
-              `Stop Loss: <code>${formatPrice(setup.stopLoss)}</code>`,
-              tp1 ? `Target TP1 (40%): <code>${formatPrice(tp1)}</code>` : '',
-              '<i>Status di Jurnal otomatis diubah menjadi Running.</i>',
-            ]
-              .filter(Boolean)
-              .join('\n');
+              `⚡ <b>ENTRY AKTIF · ${setup.baseAsset}/USDT (${setup.direction} ${setup.leverage}x)</b>`,
+              `Entry: <code>${formatPrice(firstEntry)}</code> · SL: <code>${formatPrice(setup.stopLoss)}</code>${tp1 ? ` · TP1: <code>${formatPrice(tp1)}</code>` : ''}`,
+              '<i>Status Jurnal otomatis berubah ke Running.</i>',
+            ].join('\n');
             await sendTelegramHtmlMessage({ botToken, chatId }, msg);
           }
         }
@@ -348,11 +348,8 @@ export async function main(): Promise<void> {
 
         if (telegramReady && !dryRun) {
           const msg = [
-            `🛑 <b>STOP LOSS TERSENTUH — ${setup.symbol} (${setup.direction})</b>`,
-            '────────────────────',
-            `SL: <code>${formatPrice(setup.stopLoss)}</code> · Live: <code>${formatPrice(px)}</code>`,
-            `Est. Risiko: <code>-$${setup.riskAmountUsdt.toFixed(2)}</code>`,
-            '<i>Status di Jurnal otomatis diubah ke Hit SL. Jaga disiplin risiko!</i>',
+            `🛑 <b>HIT SL · ${setup.baseAsset}/USDT (${setup.direction})</b>`,
+            `SL <code>${formatPrice(setup.stopLoss)}</code> · Est. PnL <code>-$${setup.riskAmountUsdt.toFixed(2)}</code>`,
           ].join('\n');
           await sendTelegramHtmlMessage({ botToken, chatId }, msg);
         }
@@ -367,11 +364,8 @@ export async function main(): Promise<void> {
 
         if (telegramReady && !dryRun) {
           const msg = [
-            `🎯 <b>TARGET TP2 TERCAPAI — ${setup.symbol} (${setup.direction})</b>`,
-            '────────────────────',
-            `TP2: <code>${formatPrice(tp2)}</code> · Live: <code>${formatPrice(px)}</code>`,
-            `Est. Profit: <code>+$${(setup.riskAmountUsdt * setup.rrTp2).toFixed(2)}</code> (1:${setup.rrTp2.toFixed(2)})`,
-            '<i>Status di Jurnal otomatis diperbarui ke Hit TP.</i>',
+            `🎯 <b>HIT TP2 · ${setup.baseAsset}/USDT (${setup.direction})</b>`,
+            `TP2 <code>${formatPrice(tp2)}</code> · Est. Profit <code>+$${(setup.riskAmountUsdt * setup.rrTp2).toFixed(2)}</code> (1:${setup.rrTp2.toFixed(1)})`,
           ].join('\n');
           await sendTelegramHtmlMessage({ botToken, chatId }, msg);
         }
@@ -386,10 +380,8 @@ export async function main(): Promise<void> {
 
         if (telegramReady && !dryRun) {
           const msg = [
-            `✅ <b>TP1 TERCAPAI — ${setup.symbol} (${setup.direction})</b>`,
-            '────────────────────',
-            `TP1: <code>${formatPrice(tp1)}</code> · Live: <code>${formatPrice(px)}</code>`,
-            `<b>Saran Pro:</b> Amankan profit 40% sekarang &amp; pindahkan Stop Loss sisa posisi ke <b>Breakeven (${formatPrice(setup.avgEntry)})</b> agar bebas risiko!`,
+            `✅ <b>HIT TP1 · ${setup.baseAsset}/USDT (${setup.direction})</b>`,
+            `TP1 <code>${formatPrice(tp1)}</code> · Ambil 40% &amp; geser SL ke BE <code>${formatPrice(setup.avgEntry)}</code>`,
           ].join('\n');
           await sendTelegramHtmlMessage({ botToken, chatId }, msg);
         }
@@ -432,13 +424,9 @@ export async function main(): Promise<void> {
 
           if (telegramReady && !dryRun) {
             const msg = [
-              `🟢 <b>SPOT DCA LAYER ${layer.layer} TERSENTUH — ${setup.symbol}</b>`,
-              '────────────────────',
-              `Zona: <b>${layer.label}</b> (${layer.allocationPercent}% = $${layer.budgetUsdt.toFixed(0)})`,
-              `Target Beli: <code>${formatPrice(layer.price)}</code> · Live: <code>${formatPrice(px)}</code>`,
-              `Est. Avg Entry 3-Layer: <code>${formatPrice(setup.projectedAvgEntry)}</code>`,
-              `Target TP2 (Balik Modal): <code>${formatPrice(setup.tp2)}</code>`,
-              '<i>Status Spot DCA otomatis aktif (Running). Eksekusi cicilan sesuai rencana!</i>',
+              `🟢 <b>SPOT DCA LAYER ${layer.layer} · ${setup.baseAsset}/USDT</b>`,
+              `Target <code>${formatPrice(layer.price)}</code> (${layer.allocationPercent}% = $${layer.budgetUsdt.toFixed(0)}) · Live <code>${formatPrice(px)}</code>`,
+              `TP2 Balik Modal: <code>${formatPrice(setup.tp2)}</code>`,
             ].join('\n');
             await sendTelegramHtmlMessage({ botToken, chatId }, msg);
           }
@@ -457,11 +445,8 @@ export async function main(): Promise<void> {
 
           if (telegramReady && !dryRun) {
             const msg = [
-              `🚀 <b>SPOT TP3 (MOONBAG) TERCAPAI — ${setup.symbol}</b>`,
-              '────────────────────',
-              `Target TP3: <code>${formatPrice(setup.tp3)}</code> · Live: <code>${formatPrice(px)}</code>`,
-              `Est. ROI vs Avg: <code>+${setup.roiTp3Percent.toFixed(0)}%</code> · Nilai Moonbag: <code>$${setup.moonbagValueAtTp3Usdt.toFixed(0)}</code>`,
-              '<i>Status di Jurnal Spot DCA otomatis diperbarui ke Hit TP.</i>',
+              `🚀 <b>SPOT TP3 MOONBAG · ${setup.baseAsset}/USDT</b>`,
+              `TP3 <code>${formatPrice(setup.tp3)}</code> (+${setup.roiTp3Percent.toFixed(0)}%) · Moonbag <code>$${setup.moonbagValueAtTp3Usdt.toFixed(0)}</code>`,
             ].join('\n');
             await sendTelegramHtmlMessage({ botToken, chatId }, msg);
           }
@@ -476,10 +461,8 @@ export async function main(): Promise<void> {
 
           if (telegramReady && !dryRun) {
             const msg = [
-              `🎯 <b>SPOT TP2 (BALIK MODAL) TERCAPAI — ${setup.symbol}</b>`,
-              '────────────────────',
-              `Target TP2: <code>${formatPrice(setup.tp2)}</code> · Live: <code>${formatPrice(px)}</code>`,
-              `<b>Aksi Pro:</b> Jual <b>${setup.sellPercentAtTp2ForBreakEven.toFixed(0)}%</b> posisi sekarang agar modal awal ($${setup.budgetUsdt.toFixed(0)}) kembali 100%, lalu biarkan sisa koin jadi <b>Moonbag Gratis</b> menuju TP3 (${formatPrice(setup.tp3)})!`,
+              `🎯 <b>SPOT TP2 BALIK MODAL · ${setup.baseAsset}/USDT</b>`,
+              `TP2 <code>${formatPrice(setup.tp2)}</code> · Jual <b>${setup.sellPercentAtTp2ForBreakEven.toFixed(0)}%</b> agar modal kembali 100%, sisanya Moonbag ke <code>${formatPrice(setup.tp3)}</code>`,
             ].join('\n');
             await sendTelegramHtmlMessage({ botToken, chatId }, msg);
           }
@@ -494,11 +477,8 @@ export async function main(): Promise<void> {
 
           if (telegramReady && !dryRun) {
             const msg = [
-              `✅ <b>SPOT TP1 TERCAPAI — ${setup.symbol}</b>`,
-              '────────────────────',
-              `Target TP1: <code>${formatPrice(setup.tp1)}</code> · Live: <code>${formatPrice(px)}</code>`,
-              `Est. ROI: <code>+${setup.roiTp1Percent.toFixed(0)}%</code> · Target TP2 (Balik Modal): <code>${formatPrice(setup.tp2)}</code>`,
-              '<i>Anda bisa mengamankan sebagian profit atau hold menuju TP2 Balik Modal.</i>',
+              `✅ <b>SPOT TP1 · ${setup.baseAsset}/USDT</b>`,
+              `TP1 <code>${formatPrice(setup.tp1)}</code> (+${setup.roiTp1Percent.toFixed(0)}%) · Target TP2: <code>${formatPrice(setup.tp2)}</code>`,
             ].join('\n');
             await sendTelegramHtmlMessage({ botToken, chatId }, msg);
           }
@@ -538,8 +518,9 @@ export async function main(): Promise<void> {
   let futuresReport: FuturesScanReport | null = null;
   let futuresSignalsCount = 0;
   let futuresSentCount = 0;
+  const cloudDigestLogs: AutoSignalLog[] = [];
 
-  // 4A) Run Institutional 6-Layer Futures Pro Scanner (LONG & SHORT + SMC Limit Pullback POI)
+  // 4A) Run Institutional 8-Layer Futures Pro Scanner (LONG & SHORT + SMC Limit Pullback POI)
   if (shouldRunFutures) {
     const futuresOutput = await runFuturesProScan(
       coins,
@@ -559,29 +540,24 @@ export async function main(): Promise<void> {
       `[Futures Complete] BTC HTF (${futuresReport.htfTimeframe.toUpperCase()}): ${futuresReport.btcHtfTrend} | Universe: ${futuresReport.universeCount} | Evaluated: ${futuresReport.evaluatedCount} | Passed: ${futuresSignalsCount}`,
     );
 
+    const minFutCdSec = Math.max(21_600, mergedConfig.cooldownSeconds); // >= 6 hours per direction
     for (const item of futuresOutput.signals) {
-      let sent = false;
-      if (telegramReady && !dryRun) {
-        const res = await sendTelegramHtmlMessage(
-          { botToken, chatId },
-          formatAutoScannerTelegram(item.log),
-        );
-        sent = res.ok;
-        if (res.ok) futuresSentCount += 1;
+      const currentCd = cloudGist?.state.trading.scannerCooldowns ?? rawCooldowns;
+      const allowed = isSignalAllowedByCooldown(currentCd, item.log, minFutCdSec);
+      if (!allowed) {
         console.log(
-          `[Telegram Futures] ${item.log.direction} ${item.log.symbol} (${item.log.scoreOrGrade}): ${res.ok ? 'SENT' : `FAILED (${res.message})`}`,
+          `[Skip Duplicate Futures] ${item.log.direction} ${item.log.symbol} sudah terkirim dalam ${Math.round(minFutCdSec / 3600)} jam terakhir.`,
         );
-      } else {
-        console.log(
-          `[DryRun/NoTelegram Futures] ${item.log.direction} ${item.log.symbol} @ ${formatPrice(item.log.entryPrice)} | SL ${formatPrice(item.log.stopLoss ?? 0)} | TP ${formatPrice(item.log.takeProfit ?? 0)} | ${item.log.scoreOrGrade}`,
-        );
+        continue;
       }
 
+      cloudDigestLogs.push(item.log);
       if (cloudGist) {
-        item.log.telegramSent = sent;
+        const tsNow = Date.now();
         cloudGist.state.trading.scannerCooldowns = {
           ...(cloudGist.state.trading.scannerCooldowns ?? {}),
-          [item.log.symbol]: Date.now(),
+          [item.log.symbol]: tsNow,
+          [buildSignalDedupeKey(item.log)]: tsNow,
         };
         cloudGist.state.trading.scannerLogs = [
           item.log as unknown as Record<string, unknown>,
@@ -606,7 +582,7 @@ export async function main(): Promise<void> {
 
   // 4B) Run 100-Coin Institutional Spot Accumulation Funnel (Outperformance → Tokenomics → Trend 1D/4H → Watchlist + 3-Layer DCA)
   if (shouldRunSpot) {
-    // Dedicated Spot cooldown namespace (SPOT:<symbol>) with >= 6h cooldown to prevent 30m Spot DCA spam
+    // Dedicated Spot cooldown namespace (SPOT:<symbol>) with >= 12h cooldown to prevent Spot DCA spam
     const spotCooldowns: Record<string, number> = {};
     for (const [key, ts] of Object.entries(rawCooldowns)) {
       if (key.startsWith('SPOT:')) {
@@ -616,7 +592,7 @@ export async function main(): Promise<void> {
 
     const spotConfig: AutoSignalConfig = {
       ...mergedConfig,
-      cooldownSeconds: Math.max(21_600, mergedConfig.cooldownSeconds),
+      cooldownSeconds: Math.max(43_200, mergedConfig.cooldownSeconds), // >= 12 hours
     };
 
     const spotOutput = await runSpot100FunnelScan(
@@ -624,7 +600,7 @@ export async function main(): Promise<void> {
       coinsMap,
       spotCooldowns,
       spotConfig,
-      true,
+      false,
       (label, pct) => {
         console.log(`[Spot 100 ${pct}%] ${label}`);
       },
@@ -652,29 +628,24 @@ export async function main(): Promise<void> {
       }
     }
 
+    const minSpotCdSec = Math.max(43_200, mergedConfig.cooldownSeconds); // >= 12 hours
     for (const item of spotOutput.signals) {
-      let sent = false;
-      if (telegramReady && !dryRun) {
-        const res = await sendTelegramHtmlMessage(
-          { botToken, chatId },
-          formatAutoScannerTelegram(item.log),
-        );
-        sent = res.ok;
-        if (res.ok) spotSentCount += 1;
+      const currentCd = cloudGist?.state.trading.scannerCooldowns ?? rawCooldowns;
+      const allowed = isSignalAllowedByCooldown(currentCd, item.log, minSpotCdSec);
+      if (!allowed) {
         console.log(
-          `[Telegram Spot DCA] ${item.log.symbol} (${item.log.scoreOrGrade}): ${res.ok ? 'SENT' : `FAILED (${res.message})`}`,
+          `[Skip Duplicate Spot] ${item.log.symbol} sudah terkirim dalam ${Math.round(minSpotCdSec / 3600)} jam terakhir.`,
         );
-      } else {
-        console.log(
-          `[DryRun/NoTelegram Spot DCA] ${item.log.symbol} | DCA Avg ${formatPrice(item.log.entryPrice)} | TP2 ${formatPrice(item.log.takeProfit ?? 0)} | ${item.log.scoreOrGrade}`,
-        );
+        continue;
       }
 
+      cloudDigestLogs.push(item.log);
       if (cloudGist) {
-        item.log.telegramSent = sent;
+        const tsNow = Date.now();
         cloudGist.state.trading.scannerCooldowns = {
           ...(cloudGist.state.trading.scannerCooldowns ?? {}),
-          [`SPOT:${item.log.symbol}`]: Date.now(),
+          [`SPOT:${item.log.symbol}`]: tsNow,
+          [buildSignalDedupeKey(item.log)]: tsNow,
         };
         cloudGist.state.trading.scannerLogs = [
           item.log as unknown as Record<string, unknown>,
@@ -693,6 +664,32 @@ export async function main(): Promise<void> {
     }
   }
 
+  // Send AT MOST 1 clean bundled digest message for all new Futures + Spot signals in this cycle!
+  if (cloudDigestLogs.length > 0) {
+    const digestText = formatAutoScannerDigestTelegram(cloudDigestLogs);
+    const futInDigest = cloudDigestLogs.filter((l) => l.mode === 'FUTURES').length;
+    const spotInDigest = cloudDigestLogs.filter((l) => l.mode === 'SPOT_DCA').length;
+
+    if (telegramReady && !dryRun) {
+      const res = await sendTelegramHtmlMessage({ botToken, chatId }, digestText);
+      if (res.ok) {
+        futuresSentCount = futInDigest;
+        spotSentCount = spotInDigest;
+        for (const l of cloudDigestLogs) l.telegramSent = true;
+      }
+      console.log(
+        `[Telegram Signal Digest] ${futInDigest} Futures + ${spotInDigest} Spot: ${res.ok ? 'SENT (1 pesan rapi)' : `FAILED (${res.message})`}`,
+      );
+      if (!res.ok && res.message.includes('bot')) {
+        console.warn(
+          '[Hint] TELEGRAM_CHAT_ID di GitHub Secrets tampaknya berisi ID Bot, bukan Chat ID akun Telegram pribadi Anda. Ambil Chat ID pribadi via @userinfobot.',
+        );
+      }
+    } else {
+      console.log(`[DryRun/NoTelegram Signal Digest]\n${digestText}`);
+    }
+  }
+
   // 4C) On-Chain Spot Whale Accumulation (>= $350K within 24h) + Hyperliquid Whale Consensus
   let spotWhalesSentCount = 0;
   const [spotWhaleEvents, hlSnapshots] = await Promise.all([
@@ -708,9 +705,16 @@ export async function main(): Promise<void> {
       Date.now() - ev.timestamp <= 24 * 3600 * 1000,
   );
 
-  for (const ev of recentSpotAccumulations.slice(0, 3)) {
-    const dedupeKey = `WHALE_SPOT:${ev.txHash}`;
-    if (rawCooldowns[dedupeKey]) continue;
+  // Max 1 Spot Whale alert per 30m cycle + strict 24h dedupe per txHash AND per whale+coin
+  const WHALE_DEDUPE_MS = 24 * 3600 * 1000;
+  for (const ev of recentSpotAccumulations) {
+    if (spotWhalesSentCount >= 1) break;
+    const txKey = `WHALE_SPOT:${ev.txHash}`;
+    const coinKey = buildWhaleCoinDedupeKey(ev);
+    const cdNow = cloudGist?.state.trading.scannerCooldowns ?? rawCooldowns;
+    if (cdNow[txKey] || (cdNow[coinKey] && Date.now() - cdNow[coinKey] < WHALE_DEDUPE_MS)) {
+      continue;
+    }
 
     if (telegramReady && !dryRun) {
       const res = await sendTelegramHtmlMessage(
@@ -725,12 +729,15 @@ export async function main(): Promise<void> {
       console.log(
         `[DryRun/NoTelegram Spot Whale] ${ev.baseAsset} ${formatCompactUsd(ev.amountUsd)} via ${ev.exchangeLabel} -> ${ev.whaleAddress}`,
       );
+      spotWhalesSentCount += 1;
     }
 
     if (cloudGist) {
+      const tsNow = Date.now();
       cloudGist.state.trading.scannerCooldowns = {
         ...(cloudGist.state.trading.scannerCooldowns ?? {}),
-        [dedupeKey]: Date.now(),
+        [txKey]: tsNow,
+        [coinKey]: tsNow,
       };
       gistDirty = true;
     }
@@ -752,12 +759,12 @@ export async function main(): Promise<void> {
 
   const prevHlPosMap = cloudGist?.state.trading.hlWhalePositionsCache;
   const hasPrevCache = Boolean(prevHlPosMap && Object.keys(prevHlPosMap).length > 0);
-  const hlAlertsToSend: string[] = [];
+  const hlMoveLines: string[] = [];
 
   if (hasPrevCache && prevHlPosMap) {
     for (const snap of hlSnapshots) {
       for (const pos of snap.positions) {
-        if (hlAlertsToSend.length >= 4) break;
+        if (hlMoveLines.length >= 3) break;
         const key = `${snap.address.toLowerCase()}:${pos.coin}`;
         const prev = prevHlPosMap[key];
 
@@ -765,32 +772,27 @@ export async function main(): Promise<void> {
         const isNewBig = Boolean(!prev && pos.positionValueUsd >= 1_000_000);
         if (!isFlip && !isNewBig) continue;
 
-        const dirEmoji = pos.direction === 'LONG' ? '🟢 LONG' : '🔴 SHORT';
-        const header = isFlip
-          ? `🔄 <b>WHALE HYPERLIQUID BALIK ARAH (${prev?.direction} → ${pos.direction}) — ${pos.coin}</b>`
-          : `🐋 <b>WHALE HYPERLIQUID BUKA POSISI BARU — ${pos.coin}</b>`;
-
-        hlAlertsToSend.push(
-          [
-            header,
-            '────────────────────',
-            `Dompet: <b>${snap.label}</b> (<code>${snap.address.slice(0, 8)}...${snap.address.slice(-4)}</code>)`,
-            `Posisi: <b>${dirEmoji} ${pos.leverage}x</b> · Ukuran: <b>${formatCompactUsd(pos.positionValueUsd)}</b>`,
-            `Harga Entry: <code>${formatPrice(pos.entryPx)}</code>${pos.liquidationPx ? ` · Liq: <code>${formatPrice(pos.liquidationPx)}</code>` : ''}`,
-            '<i>Pantau konfluensi chart & struktur HTF sebelum ikut masuk posisi.</i>',
-          ].join('\n'),
+        const tag = isFlip ? `🔄 Balik ${prev?.direction}→${pos.direction}` : `🐋 Buka ${pos.direction}`;
+        hlMoveLines.push(
+          `• <b>${pos.coin}</b> ${tag} ${pos.leverage}x · <b>${formatCompactUsd(pos.positionValueUsd)}</b> @ <code>${formatPrice(pos.entryPx)}</code> (${snap.label})`,
         );
       }
     }
   }
 
-  for (const msg of hlAlertsToSend) {
+  // Bundle HL Whale moves into 1 single concise message (max 1 ping!)
+  if (hlMoveLines.length > 0) {
+    const hlMsg = [
+      '🐋 <b>GERAKAN WHALE HYPERLIQUID</b>',
+      ...hlMoveLines,
+    ].join('\n');
+
     if (telegramReady && !dryRun) {
-      const res = await sendTelegramHtmlMessage({ botToken, chatId }, msg);
-      if (res.ok) hlWhaleMovesSentCount += 1;
-      console.log(`[Telegram HL Whale Move] ${res.ok ? 'SENT' : `FAILED (${res.message})`}`);
+      const res = await sendTelegramHtmlMessage({ botToken, chatId }, hlMsg);
+      if (res.ok) hlWhaleMovesSentCount = 1;
+      console.log(`[Telegram HL Whale Move] ${res.ok ? 'SENT (1 pesan)' : `FAILED (${res.message})`}`);
     } else {
-      console.log(`[DryRun/NoTelegram HL Whale Move] ${msg.split('\n')[0]}`);
+      console.log(`[DryRun/NoTelegram HL Whale Move]\n${hlMsg}`);
     }
   }
 
@@ -804,7 +806,7 @@ export async function main(): Promise<void> {
   }
 
   console.log(
-    `[Whale Intel] On-Chain Spot Events (>= $150K): ${spotWhaleEvents.length} (Fresh >= $350K Acc: ${recentSpotAccumulations.length}) | Hyperliquid Whales Active: ${hlSnapshots.length} (Moves: ${hlAlertsToSend.length})`,
+    `[Whale Intel] On-Chain Spot Events (>= $150K): ${spotWhaleEvents.length} (Fresh >= $350K Acc: ${recentSpotAccumulations.length}) | Hyperliquid Whales Active: ${hlSnapshots.length} (Moves: ${hlMoveLines.length})`,
   );
 
   // 4D) Daily Morning & Evening Executive Telegram Briefing (07:00 WIB = 00:xx UTC & 19:00 WIB = 12:xx UTC)
@@ -826,31 +828,28 @@ export async function main(): Promise<void> {
     const greenPct = liquidCoins.length > 0 ? Math.round((advancers / liquidCoins.length) * 100) : 50;
     const regimeLabel =
       greenPct >= 62
-        ? '🟢 RISK-ON (Mayoritas Naik)'
+        ? '🟢 RISK-ON'
         : greenPct <= 38
-          ? '🔴 RISK-OFF (Mayoritas Turun)'
-          : '🟡 NETRAL / SELEKTIF';
+          ? '🔴 RISK-OFF'
+          : '🟡 NETRAL';
 
     const stableSummary = await fetchStablecoinLiquidity().catch(() => null);
     const stableLine = stableSummary
-      ? `Stablecoin 7D: <b>${stableSummary.change7dUsd >= 0 ? '+' : ''}${formatCompactUsd(stableSummary.change7dUsd)}</b> (${stableSummary.change7dPercent >= 0 ? '+' : ''}${stableSummary.change7dPercent}%) · <b>${stableSummary.verdict}</b>`
-      : 'Stablecoin 7D: Data DeFiLlama sedang sibuk';
+      ? `Stablecoin 7D: <b>${stableSummary.change7dUsd >= 0 ? '+' : ''}${formatCompactUsd(stableSummary.change7dUsd)}</b> (${stableSummary.verdict})`
+      : '';
 
     const btcCoin = coinsMap.BTCUSDT;
     const btcLine = btcCoin
-      ? `BTC Live: <code>${formatPrice(btcCoin.price)}</code> (${btcCoin.priceChangePercent24h >= 0 ? '+' : ''}${btcCoin.priceChangePercent24h.toFixed(2)}%)`
-      : 'BTC Live: -';
+      ? `BTC: <code>${formatPrice(btcCoin.price)}</code> (${btcCoin.priceChangePercent24h >= 0 ? '+' : ''}${btcCoin.priceChangePercent24h.toFixed(1)}%)`
+      : '';
 
-    const hlTopLines =
+    const hlInline =
       hlConsensus.length > 0
-        ? hlConsensus
+        ? `Whale HL: ${hlConsensus
             .slice(0, 3)
-            .map(
-              (h) =>
-                `• <b>${h.coin}</b>: ${h.dominantSide} <code>${h.dominancePct}%</code> (L ${formatCompactUsd(h.longUsd)} / S ${formatCompactUsd(h.shortUsd)})`,
-            )
-            .join('\n')
-        : '• Data Hyperliquid Whale belum tersedia.';
+            .map((h) => `${h.coin} ${h.dominantSide} ${h.dominancePct}%`)
+            .join(' · ')}`
+        : '';
 
     const activeFuturesCount = (cloudGist?.state.trading.futuresSetups ?? []).filter(
       (s) => s.status === 'Waiting' || s.status === 'Running',
@@ -861,30 +860,26 @@ export async function main(): Promise<void> {
 
     const upcomingMacro = getMacroAndUnlockEvents().find((e) => e.impact === 'High');
     const macroLine = upcomingMacro
-      ? `${upcomingMacro.title} (${new Date(upcomingMacro.timestamp).toISOString().slice(0, 10)})`
-      : 'Belum ada jadwal High-Impact dalam waktu dekat';
+      ? `Makro: ${upcomingMacro.title} (${new Date(upcomingMacro.timestamp).toISOString().slice(5, 10)})`
+      : '';
 
     const slotTitle =
       briefingSlot === 'PAGI'
         ? '☀️ BRIEFING PAGI (07:00 WIB)'
         : briefingSlot === 'MALAM'
           ? '🌙 BRIEFING MALAM (19:00 WIB)'
-          : '📋 BRIEFING MARKET HARIAN';
+          : '📋 BRIEFING MARKET';
 
     const briefingMsg = [
-      `<b>${slotTitle} — CryptoPulse Terminal</b>`,
-      '────────────────────',
-      `Cuaca Market: <b>${regimeLabel}</b> (${greenPct}% koin hijau)`,
-      btcLine,
+      `<b>${slotTitle}</b>`,
+      `Market: <b>${regimeLabel}</b> (${greenPct}% hijau) · ${btcLine}`,
       stableLine,
-      '',
-      '<b>🐋 Konsensus Top Whale Hyperliquid:</b>',
-      hlTopLines,
-      '',
-      `<b>📌 Jurnal Aktif:</b> Futures <code>${activeFuturesCount}</code> · Spot DCA <code>${activeSpotCount}</code>`,
-      `<b>📅 Event Makro Terdekat:</b> ${macroLine}`,
-      '<i>Gunakan panduan ini sebelum membuka posisi baru hari ini. Jaga disiplin SL & risiko 1%!</i>',
-    ].join('\n');
+      hlInline,
+      `Jurnal Aktif: ${activeFuturesCount} Futures · ${activeSpotCount} Spot`,
+      macroLine,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     if (telegramReady && !dryRun) {
       const res = await sendTelegramHtmlMessage({ botToken, chatId }, briefingMsg);

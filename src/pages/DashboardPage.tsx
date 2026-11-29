@@ -8,6 +8,7 @@ import { MarketRegimeAndSqueezePanel } from '../components/dashboard/MarketRegim
 import { SectorHeatmap } from '../components/dashboard/SectorHeatmap';
 import { WatchlistStrip } from '../components/dashboard/WatchlistStrip';
 import { TopMovers } from '../components/dashboard/TopMovers';
+import { CryptoNewsFeed } from '../components/dashboard/CryptoNewsFeed';
 import { MacroCalendar } from '../components/dashboard/MacroCalendar';
 import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 
@@ -66,7 +67,7 @@ export function DashboardPage() {
             )}
           </div>
           <p className="mt-0.5 text-xs text-[#848E9C]">
-            Intelijen pasar real-time, kondisi breadth &amp; likuiditas stablecoin, radar funding squeeze, dan kalender makro.
+            Intelijen pasar real-time, kondisi breadth &amp; likuiditas stablecoin, radar funding squeeze, berita live, dan kalender makro.
           </p>
         </div>
 
@@ -116,6 +117,8 @@ export function DashboardPage() {
           />
 
           <TopMovers coins={coins} onSelectCoin={openAnalysis} />
+
+          <CryptoNewsFeed />
 
           <MacroCalendar coinsMap={coinsMap} onSelectCoin={openAnalysis} />
         </>

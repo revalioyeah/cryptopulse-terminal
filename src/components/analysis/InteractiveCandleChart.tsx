@@ -9,9 +9,9 @@ import {
   type IChartApi,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import type { Candle, TechnicalSummary, Timeframe } from '../../types';
+import type { Candle, SpotSetup, TechnicalSummary, Timeframe, TradeSetup } from '../../types';
 import { calculateEMA, calculateRSI, detectPoiZones } from '../../services/indicators';
-import { formatRawPrice } from '../../utils/format';
+import { formatPrice, formatRawPrice } from '../../utils/format';
 
 interface InteractiveCandleChartProps {
   symbol: string;
@@ -21,6 +21,8 @@ interface InteractiveCandleChartProps {
   summary: TechnicalSummary;
   isLoading: boolean;
   isFallback: boolean;
+  activeSetup?: TradeSetup | null;
+  activeSpotSetup?: SpotSetup | null;
 }
 
 const TIMEFRAMES: Array<{ id: Timeframe; label: string }> = [
@@ -40,6 +42,8 @@ export function InteractiveCandleChart({
   summary,
   isLoading,
   isFallback,
+  activeSetup,
+  activeSpotSetup,
 }: InteractiveCandleChartProps) {
   const mainContainerRef = useRef<HTMLDivElement | null>(null);
   const rsiContainerRef = useRef<HTMLDivElement | null>(null);
@@ -51,6 +55,8 @@ export function InteractiveCandleChart({
   const [showVolume, setShowVolume] = useState(true);
   const [showPoi, setShowPoi] = useState(true);
   const [showSR, setShowSR] = useState(true);
+  const [showActiveSetup, setShowActiveSetup] = useState(true);
+  const hasAnyActiveSetup = Boolean(activeSetup || activeSpotSetup);
 
   const indicatorData = useMemo(() => {
     const vwapSeries: Array<{ time: number; value: number }> = [];
@@ -255,6 +261,58 @@ export function InteractiveCandleChart({
       });
     }
 
+    if (showActiveSetup && activeSetup) {
+      candleSeries.createPriceLine({
+        price: activeSetup.avgEntry,
+        color: '#F0B90B',
+        lineWidth: 2,
+        lineStyle: LineStyle.Solid,
+        axisLabelVisible: true,
+        title: `ENTRY ${activeSetup.direction}`,
+      });
+      candleSeries.createPriceLine({
+        price: activeSetup.stopLoss,
+        color: '#F6465D',
+        lineWidth: 2,
+        lineStyle: LineStyle.Solid,
+        axisLabelVisible: true,
+        title: 'STOP LOSS',
+      });
+      activeSetup.takeProfits.forEach((tp) => {
+        if (tp.price > 0) {
+          candleSeries.createPriceLine({
+            price: tp.price,
+            color: '#00C087',
+            lineWidth: tp.label === 'TP2' ? 2 : 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: tp.label,
+          });
+        }
+      });
+    } else if (showActiveSetup && activeSpotSetup) {
+      activeSpotSetup.layers.forEach((l) => {
+        candleSeries.createPriceLine({
+          price: l.price,
+          color: '#38BDF8',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `DCA L${l.layer}`,
+        });
+      });
+      if (activeSpotSetup.tp2 > 0) {
+        candleSeries.createPriceLine({
+          price: activeSpotSetup.tp2,
+          color: '#00C087',
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: 'SPOT TP2 (BE)',
+        });
+      }
+    }
+
     // Sub-pane RSI (14) Chart
     const rsiChart: IChartApi = createChart(rsiEl, {
       width: rsiEl.clientWidth,
@@ -372,10 +430,15 @@ export function InteractiveCandleChart({
     showVolume,
     showPoi,
     showSR,
+    showActiveSetup,
+    activeSetup,
+    activeSpotSetup,
     indicatorData,
     summary.resistances,
     summary.supports,
   ]);
+
+  const liveLastPrice = candles[candles.length - 1]?.close ?? 0;
 
   return (
     <section aria-label="Grafik Candlestick Interaktif" className="cp-card p-3.5 sm:p-4">
@@ -402,6 +465,19 @@ export function InteractiveCandleChart({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {hasAnyActiveSetup && (
+            <button
+              type="button"
+              onClick={() => setShowActiveSetup((v) => !v)}
+              className={`min-h-[38px] rounded-lg border px-2 text-xs font-semibold transition ${
+                showActiveSetup
+                  ? 'border-[#F0B90B] bg-[#F0B90B]/20 text-[#F0B90B]'
+                  : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+              }`}
+            >
+              Setup Aktif
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowEma20((v) => !v)}
@@ -481,6 +557,45 @@ export function InteractiveCandleChart({
           </button>
         </div>
       </div>
+
+      {/* Active Journal Setup Distance Banner */}
+      {showActiveSetup && activeSetup && liveLastPrice > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-[#F0B90B]/35 bg-[#F0B90B]/8 px-3 py-1.5 text-[11px]">
+          <span className="font-bold text-[#F0B90B]">
+            📌 Setup Aktif ({activeSetup.direction} · {activeSetup.status}):
+          </span>
+          <span className="font-mono tabular-nums text-[#EAECEF]">
+            Entry {formatPrice(activeSetup.avgEntry)} (
+            {(((activeSetup.avgEntry - liveLastPrice) / liveLastPrice) * 100).toFixed(1)}%)
+          </span>
+          <span className="font-mono tabular-nums text-[#F6465D]">
+            SL {formatPrice(activeSetup.stopLoss)} (
+            {(((activeSetup.stopLoss - liveLastPrice) / liveLastPrice) * 100).toFixed(1)}%)
+          </span>
+          {activeSetup.takeProfits[1] && (
+            <span className="font-mono tabular-nums text-[#00C087]">
+              TP2 {formatPrice(activeSetup.takeProfits[1].price)} (
+              {(((activeSetup.takeProfits[1].price - liveLastPrice) / liveLastPrice) * 100).toFixed(1)}
+              %)
+            </span>
+          )}
+        </div>
+      )}
+
+      {showActiveSetup && !activeSetup && activeSpotSetup && liveLastPrice > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-[#38BDF8]/35 bg-[#38BDF8]/8 px-3 py-1.5 text-[11px]">
+          <span className="font-bold text-[#38BDF8]">
+            📌 Rencana Spot DCA ({activeSpotSetup.status}):
+          </span>
+          <span className="font-mono tabular-nums text-[#EAECEF]">
+            Avg {formatPrice(activeSpotSetup.projectedAvgEntry)}
+          </span>
+          <span className="font-mono tabular-nums text-[#00C087]">
+            TP2 Balik Modal {formatPrice(activeSpotSetup.tp2)} (
+            {(((activeSpotSetup.tp2 - liveLastPrice) / liveLastPrice) * 100).toFixed(1)}%)
+          </span>
+        </div>
+      )}
 
       {/* Live EMA Readout Strip */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">

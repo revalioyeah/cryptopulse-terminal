@@ -5,7 +5,7 @@ import type {
   SpotSetup,
   TradeSetup,
 } from '../types';
-import { formatCompactUsd, formatPercent, formatPrice, formatUsd } from './format';
+import { formatCompactUsd, formatPrice, formatUsd } from './format';
 
 function escapeHtml(text: string): string {
   return text
@@ -15,173 +15,164 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * 1. Formatter HTML khusus Setup Futures
+ * 1. Setup Futures — ringkas 6 baris, langsung ke angka inti
  */
 export function formatFuturesSetupTelegram(setup: TradeSetup): string {
   const emoji = setup.direction === 'LONG' ? '🟢' : '🔴';
-  const tpLines = setup.takeProfits
-    .map((tp) => `• ${tp.label} (${tp.allocationPercent}%): <code>${formatPrice(tp.price)}</code>`)
-    .join('\n');
+  const tp1 = setup.takeProfits[0]?.price;
+  const tp2 = setup.takeProfits[1]?.price;
+  const tp3 = setup.takeProfits[2]?.price;
+  const tpLine = [
+    tp1 ? `TP1 <code>${formatPrice(tp1)}</code>` : '',
+    tp2 ? `TP2 <code>${formatPrice(tp2)}</code>` : '',
+    tp3 ? `TP3 <code>${formatPrice(tp3)}</code>` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return [
-    `${emoji} <b>FUTURES SETUP — ${escapeHtml(setup.symbol)} (${setup.direction})</b>`,
-    `Timeframe: <code>${setup.timeframe.toUpperCase()}</code> | Leverage: <code>${setup.leverage}x</code>`,
-    '────────────────────',
-    `Entry Avg: <code>${formatPrice(setup.avgEntry)}</code> (${setup.entryMode})`,
-    `Stop Loss: <code>${formatPrice(setup.stopLoss)}</code>`,
-    tpLines,
-    '────────────────────',
-    `Risk (${setup.riskPercent}%): <code>${formatUsd(setup.riskAmountUsdt)}</code> | Size: <code>${formatUsd(setup.positionSizeUsdt)}</code>`,
-    `Margin: <code>${formatUsd(setup.marginRequiredUsdt)}</code> | Est. Liq: <code>${formatPrice(setup.estimatedLiquidation)}</code>`,
-    `R:R -> TP1 <code>1:${setup.rrTp1.toFixed(2)}</code> | TP2 <code>1:${setup.rrTp2.toFixed(2)}</code> | TP3 <code>1:${setup.rrTp3.toFixed(2)}</code>`,
-    `BTC Beta: ${setup.btcBetaAligned ? '✅ Searah Trend BTC' : '⚠️ Counter-Trend BTC'}`,
-    setup.notes ? `Catatan: <i>${escapeHtml(setup.notes)}</i>` : '',
+    `${emoji} <b>${escapeHtml(setup.baseAsset)}/USDT · ${setup.direction} ${setup.leverage}x</b> (${setup.timeframe.toUpperCase()})`,
+    `Entry: <code>${formatPrice(setup.avgEntry)}</code> | SL: <code>${formatPrice(setup.stopLoss)}</code>`,
+    tpLine,
+    `Risk: <code>${formatUsd(setup.riskAmountUsdt)}</code> (${setup.riskPercent}%) · R:R <code>1:${setup.rrTp2.toFixed(1)}</code> · ${setup.btcBetaAligned ? 'Searah BTC' : 'Lawan BTC'}`,
+    setup.notes ? `<i>${escapeHtml(setup.notes.slice(0, 90))}</i>` : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 /**
- * 2. Formatter HTML khusus Setup Spot DCA & Moonbag
+ * 2. Setup Spot DCA — ringkas 6 baris
  */
 export function formatSpotSetupTelegram(setup: SpotSetup): string {
-  const layerLines = setup.layers
-    .map(
-      (l) =>
-        `• Layer ${l.layer} (${l.allocationPercent}%): <code>${formatPrice(l.price)}</code> (${formatUsd(l.budgetUsdt)})`,
-    )
-    .join('\n');
+  const layers = setup.layers
+    .map((l) => `L${l.layer} <code>${formatPrice(l.price)}</code>`)
+    .join(' · ');
 
   return [
-    `🟡 <b>SPOT DCA &amp; MOONBAG — ${escapeHtml(setup.symbol)}</b>`,
-    `Quality Score: <code>${setup.qualityScore}/100</code> | Tier: <b>${escapeHtml(setup.tier)}</b>`,
-    '────────────────────',
-    `Total Budget: <code>${formatUsd(setup.budgetUsdt)}</code>`,
-    layerLines,
-    `Proyeksi Avg Entry: <code>${formatPrice(setup.projectedAvgEntry)}</code>`,
-    '────────────────────',
-    `TP1: <code>${formatPrice(setup.tp1)}</code> (${formatPercent(setup.roiTp1Percent)})`,
-    `TP2 (Balik Modal): <code>${formatPrice(setup.tp2)}</code> (${formatPercent(setup.roiTp2Percent)})`,
-    `TP3 (Moonbag): <code>${formatPrice(setup.tp3)}</code> (${formatPercent(setup.roiTp3Percent)})`,
-    `Jual <code>${setup.sellPercentAtTp2ForBreakEven.toFixed(1)}%</code> di TP2 -> 100% modal kembali; Est. Moonbag di TP3: <code>${formatUsd(setup.moonbagValueAtTp3Usdt)}</code>`,
-    setup.notes ? `Catatan: <i>${escapeHtml(setup.notes)}</i>` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+    `🟡 <b>SPOT DCA · ${escapeHtml(setup.baseAsset)}/USDT</b> (${setup.qualityScore}/100 · ${escapeHtml(setup.tier)})`,
+    `Beli 3-Layer (${formatUsd(setup.budgetUsdt)}): ${layers}`,
+    `Avg: <code>${formatPrice(setup.projectedAvgEntry)}</code>`,
+    `TP1 <code>${formatPrice(setup.tp1)}</code> · TP2 <code>${formatPrice(setup.tp2)}</code> (jual ${setup.sellPercentAtTp2ForBreakEven.toFixed(0)}% balik modal) · TP3 <code>${formatPrice(setup.tp3)}</code>`,
+  ].join('\n');
 }
 
 /**
- * 3. Formatter HTML khusus Auto-Signal Scanner Bot (Pro)
+ * 3A. Auto-Scanner Sinyal Tunggal — ringkas, rapi, 5–6 baris tanpa dinding teks
  */
 export function formatAutoScannerTelegram(log: AutoSignalLog): string {
-  const modeLabel =
-    log.mode === 'FUTURES'
-      ? `FUTURES PRO (${(log.timeframe ?? '1h').toUpperCase()})`
-      : 'SPOT 100-COIN FUNNEL (3-Layer DCA)';
   const icon = log.direction === 'SHORT' ? '🔴' : log.direction === 'ACCUMULATE' ? '🟡' : '🟢';
+  const tfTag = log.mode === 'FUTURES' ? ` (${(log.timeframe ?? '1h').toUpperCase()})` : ' (SPOT DCA)';
+  const whaleTag = log.whaleNote ? ` · ${escapeHtml(log.whaleNote)}` : '';
 
-  const metricsLine =
-    log.mode === 'FUTURES'
-      ? [
-          log.rsiReal !== undefined ? `RSI(14): <code>${log.rsiReal}</code>` : '',
-          log.adxReal !== undefined ? `ADX: <code>${log.adxReal}</code>` : '',
-          log.rrRatio !== undefined ? `R:R TP2: <code>1:${log.rrRatio.toFixed(2)}</code>` : '',
-          log.fundingRate8h !== undefined
-            ? `Funding 8h: <code>${log.fundingRate8h >= 0 ? '+' : ''}${log.fundingRate8h.toFixed(3)}%</code>`
-            : '',
-          log.openInterestChange24h !== undefined
-            ? `OI 24h: <code>${log.openInterestChange24h >= 0 ? '+' : ''}${log.openInterestChange24h.toFixed(1)}%</code>`
-            : '',
-          log.rsVsBtc24h !== undefined
-            ? `RS vs BTC: <code>${log.rsVsBtc24h >= 0 ? '+' : ''}${log.rsVsBtc24h}%</code>`
-            : '',
-        ]
-          .filter(Boolean)
-          .join(' | ')
-      : [
-          log.rsVsBtc7d !== undefined
-            ? `RS vs BTC 7D: <code>${log.rsVsBtc7d >= 0 ? '+' : ''}${log.rsVsBtc7d}%</code>`
-            : '',
-          log.mcapFdvPercent !== undefined ? `Float MCap/FDV: <code>${log.mcapFdvPercent}%</code>` : '',
-          log.rsiReal !== undefined ? `RSI 1D: <code>${log.rsiReal}</code>` : '',
-        ]
-          .filter(Boolean)
-          .join(' | ');
+  if (log.mode === 'SPOT_DCA') {
+    return [
+      `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · SPOT DCA</b>`,
+      `Skor: <b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
+      `Avg DCA: <code>${formatPrice(log.entryPrice)}</code> | TP2: <code>${formatPrice(log.takeProfit ?? log.entryPrice)}</code>`,
+      log.rsVsBtc7d !== undefined
+        ? `RS 7D vs BTC: <code>${log.rsVsBtc7d >= 0 ? '+' : ''}${log.rsVsBtc7d}%</code> · Float: <code>${log.mcapFdvPercent ?? '-'}%</code>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
 
-  const reasonsBlock =
+  const entryStr = log.entry2
+    ? `<code>${formatPrice(log.entryPrice)}</code> – <code>${formatPrice(log.entry2)}</code>`
+    : `<code>${formatPrice(log.entryPrice)}</code>`;
+
+  const slTpParts = [
+    log.stopLoss ? `SL <code>${formatPrice(log.stopLoss)}</code>` : '',
+    log.takeProfit ? `TP2 <code>${formatPrice(log.takeProfit)}</code>` : '',
+    log.rrRatio ? `(1:${log.rrRatio.toFixed(1)})` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const quickReason =
     log.reasons && log.reasons.length > 0
-      ? `Konfluensi:\n${log.reasons.map((r) => `• ${escapeHtml(r)}`).join('\n')}`
+      ? `<i>${escapeHtml(log.reasons.slice(0, 2).join(' · '))}</i>`
       : '';
 
-  const entryBlock =
-    log.entry2 && log.entry3
-      ? [
-          log.poiLabel ? `Zona POI (Limit): <b>${escapeHtml(log.poiLabel)}</b>` : '',
-          `Limit Entry 1 (40%): <code>${formatPrice(log.entryPrice)}</code>`,
-          `Limit Entry 2 (35%): <code>${formatPrice(log.entry2)}</code>`,
-          `Limit Entry 3 (25%): <code>${formatPrice(log.entry3)}</code>`,
-        ]
-          .filter(Boolean)
-          .join('\n')
-      : `Harga Trigger / Avg DCA: <code>${formatPrice(log.entryPrice)}</code>`;
-
   return [
-    `${icon} <b>CRYPTOPULSE SCANNER PRO — ${escapeHtml(log.symbol)}</b>`,
-    `Mode: <code>${escapeHtml(modeLabel)}</code>`,
-    `Rule: <code>${escapeHtml(log.rule)}</code> | <b>${escapeHtml(log.scoreOrGrade)}</b>`,
-    '────────────────────',
-    `Arah: <b>${log.direction}</b>`,
-    entryBlock,
-    log.stopLoss ? `Stop Loss (Invalidasi POI): <code>${formatPrice(log.stopLoss)}</code>` : '',
-    log.takeProfit ? `Target TP2 Utama: <code>${formatPrice(log.takeProfit)}</code>` : '',
-    log.whaleNote ? `Konfluensi Whale: <b>${escapeHtml(log.whaleNote)}</b>` : '',
-    metricsLine,
-    reasonsBlock,
-    `Ringkasan: <i>${escapeHtml(log.summary)}</i>`,
+    `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · ${log.direction}${tfTag}</b>`,
+    `<b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
+    `Entry${log.poiLabel ? ` (${escapeHtml(log.poiLabel)})` : ''}: ${entryStr}`,
+    slTpParts,
+    quickReason,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 /**
- * 4. Formatter HTML khusus Price Alerts Real-Time
+ * 3B. Bundled Digest Auto-Scanner — menggabungkan beberapa sinyal dalam 1 siklus
+ * menjadi 1 pesan rapi agar Telegram TIDAK spam beberapa chat berturut-turut!
+ */
+export function formatAutoScannerDigestTelegram(logs: AutoSignalLog[]): string {
+  if (logs.length === 0) return '';
+  if (logs.length === 1) return formatAutoScannerTelegram(logs[0]);
+
+  const futures = logs.filter((l) => l.mode === 'FUTURES').slice(0, 4);
+  const spots = logs.filter((l) => l.mode === 'SPOT_DCA').slice(0, 4);
+  const lines: string[] = [`⚡ <b>SINYAL BARU CRYPTOPULSE (${futures.length + spots.length})</b>`];
+
+  if (futures.length > 0) {
+    lines.push('', '<b>Futures Pro:</b>');
+    for (const f of futures) {
+      const icon = f.direction === 'SHORT' ? '🔴' : '🟢';
+      const whale = f.whaleAligned === 'ALIGNED' ? ' 🐋' : '';
+      const rr = f.rrRatio ? ` (1:${f.rrRatio.toFixed(1)})` : '';
+      lines.push(
+        `${icon} <b>${escapeHtml(f.baseAsset)} ${f.direction}</b>${whale} · ${escapeHtml(f.scoreOrGrade)}`,
+        `   Entry <code>${formatPrice(f.entryPrice)}</code> · SL <code>${formatPrice(f.stopLoss ?? 0)}</code> · TP <code>${formatPrice(f.takeProfit ?? 0)}</code>${rr}`,
+      );
+    }
+  }
+
+  if (spots.length > 0) {
+    lines.push('', '<b>Spot DCA Layak Watchlist:</b>');
+    for (const s of spots) {
+      const bandar = s.whaleNote ? ' 💰' : '';
+      lines.push(
+        `🟡 <b>${escapeHtml(s.baseAsset)}</b>${bandar} · ${escapeHtml(s.scoreOrGrade)}`,
+        `   Avg DCA <code>${formatPrice(s.entryPrice)}</code> · TP2 <code>${formatPrice(s.takeProfit ?? s.entryPrice)}</code>`,
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * 4. Price Alert — ringkas 4 baris
  */
 export function formatPriceAlertTelegram(alert: PriceAlert, livePrice: number): string {
-  const dirText = alert.condition === 'ABOVE' ? 'NAIK ≥' : 'TURUN ≤';
+  const dirText = alert.condition === 'ABOVE' ? '≥' : '≤';
   const icon = alert.condition === 'ABOVE' ? '🚀' : '📉';
 
   return [
-    `${icon} <b>PRICE ALERT TERPICU — ${escapeHtml(alert.symbol)}</b>`,
-    '────────────────────',
-    `Kondisi: <code>${dirText} ${formatPrice(alert.targetPrice)}</code>`,
-    `Harga Live: <b><code>${formatPrice(livePrice)}</code></b>`,
-    alert.note ? `Catatan: <i>${escapeHtml(alert.note)}</i>` : '',
-    `Waktu: <code>${new Date().toLocaleString('id-ID')}</code>`,
+    `${icon} <b>PRICE ALERT · ${escapeHtml(alert.symbol)}</b>`,
+    `Target ${dirText} <code>${formatPrice(alert.targetPrice)}</code> · Live: <b><code>${formatPrice(livePrice)}</code></b>`,
+    alert.note ? `<i>${escapeHtml(alert.note)}</i>` : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 /**
- * 5. Formatter HTML khusus Akumulasi Spot On-Chain Bandar/Whale (mirip format alert institusi)
+ * 5. On-Chain Spot Whale — ringkas 5 baris, jelas tanpa ribet
  */
 export function formatSpotWhaleAccumulationTelegram(ev: OnChainSpotWhaleEvent): string {
   const isAcc = ev.flow === 'ACCUMULATION';
-  const header = isAcc ? '🟡 <b>IMPORTANT — WHALE SPOT ACCUMULATION</b>' : '🔴 <b>WHALE EXCHANGE DEPOSIT (WASPADA JUAL)</b>';
-  const actionLine = isAcc
-    ? `Whale mengakumulasi <b>${escapeHtml(formatCompactUsd(ev.amountUsd))} $${escapeHtml(ev.baseAsset)}</b> melalui <b>${escapeHtml(ev.exchangeLabel)}</b>`
-    : `Whale mendepositkan <b>${escapeHtml(formatCompactUsd(ev.amountUsd))} $${escapeHtml(ev.baseAsset)}</b> ke <b>${escapeHtml(ev.exchangeLabel)}</b>`;
-  const priceLine = `Estimasi harga beli: <code>${formatPrice(ev.estimatedPriceLow)} - ${formatPrice(ev.estimatedPriceHigh)}</code> (Live: <code>${formatPrice(ev.livePrice)}</code> · ${ev.vsLivePercent >= 0 ? '+' : ''}${ev.vsLivePercent}%)`;
+  const icon = isAcc ? '💰' : '🔴';
+  const title = isAcc ? 'BANDAR AKUMULASI SPOT' : 'WHALE DEPOSIT KE BURSA';
 
   return [
-    header,
-    '',
-    `💰 <b>${escapeHtml(ev.tokenName)} ($${escapeHtml(ev.baseAsset)})</b>`,
-    actionLine,
-    '',
-    `Address: <code>${escapeHtml(ev.whaleAddress)}</code>`,
-    priceLine,
-    `🕒 ${new Date(ev.timestamp).toLocaleString('id-ID')}`,
-    `<a href="${ev.arkhamAddressUrl}">Cek Entity di Arkham</a> · <a href="${ev.etherscanTxUrl}">Etherscan Tx</a>`,
+    `${icon} <b>${title} · $${escapeHtml(ev.baseAsset)}</b>`,
+    `Nilai: <b>${escapeHtml(formatCompactUsd(ev.amountUsd))}</b> via ${escapeHtml(ev.exchangeLabel)}`,
+    `Area Beli: <code>${formatPrice(ev.estimatedPriceLow)} – ${formatPrice(ev.estimatedPriceHigh)}</code> (Live <code>${formatPrice(ev.livePrice)}</code>)`,
+    `Dompet: <code>${ev.whaleAddress.slice(0, 8)}...${ev.whaleAddress.slice(-4)}</code> · <a href="${ev.arkhamAddressUrl}">Arkham</a> · <a href="${ev.etherscanTxUrl}">Tx</a>`,
   ].join('\n');
 }

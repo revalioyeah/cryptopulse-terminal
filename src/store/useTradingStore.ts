@@ -62,7 +62,7 @@ const DEFAULT_SCANNER_CONFIG: AutoSignalConfig = {
   minSpotScore: 68,
   minMcapFdvRatio: 0.55,
   autoAddWatchlist: false,
-  cooldownSeconds: 900,
+  cooldownSeconds: 3600,
   autoSendTelegram: false,
   autoSaveJournal: false,
   defaultFuturesEquity: 5000,

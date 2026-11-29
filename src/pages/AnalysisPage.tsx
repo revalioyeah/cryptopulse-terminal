@@ -16,6 +16,7 @@ import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
 import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 import { InteractiveCandleChart } from '../components/analysis/InteractiveCandleChart';
 import { OrderbookCvdCard } from '../components/analysis/OrderbookCvdCard';
+import { CryptoNewsFeed } from '../components/dashboard/CryptoNewsFeed';
 import {
   DerivativesSnapshotCard,
   LiquidationClustersCard,
@@ -36,10 +37,34 @@ export function AnalysisPage() {
 
   const watchlist = useTradingStore((s) => s.watchlist);
   const toggleWatchlist = useTradingStore((s) => s.toggleWatchlist);
+  const futuresSetups = useTradingStore((s) => s.futuresSetups);
+  const spotSetups = useTradingStore((s) => s.spotSetups);
 
   const [timeframe, setTimeframe] = useState<Timeframe>('1h');
 
   const coin = coinsMap[selectedSymbol] ?? coins[0];
+  const btcCoin = coinsMap.BTCUSDT;
+  const rsVsBtc24h =
+    coin.symbol !== 'BTCUSDT' && btcCoin
+      ? Number((coin.priceChangePercent24h - btcCoin.priceChangePercent24h).toFixed(2))
+      : null;
+
+  const activeFuturesSetup = useMemo(
+    () =>
+      futuresSetups.find(
+        (s) => s.symbol === coin.symbol && (s.status === 'Running' || s.status === 'Waiting'),
+      ) ?? null,
+    [futuresSetups, coin.symbol],
+  );
+
+  const activeSpotSetup = useMemo(
+    () =>
+      spotSetups.find(
+        (s) => s.symbol === coin.symbol && (s.status === 'Running' || s.status === 'Waiting'),
+      ) ?? null,
+    [spotSetups, coin.symbol],
+  );
+
   const isStarred = watchlist.includes(coin.symbol);
 
   const klinesQuery = useBinanceKlinesQuery(coin.symbol, timeframe, 300, coin.price);
@@ -104,6 +129,19 @@ export function AnalysisPage() {
               >
                 {formatPercent(coin.priceChangePercent24h)}
               </span>
+              {rsVsBtc24h !== null && (
+                <span
+                  title="Kekuatan relatif koin ini dibandingkan pergerakan BTC 24 jam terakhir"
+                  className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                    rsVsBtc24h >= 0
+                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                      : 'bg-[#1E2329] text-[#848E9C]'
+                  }`}
+                >
+                  vs BTC {rsVsBtc24h >= 0 ? '+' : ''}
+                  {rsVsBtc24h}%
+                </span>
+              )}
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                   coin.hasFutures
@@ -175,6 +213,8 @@ export function AnalysisPage() {
             summary={summary}
             isLoading={klinesQuery.isLoading}
             isFallback={klinesQuery.data?.isFallback ?? false}
+            activeSetup={activeFuturesSetup}
+            activeSpotSetup={activeSpotSetup}
           />
         </div>
         <div className="min-w-0 space-y-4 xl:col-span-4">
@@ -195,6 +235,9 @@ export function AnalysisPage() {
           <LiquidationClustersCard clusters={liqClusters} />
         </div>
       </div>
+
+      {/* Coin-Relevant Live News Feed */}
+      <CryptoNewsFeed filterBaseAsset={coin.baseAsset} compact />
     </div>
   );
 }

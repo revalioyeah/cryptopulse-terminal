@@ -19,6 +19,7 @@ import { useAppStore } from '../store/useAppStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { formatCompactUsd, formatPrice, formatQty, formatShortTime } from '../utils/format';
 import { HyperliquidWhalePanel } from '../components/whale/HyperliquidWhalePanel';
+import { MultiChainDexRadarCard } from '../components/whale/MultiChainDexRadarCard';
 import { SpotAccumulationPanel } from '../components/whale/SpotAccumulationPanel';
 
 type WhaleSubTab = 'SPOT_ONCHAIN' | 'HYPERLIQUID' | 'BINANCE_TAPE';
@@ -260,7 +261,12 @@ export function WhaleActivityPage() {
         </div>
       )}
 
-      {subTab === 'SPOT_ONCHAIN' && <SpotAccumulationPanel />}
+      {subTab === 'SPOT_ONCHAIN' && (
+        <div className="space-y-4">
+          <SpotAccumulationPanel />
+          <MultiChainDexRadarCard />
+        </div>
+      )}
       {subTab === 'HYPERLIQUID' && <HyperliquidWhalePanel />}
 
       {subTab === 'BINANCE_TAPE' && (
