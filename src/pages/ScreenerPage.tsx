@@ -3,9 +3,11 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Bot,
   CandlestickChart,
   ChevronLeft,
   ChevronRight,
+  Radar,
   Search,
   ShieldCheck,
   Star,
@@ -46,6 +48,7 @@ export function ScreenerPage() {
   const coins = useAppStore((s) => s.coins);
   const sectorFilter = useAppStore((s) => s.screenerSectorFilter);
   const preset = useAppStore((s) => s.screenerPreset);
+  const scannerRunning = useAppStore((s) => s.scannerRunning);
   const setSectorFilter = useAppStore((s) => s.setScreenerSectorFilter);
   const setPreset = useAppStore((s) => s.setScreenerPreset);
   const openAnalysis = useAppStore((s) => s.openAnalysis);
@@ -54,7 +57,10 @@ export function ScreenerPage() {
 
   const watchlist = useTradingStore((s) => s.watchlist);
   const toggleWatchlist = useTradingStore((s) => s.toggleWatchlist);
+  const scannerEnabled = useTradingStore((s) => s.scannerConfig.enabled);
+  const scannerLogsCount = useTradingStore((s) => s.scannerLogs.length);
 
+  const [screenerView, setScreenerView] = useState<'MARKET' | 'AUTOBOT'>('MARKET');
   const [search, setSearch] = useState('');
   const [marketFilter, setMarketFilter] = useState<'ALL' | 'FUTURES' | 'SPOT_ONLY'>('ALL');
   const [sortKey, setSortKey] = useState<SortKey>('quoteVolume24h');
@@ -152,20 +158,64 @@ export function ScreenerPage() {
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      <div>
-        <h1 className="text-lg font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
-          Smart Crypto Screener
-        </h1>
-        <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
-          Filter momentum teknikal real-time, narasi sektor, dan pemindai sinyal otomatis.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-lg font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
+            Smart Crypto Screener
+          </h1>
+          <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
+            Filter momentum teknikal real-time, narasi sektor, dan pemindai sinyal otomatis 8-Layer.
+          </p>
+        </div>
+
+        {/* Clean 2-Mode Workspace Switcher: Market Screener vs Auto-Signal Bot Pro */}
+        <div className="grid w-full grid-cols-2 gap-1 rounded-2xl border border-white/[0.08] bg-[#0B0E11] p-1 sm:w-auto">
+          <button
+            id="btn-screener-view-market"
+            type="button"
+            onClick={() => setScreenerView('MARKET')}
+            className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition active:scale-95 ${
+              screenerView === 'MARKET'
+                ? 'bg-[#F0B90B] text-[#0B0E11]'
+                : 'text-[#8B949E] hover:text-[#EAECEF]'
+            }`}
+          >
+            <Radar className="h-3.5 w-3.5 shrink-0" />
+            <span>Market ({coins.length})</span>
+          </button>
+
+          <button
+            id="btn-screener-view-bot"
+            type="button"
+            onClick={() => setScreenerView('AUTOBOT')}
+            className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition active:scale-95 ${
+              screenerView === 'AUTOBOT'
+                ? 'bg-[#F0B90B] text-[#0B0E11]'
+                : 'text-[#8B949E] hover:text-[#EAECEF]'
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5 shrink-0" />
+            <span>Auto-Signal Bot</span>
+            {(scannerEnabled || scannerRunning) ? (
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#00C087]" />
+            ) : scannerLogsCount > 0 ? (
+              <span className="font-mono tabular-nums rounded bg-black/20 px-1.5 py-0.5 text-[10px]">
+                {scannerLogsCount}
+              </span>
+            ) : null}
+          </button>
+        </div>
       </div>
 
       <SimpleGuideBanner tab="screener" />
 
-      {/* Auto-Signal Scanner Bot */}
-      <AutoSignalBotPanel />
-
+      {/* View 1: Auto-Signal Scanner Bot Pro (Dedicated Clean Workspace) */}
+      {screenerView === 'AUTOBOT' ? (
+        <div className="cp-fade-in">
+          <AutoSignalBotPanel />
+        </div>
+      ) : (
+        <div className="cp-fade-in space-y-4">
       {/* Screener Filters Bar — Swipeable Chips on Mobile, Wrapped on Desktop */}
       <section aria-label="Filter Screener" className="cp-card space-y-3 p-3.5 sm:p-4">
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
@@ -628,12 +678,14 @@ export function ScreenerPage() {
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-3 font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/60 disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0B0E11] px-3 font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/60 disabled:opacity-40"
             >
               Next
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

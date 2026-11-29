@@ -452,10 +452,10 @@ export function InteractiveCandleChart({
                 key={tf.id}
                 type="button"
                 onClick={() => onChangeTimeframe(tf.id)}
-                className={`font-mono tabular-nums min-h-[40px] min-w-[42px] rounded-lg px-2.5 text-xs font-semibold transition ${
+                className={`font-mono tabular-nums min-h-[34px] min-w-[38px] shrink-0 rounded-lg px-2 text-xs font-semibold transition active:scale-95 sm:min-h-[38px] sm:min-w-[42px] sm:px-2.5 ${
                   active
                     ? 'bg-[#F0B90B] text-[#0B0E11]'
-                    : 'border border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:text-[#EAECEF]'
+                    : 'border border-white/[0.08] bg-[#0B0E11] text-[#8B949E] hover:text-[#EAECEF]'
                 }`}
               >
                 {tf.label}
@@ -464,15 +464,15 @@ export function InteractiveCandleChart({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5 pb-0.5 sm:pb-0">
           {hasAnyActiveSetup && (
             <button
               type="button"
               onClick={() => setShowActiveSetup((v) => !v)}
-              className={`min-h-[38px] rounded-lg border px-2 text-xs font-semibold transition ${
+              className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
                 showActiveSetup
                   ? 'border-[#F0B90B] bg-[#F0B90B]/20 text-[#F0B90B]'
-                  : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                  : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
               }`}
             >
               Setup Aktif
@@ -481,10 +481,10 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowEma20((v) => !v)}
-            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+            className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-medium transition active:scale-95 ${
               showEma20
                 ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]'
-                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
             }`}
           >
             EMA 20
@@ -492,10 +492,10 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowEma50((v) => !v)}
-            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+            className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-medium transition active:scale-95 ${
               showEma50
                 ? 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#38BDF8]'
-                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
             }`}
           >
             EMA 50
@@ -503,10 +503,10 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowEma200((v) => !v)}
-            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+            className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-medium transition active:scale-95 ${
               showEma200
                 ? 'border-[#E2E8F0]/50 bg-[#E2E8F0]/15 text-[#EAECEF]'
-                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
             }`}
           >
             EMA 200
@@ -514,10 +514,10 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowVwap((v) => !v)}
-            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+            className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-medium transition active:scale-95 ${
               showVwap
-                ? 'border-[#A78BFA]/60 bg-[#A78BFA]/15 text-[#A78BFA]'
-                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                ? 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#38BDF8]'
+                : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
             }`}
           >
             VWAP
@@ -525,10 +525,10 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowVolume((v) => !v)}
-            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+            className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-medium transition active:scale-95 ${
               showVolume
                 ? 'border-[#00C087]/50 bg-[#00C087]/10 text-[#EAECEF]'
-                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
             }`}
           >
             Vol
@@ -536,10 +536,10 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowPoi((v) => !v)}
-            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+            className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-medium transition active:scale-95 ${
               showPoi
                 ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]'
-                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
             }`}
           >
             Zona POI
@@ -547,10 +547,10 @@ export function InteractiveCandleChart({
           <button
             type="button"
             onClick={() => setShowSR((v) => !v)}
-            className={`min-h-[38px] rounded-lg border px-2 text-xs font-medium transition ${
+            className={`min-h-[34px] shrink-0 rounded-lg border px-2 text-[11px] font-medium transition active:scale-95 ${
               showSR
                 ? 'border-[#00C087]/50 bg-[#00C087]/15 text-[#00C087]'
-                : 'border-[#2B3139] bg-[#0B0E11] text-[#5E6673]'
+                : 'border-white/[0.08] bg-[#0B0E11] text-[#5E6673]'
             }`}
           >
             Auto S/R

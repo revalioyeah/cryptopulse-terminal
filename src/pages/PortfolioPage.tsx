@@ -83,7 +83,8 @@ export function PortfolioPage() {
   const [buyPriceEdited, setBuyPriceEdited] = useState(false);
   const [buyNote, setBuyNote] = useState('');
 
-  // Sell Modal, Edit Modal, Reset Modal & History Filter
+  // Sell Modal, Edit Modal, Reset Modal, Workspace Tab & History Filter
+  const [portfolioTab, setPortfolioTab] = useState<'OVERVIEW' | 'TRANSACT' | 'CALENDAR' | 'HISTORY'>('OVERVIEW');
   const [sellTarget, setSellTarget] = useState<SpotHolding | null>(null);
   const [editTarget, setEditTarget] = useState<SpotHolding | null>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -414,416 +415,481 @@ export function PortfolioPage() {
         </div>
       </section>
 
-      {/* Performance Chart + Allocation Donut & Bar */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="cp-card p-4 xl:col-span-7">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-[#00C087]" />
-              <h2 className="text-sm font-semibold text-[#EAECEF]">
-                Grafik Kinerja Historis Portofolio (Coin + Kas USDT)
-              </h2>
-            </div>
-            <span className="font-mono tabular-nums text-xs font-bold text-[#EAECEF]">
-              {maskUsd(metrics.totalPortfolioUsdt)}
-            </span>
-          </div>
-          <PortfolioPerfChart snapshots={snapshots} privacyMode={privacyMode} />
-        </div>
-
-        <div className="cp-card flex flex-col justify-between p-4 xl:col-span-5">
-          <div>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <PieChart className="h-4 w-4 text-[#F0B90B]" />
-                <h2 className="text-sm font-semibold text-[#EAECEF]">
-                  Persentase Aset dari Total Porto
-                </h2>
-              </div>
-              <span className="text-[11px] text-[#848E9C]">Grafik Donat &amp; Bobot</span>
-            </div>
-
-            <AllocationDonutChart
-              items={metrics.allocationItems}
-              totalUsd={metrics.totalPortfolioUsdt}
-              privacyMode={privacyMode}
-            />
-          </div>
-        </div>
+      {/* Interactive 4-Tab Portfolio Workspace Bar */}
+      <div
+        role="tablist"
+        aria-label="Navigasi ruang kerja portofolio"
+        className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#0B0E11] p-1"
+      >
+        {(
+          [
+            { id: 'OVERVIEW', label: `Aset & Ringkasan (${metrics.enriched.length})` },
+            { id: 'TRANSACT', label: '+ Beli / DCA & Kas' },
+            { id: 'CALENDAR', label: 'Kalender PnL & Risiko' },
+            { id: 'HISTORY', label: `Riwayat (${activityLogs.length})` },
+          ] as const
+        ).map((tab) => {
+          const active = portfolioTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setPortfolioTab(tab.id)}
+              className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition active:scale-95 ${
+                active
+                  ? 'bg-[#F0B90B] text-[#0B0E11]'
+                  : 'text-[#8B949E] hover:bg-white/[0.04] hover:text-[#EAECEF]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Monthly PnL Calendar, Sector/Risk Concentration Alerts & 1-Click CSV Export */}
-      <PnlCalendarAndRiskCard
-        holdings={holdings}
-        coinsMap={coinsMap}
-        totalPortfolioUsdt={metrics.totalPortfolioUsdt}
-        activityLogs={activityLogs}
-        privacyMode={privacyMode}
-      />
-
-      {/* Manajemen Kas USDT + Form Pembelian / DCA */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* USDT Cash Management */}
-        <section className="cp-card space-y-3 p-4 xl:col-span-5">
-          <div className="flex items-center gap-2 border-b border-[#2B3139] pb-2.5">
-            <Wallet className="h-4 w-4 text-[#F0B90B]" />
-            <h2 className="text-sm font-semibold text-[#EAECEF]">Manajemen Kas USDT Exchange</h2>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs text-[#848E9C]">Nominal USDT</label>
-            <input
-              type="number"
-              min={0}
-              step={50}
-              value={cashAmount}
-              onChange={(e) => setCashAmount(e.target.value)}
-              className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-sm font-bold text-[#F0B90B]"
-            />
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => handleCashAction('DEPOSIT')}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#00C087]/15 px-2 text-xs font-semibold text-[#00C087] transition hover:bg-[#00C087] hover:text-[#0B0E11]"
-            >
-              <ArrowDownCircle className="h-3.5 w-3.5" />
-              + Deposit
-            </button>
-            <button
-              type="button"
-              onClick={() => handleCashAction('WITHDRAW')}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#F6465D]/15 px-2 text-xs font-semibold text-[#F6465D] transition hover:bg-[#F6465D] hover:text-white"
-            >
-              <ArrowUpCircle className="h-3.5 w-3.5" />
-              - Tarik
-            </button>
-            <button
-              type="button"
-              onClick={() => handleCashAction('SET')}
-              className="min-h-[42px] rounded-xl border border-[#2B3139] bg-[#1E2329] px-2 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60"
-            >
-              Set Saldo
-            </button>
-          </div>
-
-          <div className="space-y-2 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
-            <label className="flex min-h-[32px] cursor-pointer items-center justify-between gap-2 text-xs text-[#EAECEF]">
-              <span>Potong saldo USDT otomatis saat Beli/DCA</span>
-              <input
-                type="checkbox"
-                checked={autoDeductUsdtOnBuy}
-                onChange={(e) => setAutoDeductUsdtOnBuy(e.target.checked)}
-                className="h-4 w-4 accent-[#F0B90B]"
-              />
-            </label>
-            <label className="flex min-h-[32px] cursor-pointer items-center justify-between gap-2 text-xs text-[#EAECEF]">
-              <span>Masukkan hasil ke saldo USDT saat Jual/TP</span>
-              <input
-                type="checkbox"
-                checked={autoCreditUsdtOnSell}
-                onChange={(e) => setAutoCreditUsdtOnSell(e.target.checked)}
-                className="h-4 w-4 accent-[#00C087]"
-              />
-            </label>
-          </div>
-        </section>
-
-        {/* Form Pembelian / DCA */}
-        <section id="spot-dca-form" className="cp-card space-y-3 p-4 xl:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139] pb-2.5">
-            <div className="flex items-center gap-2">
-              <Plus className="h-4 w-4 text-[#F0B90B]" />
-              <h2 className="text-sm font-semibold text-[#EAECEF]">Form Pembelian / DCA Spot</h2>
+      {/* TAB 1: Aset & Ringkasan (Performance Chart + Donut + Spot Holdings) */}
+      {portfolioTab === 'OVERVIEW' && (
+        <div className="cp-fade-in space-y-4">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+            <div className="cp-card p-4 xl:col-span-7">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-[#00C087]" />
+                  <h2 className="text-sm font-semibold text-[#EAECEF]">
+                    Kinerja Historis Portofolio
+                  </h2>
+                </div>
+                <span className="font-mono tabular-nums text-xs font-bold text-[#EAECEF]">
+                  {maskUsd(metrics.totalPortfolioUsdt)}
+                </span>
+              </div>
+              <PortfolioPerfChart snapshots={snapshots} privacyMode={privacyMode} />
             </div>
 
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] p-0.5">
-              {(['USDT', 'COIN'] as const).map((m) => (
+            <div className="cp-card flex flex-col justify-between p-4 xl:col-span-5">
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <PieChart className="h-4 w-4 text-[#F0B90B]" />
+                    <h2 className="text-sm font-semibold text-[#EAECEF]">
+                      Alokasi Aset Portofolio
+                    </h2>
+                  </div>
+                  <span className="text-[11px] text-[#8B949E]">Donat &amp; Bobot</span>
+                </div>
+
+                <AllocationDonutChart
+                  items={metrics.allocationItems}
+                  totalUsd={metrics.totalPortfolioUsdt}
+                  privacyMode={privacyMode}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Daftar Aset Spot */}
+          <section aria-label="Daftar Aset Spot" className="cp-card p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#EAECEF]">Daftar Aset Akumulasi Spot</h2>
+                <span className="font-mono tabular-nums rounded bg-white/[0.06] px-2 py-0.5 text-[11px] text-[#8B949E]">
+                  {metrics.enriched.length} aset
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPortfolioTab('TRANSACT')}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#F0B90B] px-3 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 active:scale-95"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah Beli / DCA</span>
+              </button>
+            </div>
+
+            {metrics.enriched.length === 0 ? (
+              <div className="flex flex-col items-center gap-2.5 py-8 text-center">
+                <p className="text-xs text-[#5E6673]">
+                  Belum ada aset spot tercatat di portofolio Anda.
+                </p>
                 <button
-                  key={m}
                   type="button"
-                  onClick={() => setBuyInputMode(m)}
-                  className={`min-h-[34px] rounded-md px-2.5 text-[11px] font-semibold ${
-                    buyInputMode === m ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
+                  onClick={() => setPortfolioTab('TRANSACT')}
+                  className="rounded-xl border border-[#F0B90B]/50 bg-[#F0B90B]/15 px-3.5 py-2 text-xs font-semibold text-[#F0B90B]"
+                >
+                  + Catat Pembelian / Isi Kas USDT
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {metrics.enriched.map((item) => {
+                  const pos = item.unrealizedPnl >= 0;
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-white/[0.07] bg-[#0B0E11] p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-base font-bold text-[#EAECEF]">{item.baseAsset}</span>
+                            <span className="text-xs text-[#8B949E]">{item.name}</span>
+                          </div>
+                          <p className="font-mono tabular-nums mt-0.5 text-xs text-[#8B949E]">
+                            {maskQty(item.quantity)} {item.baseAsset} · Avg {formatPrice(item.avgBuyPrice)}
+                          </p>
+                        </div>
+
+                        <div className="text-right">
+                          <p className="font-mono tabular-nums text-base font-bold text-[#EAECEF]">
+                            {maskUsd(item.currentValue)}
+                          </p>
+                          <p
+                            className={`font-mono tabular-nums text-xs font-semibold ${
+                              pos ? 'text-[#00C087]' : 'text-[#F6465D]'
+                            }`}
+                          >
+                            {maskUsd(item.unrealizedPnl, true)} ({formatPercent(item.roiPct)})
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Progress Bar menuju Target Jual */}
+                      <div className="mt-3">
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span className="font-mono tabular-nums text-[#8B949E]">
+                            Live: {formatPrice(item.livePrice)}
+                          </span>
+                          <span className="font-mono tabular-nums text-[#00C087]">
+                            Target TP: {formatPrice(item.targetSellPrice)} ({item.targetProgress.toFixed(0)}%)
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1C2128]">
+                          <div
+                            className="h-full rounded-full bg-[#00C087]"
+                            style={{ width: `${item.targetProgress}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSelectBuyCoin(item.symbol);
+                            setPortfolioTab('TRANSACT');
+                          }}
+                          className="min-h-[38px] rounded-lg border border-white/[0.08] bg-[#161B22] px-2 text-xs font-semibold text-[#F0B90B] transition hover:border-[#F0B90B]/60 active:scale-95"
+                        >
+                          +DCA
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditTarget(item)}
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-[#161B22] px-2 text-xs font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/60 hover:text-[#F0B90B] active:scale-95"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSellTarget(item)}
+                          className="min-h-[38px] rounded-lg bg-[#00C087]/15 px-2 text-xs font-semibold text-[#00C087] transition hover:bg-[#00C087] hover:text-[#0B0E11] active:scale-95"
+                        >
+                          Jual / TP
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: Manajemen Kas USDT + Form Pembelian / DCA */}
+      {portfolioTab === 'TRANSACT' && (
+        <div className="cp-fade-in grid grid-cols-1 gap-4 xl:grid-cols-12">
+          {/* USDT Cash Management */}
+          <section className="cp-card space-y-3 p-4 xl:col-span-5">
+            <div className="flex items-center gap-2 border-b border-white/[0.07] pb-2.5">
+              <Wallet className="h-4 w-4 text-[#F0B90B]" />
+              <h2 className="text-sm font-semibold text-[#EAECEF]">Manajemen Kas USDT Exchange</h2>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs text-[#8B949E]">Nominal USDT</label>
+              <input
+                type="number"
+                min={0}
+                step={50}
+                value={cashAmount}
+                onChange={(e) => setCashAmount(e.target.value)}
+                className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-white/[0.08] bg-[#0B0E11] px-3 text-sm font-bold text-[#F0B90B]"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => handleCashAction('DEPOSIT')}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#00C087]/15 px-2 text-xs font-semibold text-[#00C087] transition hover:bg-[#00C087] hover:text-[#0B0E11] active:scale-95"
+              >
+                <ArrowDownCircle className="h-3.5 w-3.5" />
+                + Deposit
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCashAction('WITHDRAW')}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#F6465D]/15 px-2 text-xs font-semibold text-[#F6465D] transition hover:bg-[#F6465D] hover:text-white active:scale-95"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                - Tarik
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCashAction('SET')}
+                className="min-h-[42px] rounded-xl border border-white/[0.08] bg-[#1C2128] px-2 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 active:scale-95"
+              >
+                Set Saldo
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-white/[0.07] bg-[#0B0E11] p-3">
+              <label className="flex min-h-[32px] cursor-pointer items-center justify-between gap-2 text-xs text-[#EAECEF]">
+                <span>Potong saldo USDT otomatis saat Beli/DCA</span>
+                <input
+                  type="checkbox"
+                  checked={autoDeductUsdtOnBuy}
+                  onChange={(e) => setAutoDeductUsdtOnBuy(e.target.checked)}
+                  className="h-4 w-4 accent-[#F0B90B]"
+                />
+              </label>
+              <label className="flex min-h-[32px] cursor-pointer items-center justify-between gap-2 text-xs text-[#EAECEF]">
+                <span>Masukkan hasil ke saldo USDT saat Jual/TP</span>
+                <input
+                  type="checkbox"
+                  checked={autoCreditUsdtOnSell}
+                  onChange={(e) => setAutoCreditUsdtOnSell(e.target.checked)}
+                  className="h-4 w-4 accent-[#00C087]"
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* Form Pembelian / DCA */}
+          <section id="spot-dca-form" className="cp-card space-y-3 p-4 xl:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+              <div className="flex items-center gap-2">
+                <Plus className="h-4 w-4 text-[#F0B90B]" />
+                <h2 className="text-sm font-semibold text-[#EAECEF]">Form Pembelian / DCA Spot</h2>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#0B0E11] p-0.5">
+                {(['USDT', 'COIN'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setBuyInputMode(m)}
+                    className={`min-h-[34px] rounded-md px-2.5 text-[11px] font-semibold ${
+                      buyInputMode === m ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#8B949E]'
+                    }`}
+                  >
+                    {m === 'USDT' ? 'Nominal USDT' : 'Jumlah Coin'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-[11px] text-[#8B949E]">Aset Coin</label>
+                <CoinSearchSelect
+                  coins={coins}
+                  value={buySymbol}
+                  onChange={handleSelectBuyCoin}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-[#8B949E]">
+                  {buyInputMode === 'USDT' ? 'Nominal Beli (USDT)' : `Jumlah (${selectedBuyCoin.baseAsset})`}
+                </label>
+                {buyInputMode === 'USDT' ? (
+                  <input
+                    type="number"
+                    step="any"
+                    value={buyUsdtInput}
+                    onChange={(e) => setBuyUsdtInput(e.target.value)}
+                    className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-white/[0.08] bg-[#0B0E11] px-3 text-xs font-bold text-[#F0B90B]"
+                  />
+                ) : (
+                  <input
+                    type="number"
+                    step="any"
+                    value={buyQtyInput}
+                    onChange={(e) => setBuyQtyInput(e.target.value)}
+                    className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-white/[0.08] bg-[#0B0E11] px-3 text-xs font-bold text-[#F0B90B]"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-[#8B949E]">Harga Beli</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={buyPriceInput}
+                  onChange={(e) => {
+                    setBuyPriceEdited(true);
+                    setBuyPriceInput(e.target.value);
+                  }}
+                  className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-white/[0.08] bg-[#0B0E11] px-3 text-xs font-semibold text-[#EAECEF]"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-[#00C087]">Target Jual / TP</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={targetSellInput}
+                  onChange={(e) => setTargetSellInput(e.target.value)}
+                  className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-white/[0.08] bg-[#0B0E11] px-3 text-xs font-semibold text-[#00C087]"
+                />
+              </div>
+            </div>
+
+            {/* Live Avg Buy Price Preview */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0B0E11] px-3.5 py-2.5 text-xs">
+              <div className="font-mono tabular-nums flex flex-wrap gap-x-4 gap-y-1">
+                <span className="text-[#8B949E]">
+                  Est. Beli:{' '}
+                  <strong className="text-[#EAECEF]">
+                    {formatQty(dcaPreview.qty)} {selectedBuyCoin.baseAsset} ({formatUsd(dcaPreview.cost)})
+                  </strong>
+                </span>
+                <span className="text-[#8B949E]">
+                  Pratinjau Avg Buy Baru:{' '}
+                  <strong className="text-[#00C087]">{formatPrice(dcaPreview.newAvgPrice)}</strong>
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleBuySubmit}
+                className="min-h-[40px] rounded-xl bg-[#F0B90B] px-4 text-xs font-bold text-[#0B0E11] hover:bg-[#F0B90B]/90 active:scale-95"
+              >
+                {dcaPreview.existing ? 'Simpan +DCA' : 'Simpan Pembelian'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: Monthly PnL Calendar, Sector/Risk Concentration Alerts & 1-Click CSV Export */}
+      {portfolioTab === 'CALENDAR' && (
+        <div className="cp-fade-in">
+          <PnlCalendarAndRiskCard
+            holdings={holdings}
+            coinsMap={coinsMap}
+            totalPortfolioUsdt={metrics.totalPortfolioUsdt}
+            activityLogs={activityLogs}
+            privacyMode={privacyMode}
+          />
+        </div>
+      )}
+
+      {/* TAB 4: Rekap Historis Terpadu Futures & Spot */}
+      {portfolioTab === 'HISTORY' && (
+        <section aria-label="Rekap Historis Futures dan Spot" className="cp-fade-in cp-card p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-[#F0B90B]" />
+              <h2 className="text-sm font-semibold text-[#EAECEF]">
+                Rekap Historis Futures &amp; Spot
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#0B0E11] p-1">
+              {(
+                [
+                  { id: 'ALL', label: 'Semua' },
+                  { id: 'SPOT', label: 'Spot' },
+                  { id: 'FUTURES', label: 'Futures' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setHistoryFilter(tab.id)}
+                  className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition ${
+                    historyFilter === tab.id ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#8B949E]'
                   }`}
                 >
-                  {m === 'USDT' ? 'Nominal USDT' : 'Jumlah Coin'}
+                  {tab.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label className="mb-1 block text-[11px] text-[#848E9C]">Aset Coin</label>
-              <CoinSearchSelect
-                coins={coins}
-                value={buySymbol}
-                onChange={handleSelectBuyCoin}
-              />
-            </div>
+          <div className="space-y-2">
+            {filteredLogs.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[#5E6673]">
+                Belum ada aktivitas pada kategori ini.
+              </p>
+            ) : (
+              filteredLogs.slice(0, 40).map((log) => {
+                const badgeColor =
+                  log.category === 'FUTURES'
+                    ? log.action === 'FUTURES_HIT_TP'
+                      ? 'bg-[#00C087]/15 text-[#00C087]'
+                      : 'bg-[#F6465D]/15 text-[#F6465D]'
+                    : log.category === 'USDT_CASH'
+                      ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                      : 'bg-[#38BDF8]/15 text-[#38BDF8]';
 
-            <div>
-              <label className="mb-1 block text-[11px] text-[#848E9C]">
-                {buyInputMode === 'USDT' ? 'Nominal Beli (USDT)' : `Jumlah (${selectedBuyCoin.baseAsset})`}
-              </label>
-              {buyInputMode === 'USDT' ? (
-                <input
-                  type="number"
-                  step="any"
-                  value={buyUsdtInput}
-                  onChange={(e) => setBuyUsdtInput(e.target.value)}
-                  className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-bold text-[#F0B90B]"
-                />
-              ) : (
-                <input
-                  type="number"
-                  step="any"
-                  value={buyQtyInput}
-                  onChange={(e) => setBuyQtyInput(e.target.value)}
-                  className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-bold text-[#F0B90B]"
-                />
-              )}
-            </div>
+                return (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0B0E11] px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badgeColor}`}>
+                          {log.action.replaceAll('_', ' ')}
+                        </span>
+                        {log.baseAsset && (
+                          <span className="font-bold text-[#EAECEF]">{log.baseAsset}</span>
+                        )}
+                        <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
+                          {formatDateTime(log.timestamp)}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#8B949E]">{log.note}</p>
+                    </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] text-[#848E9C]">Harga Beli</label>
-              <input
-                type="number"
-                step="any"
-                value={buyPriceInput}
-                onChange={(e) => {
-                  setBuyPriceEdited(true);
-                  setBuyPriceInput(e.target.value);
-                }}
-                className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-semibold text-[#EAECEF]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-[#00C087]">Target Jual / TP</label>
-              <input
-                type="number"
-                step="any"
-                value={targetSellInput}
-                onChange={(e) => setTargetSellInput(e.target.value)}
-                className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-semibold text-[#00C087]"
-              />
-            </div>
-          </div>
-
-          {/* Live Avg Buy Price Preview */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3.5 py-2.5 text-xs">
-            <div className="font-mono tabular-nums flex flex-wrap gap-x-4 gap-y-1">
-              <span className="text-[#848E9C]">
-                Est. Beli:{' '}
-                <strong className="text-[#EAECEF]">
-                  {formatQty(dcaPreview.qty)} {selectedBuyCoin.baseAsset} ({formatUsd(dcaPreview.cost)})
-                </strong>
-              </span>
-              <span className="text-[#848E9C]">
-                Pratinjau Avg Buy Baru:{' '}
-                <strong className="text-[#00C087]">{formatPrice(dcaPreview.newAvgPrice)}</strong>
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleBuySubmit}
-              className="min-h-[40px] rounded-xl bg-[#F0B90B] px-4 text-xs font-bold text-[#0B0E11] hover:bg-[#F0B90B]/90"
-            >
-              {dcaPreview.existing ? 'Simpan +DCA' : 'Simpan Pembelian'}
-            </button>
+                    <div className="font-mono tabular-nums text-right">
+                      <p className="font-semibold text-[#EAECEF]">{maskUsd(log.amountUsdt)}</p>
+                      {log.pnlUsdt !== undefined && (
+                        <p
+                          className={`text-[11px] font-bold ${
+                            log.pnlUsdt >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
+                          }`}
+                        >
+                          PnL {maskUsd(log.pnlUsdt, true)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </section>
-      </div>
-
-      {/* Daftar Aset Spot */}
-      <section aria-label="Daftar Aset Spot" className="cp-card p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#EAECEF]">Daftar Aset Akumulasi Spot</h2>
-          <span className="font-mono tabular-nums text-xs text-[#848E9C]">
-            {metrics.enriched.length} aset aktif
-          </span>
-        </div>
-
-        {metrics.enriched.length === 0 ? (
-          <p className="py-8 text-center text-xs text-[#5E6673]">
-            Belum ada aset spot. Gunakan Form Pembelian / DCA di atas untuk mulai mencatat.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            {metrics.enriched.map((item) => {
-              const pos = item.unrealizedPnl >= 0;
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-base font-bold text-[#EAECEF]">{item.baseAsset}</span>
-                        <span className="text-xs text-[#848E9C]">{item.name}</span>
-                      </div>
-                      <p className="font-mono tabular-nums mt-0.5 text-xs text-[#848E9C]">
-                        {maskQty(item.quantity)} {item.baseAsset} · Avg {formatPrice(item.avgBuyPrice)}
-                      </p>
-                    </div>
-
-                    <div className="text-right">
-                      <p className="font-mono tabular-nums text-base font-bold text-[#EAECEF]">
-                        {maskUsd(item.currentValue)}
-                      </p>
-                      <p
-                        className={`font-mono tabular-nums text-xs font-semibold ${
-                          pos ? 'text-[#00C087]' : 'text-[#F6465D]'
-                        }`}
-                      >
-                        {maskUsd(item.unrealizedPnl, true)} ({formatPercent(item.roiPct)})
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Progress Bar menuju Target Jual */}
-                  <div className="mt-3">
-                    <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="font-mono tabular-nums text-[#848E9C]">
-                        Live: {formatPrice(item.livePrice)}
-                      </span>
-                      <span className="font-mono tabular-nums text-[#00C087]">
-                        Target TP: {formatPrice(item.targetSellPrice)} ({item.targetProgress.toFixed(0)}%)
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1E2329]">
-                      <div
-                        className="h-full rounded-full bg-[#00C087]"
-                        style={{ width: `${item.targetProgress}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mt-3 grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleSelectBuyCoin(item.symbol);
-                        document.getElementById('spot-dca-form')?.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                      className="min-h-[40px] rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 text-xs font-semibold text-[#F0B90B] hover:border-[#F0B90B]/60"
-                    >
-                      +DCA
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditTarget(item)}
-                      className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 hover:text-[#F0B90B]"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSellTarget(item)}
-                      className="min-h-[40px] rounded-lg bg-[#00C087]/15 px-2 text-xs font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
-                    >
-                      Jual / TP
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Rekap Historis Terpadu Futures & Spot */}
-      <section aria-label="Rekap Historis Futures dan Spot" className="cp-card p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-[#F0B90B]" />
-            <h2 className="text-sm font-semibold text-[#EAECEF]">
-              Rekap Historis Futures &amp; Spot
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
-            {(
-              [
-                { id: 'ALL', label: 'Semua' },
-                { id: 'SPOT', label: 'Spot' },
-                { id: 'FUTURES', label: 'Futures' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setHistoryFilter(tab.id)}
-                className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
-                  historyFilter === tab.id ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          {filteredLogs.length === 0 ? (
-            <p className="py-6 text-center text-xs text-[#5E6673]">
-              Belum ada aktivitas pada kategori ini.
-            </p>
-          ) : (
-            filteredLogs.slice(0, 40).map((log) => {
-              const badgeColor =
-                log.category === 'FUTURES'
-                  ? log.action === 'FUTURES_HIT_TP'
-                    ? 'bg-[#00C087]/15 text-[#00C087]'
-                    : 'bg-[#F6465D]/15 text-[#F6465D]'
-                  : log.category === 'USDT_CASH'
-                    ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
-                    : 'bg-[#38BDF8]/15 text-[#38BDF8]';
-
-              return (
-                <div
-                  key={log.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badgeColor}`}>
-                        {log.action.replaceAll('_', ' ')}
-                      </span>
-                      {log.baseAsset && (
-                        <span className="font-bold text-[#EAECEF]">{log.baseAsset}</span>
-                      )}
-                      <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
-                        {formatDateTime(log.timestamp)}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-[#848E9C]">{log.note}</p>
-                  </div>
-
-                  <div className="font-mono tabular-nums text-right">
-                    <p className="font-semibold text-[#EAECEF]">{maskUsd(log.amountUsdt)}</p>
-                    {log.pnlUsdt !== undefined && (
-                      <p
-                        className={`text-[11px] font-bold ${
-                          log.pnlUsdt >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
-                        }`}
-                      >
-                        PnL {maskUsd(log.pnlUsdt, true)}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
+      )}
 
       <PartialSellModal
         holding={sellTarget}

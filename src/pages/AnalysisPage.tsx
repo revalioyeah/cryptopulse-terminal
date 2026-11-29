@@ -42,6 +42,7 @@ export function AnalysisPage() {
   const spotSetups = useTradingStore((s) => s.spotSetups);
 
   const [timeframe, setTimeframe] = useState<Timeframe>('1h');
+  const [detailTab, setDetailTab] = useState<'ORDERBOOK' | 'MTF_LIQ' | 'COMPARE' | 'NEWS'>('ORDERBOOK');
 
   const coin = coinsMap[selectedSymbol] ?? coins[0];
   const btcCoin = coinsMap.BTCUSDT;
@@ -229,24 +230,62 @@ export function AnalysisPage() {
         </div>
       </div>
 
-      {/* Live Orderbook Imbalance & CVD */}
-      <OrderbookCvdCard symbol={coin.symbol} />
-
-      {/* Head-to-Head 2-Coin Comparison */}
-      <CoinCompareCard primaryCoin={coin} primaryDerivatives={derivativesQuery.data} />
-
-      {/* MTF Matrix & Liquidation Clusters */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-7">
-          <MtfTrendMatrixCard items={mtfItems} />
+      {/* Interactive Deep Intelligence Sub-Tabs below Chart */}
+      <div className="space-y-3">
+        <div
+          role="tablist"
+          aria-label="Panel intelijen lanjutan"
+          className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#0B0E11] p-1"
+        >
+          {(
+            [
+              { id: 'ORDERBOOK', label: 'Orderbook & CVD' },
+              { id: 'MTF_LIQ', label: 'MTF & Likuidasi' },
+              { id: 'COMPARE', label: 'Bandingkan 2 Koin' },
+              { id: 'NEWS', label: `Berita ${coin.baseAsset}` },
+            ] as const
+          ).map((tab) => {
+            const active = detailTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setDetailTab(tab.id)}
+                className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition active:scale-95 ${
+                  active
+                    ? 'bg-[#F0B90B] text-[#0B0E11]'
+                    : 'text-[#8B949E] hover:bg-white/[0.04] hover:text-[#EAECEF]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
-        <div className="min-w-0 xl:col-span-5">
-          <LiquidationClustersCard clusters={liqClusters} />
+
+        <div key={detailTab} className="cp-fade-in">
+          {detailTab === 'ORDERBOOK' && <OrderbookCvdCard symbol={coin.symbol} />}
+
+          {detailTab === 'MTF_LIQ' && (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+              <div className="min-w-0 xl:col-span-7">
+                <MtfTrendMatrixCard items={mtfItems} />
+              </div>
+              <div className="min-w-0 xl:col-span-5">
+                <LiquidationClustersCard clusters={liqClusters} />
+              </div>
+            </div>
+          )}
+
+          {detailTab === 'COMPARE' && (
+            <CoinCompareCard primaryCoin={coin} primaryDerivatives={derivativesQuery.data} />
+          )}
+
+          {detailTab === 'NEWS' && <CryptoNewsFeed filterBaseAsset={coin.baseAsset} compact />}
         </div>
       </div>
-
-      {/* Coin-Relevant Live News Feed */}
-      <CryptoNewsFeed filterBaseAsset={coin.baseAsset} compact />
     </div>
   );
 }

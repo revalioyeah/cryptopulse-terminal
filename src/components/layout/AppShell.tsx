@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Activity,
   Bell,
@@ -9,6 +9,7 @@ import {
   Download,
   LayoutDashboard,
   Radar,
+  Search,
   Settings,
   ShieldCheck,
   Smartphone,
@@ -21,6 +22,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatPercent, formatPrice } from '../../utils/format';
 import { WsStatusBadge } from './WsStatusBadge';
+import { QuickSearchModal } from '../modals/QuickSearchModal';
 import { ToastContainer } from '../ui/ToastContainer';
 
 interface NavItemConfig {
@@ -44,6 +46,8 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+
   const activeTab = useAppStore((s) => s.activeTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const wsStatus = useAppStore((s) => s.wsStatus);
@@ -72,6 +76,17 @@ export function AppShell({ children }: AppShellProps) {
   const cloudSyncActive = useSettingsStore((s) =>
     Boolean(s.cloudSyncConfig.githubToken.trim() && s.cloudSyncConfig.gistId.trim()),
   );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const btcPositive = (btcCoin?.priceChangePercent24h ?? 0) >= 0;
   const wsDotClass =
@@ -111,12 +126,28 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </div>
 
+        {/* Quick Command Search Bar (Ctrl+K) */}
+        <button
+          id="btn-desktop-quick-search"
+          type="button"
+          onClick={() => setQuickSearchOpen(true)}
+          className="mx-3 mt-3 flex min-h-[38px] items-center justify-between rounded-xl border border-white/[0.08] bg-[#0B0E11]/90 px-3 text-xs text-[#8B949E] transition hover:border-[#F0B90B]/40 hover:text-[#EAECEF]"
+        >
+          <span className="flex items-center gap-2">
+            <Search className="h-3.5 w-3.5 text-[#F0B90B]" />
+            <span>Cari koin cepat...</span>
+          </span>
+          <kbd className="font-mono rounded border border-white/[0.1] bg-[#161B22] px-1.5 py-0.5 text-[10px] font-semibold text-[#8B949E]">
+            ⌘K
+          </kbd>
+        </button>
+
         {/* Live BTC Mini Strip inside Sidebar */}
         {btcCoin && (
           <button
             type="button"
             onClick={() => openAnalysis('BTCUSDT')}
-            className="mx-3 mt-3.5 flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#0B0E11]/90 px-3.5 py-2.5 text-left transition hover:border-[#F0B90B]/40 active:scale-[0.99]"
+            className="mx-3 mt-2.5 flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#0B0E11]/90 px-3.5 py-2.5 text-left transition hover:border-[#F0B90B]/40 active:scale-[0.99]"
           >
             <div>
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
@@ -312,6 +343,17 @@ export function AppShell({ children }: AppShellProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            id="btn-mobile-quick-search"
+            type="button"
+            onClick={() => setQuickSearchOpen(true)}
+            aria-label="Cari koin cepat"
+            title="Cari koin cepat"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-[#161B22] text-[#F0B90B] transition active:scale-95"
+          >
+            <Search className="h-4 w-4" />
+          </button>
+
           {canPromptInstall && (
             <button
               type="button"
@@ -323,21 +365,6 @@ export function AppShell({ children }: AppShellProps) {
               <Download className="h-4 w-4" />
             </button>
           )}
-
-          <button
-            id="btn-mobile-beginner-mode"
-            type="button"
-            onClick={toggleBeginnerMode}
-            aria-label="Mode Bahasa Gampang"
-            title={beginnerMode ? 'Bahasa Gampang: AKTIF' : 'Aktifkan Bahasa Gampang'}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-95 ${
-              beginnerMode
-                ? 'border-[#38BDF8]/45 bg-[#38BDF8]/15 text-[#38BDF8]'
-                : 'border-white/[0.08] bg-[#161B22] text-[#8B949E]'
-            }`}
-          >
-            <BookOpenCheck className="h-4 w-4" />
-          </button>
 
           <button
             id="btn-mobile-sync"
@@ -431,6 +458,9 @@ export function AppShell({ children }: AppShellProps) {
           })}
         </div>
       </nav>
+
+      {/* Global Quick Command Search (Ctrl+K / Mobile Search) */}
+      <QuickSearchModal open={quickSearchOpen} onClose={() => setQuickSearchOpen(false)} />
 
       {/* Internal Toast Queue */}
       <ToastContainer />
