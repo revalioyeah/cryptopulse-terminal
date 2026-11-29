@@ -260,6 +260,7 @@ export interface AutoSignalLog {
   atrPercent?: number;
   whaleAligned?: 'ALIGNED' | 'CONFLICT';
   whaleNote?: string;
+  recommendedAllocNote?: string;
   mcapFdvPercent?: number;
   rsVsBtc7d?: number;
   reasons?: string[];

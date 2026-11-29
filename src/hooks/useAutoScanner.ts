@@ -4,8 +4,9 @@ import { fetchBinanceKlines } from '../services/adapters/binanceAdapter';
 import { sendTelegramHtmlMessage } from '../services/adapters/telegramAdapter';
 import { detectSupportResistance } from '../services/indicators';
 import { runFuturesProScan, runSpot100FunnelScan } from '../services/scannerEngine';
-import { generateSpotDcaPlan } from '../services/spotScoring';
+import { computeSpotPortfolioAllocation, generateSpotDcaPlan } from '../services/spotScoring';
 import { useAppStore } from '../store/useAppStore';
+import { usePortfolioStore } from '../store/usePortfolioStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { generateId } from '../utils/format';
@@ -151,6 +152,7 @@ export async function executeScannerCycle(manual = false): Promise<void> {
       }
 
       const minSpotCdSec = Math.max(14_400, config.cooldownSeconds);
+      const portfolioState = usePortfolioStore.getState();
       for (const item of signals) {
         const { log, spotSetup } = item;
         const freshState = useTradingStore.getState();
@@ -167,6 +169,28 @@ export async function executeScannerCycle(manual = false): Promise<void> {
         if (blockReason) {
           skippedDuplicateCount += 1;
           continue;
+        }
+
+        const coinInfo = appState.coinsMap[log.symbol];
+        if (coinInfo) {
+          const allocRec = computeSpotPortfolioAllocation({
+            coin: coinInfo,
+            qualityScore: spotSetup.qualityScore,
+            tier: spotSetup.tier,
+            mcapFdvRatio:
+              log.mcapFdvPercent !== undefined ? log.mcapFdvPercent / 100 : undefined,
+            holdings: portfolioState.holdings,
+            usdtBalance: portfolioState.usdtBalance,
+            coinsMap: appState.coinsMap,
+          });
+          const pctVal =
+            allocRec.recommendedNewPercent > 0
+              ? allocRec.recommendedNewPercent
+              : allocRec.targetTotalPercent;
+          log.recommendedAllocNote =
+            allocRec.recommendedBudgetUsdt >= 20
+              ? `Saran ${pctVal}% Porto ($${allocRec.recommendedBudgetUsdt})`
+              : `Saran ${pctVal}% Porto`;
         }
 
         spotSignalsCount += 1;

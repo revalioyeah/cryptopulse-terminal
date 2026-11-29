@@ -70,6 +70,7 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
       `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · SPOT DCA</b>`,
       `Skor: <b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
       `Avg DCA: <code>${formatPrice(log.entryPrice)}</code> | TP2: <code>${formatPrice(log.takeProfit ?? log.entryPrice)}</code>`,
+      log.recommendedAllocNote ? `🎯 ${escapeHtml(log.recommendedAllocNote)}` : '',
       log.rsVsBtc7d !== undefined
         ? `RS 7D vs BTC: <code>${log.rsVsBtc7d >= 0 ? '+' : ''}${log.rsVsBtc7d}%</code> · Float: <code>${log.mcapFdvPercent ?? '-'}%</code>`
         : '',
@@ -135,8 +136,9 @@ export function formatAutoScannerDigestTelegram(logs: AutoSignalLog[]): string {
     lines.push('', '<b>Spot DCA Layak Watchlist:</b>');
     for (const s of spots) {
       const bandar = s.whaleNote ? ' 💰' : '';
+      const alloc = s.recommendedAllocNote ? ` · ${escapeHtml(s.recommendedAllocNote)}` : '';
       lines.push(
-        `🟡 <b>${escapeHtml(s.baseAsset)}</b>${bandar} · ${escapeHtml(s.scoreOrGrade)}`,
+        `🟡 <b>${escapeHtml(s.baseAsset)}</b>${bandar} · ${escapeHtml(s.scoreOrGrade)}${alloc}`,
         `   Avg DCA <code>${formatPrice(s.entryPrice)}</code> · TP2 <code>${formatPrice(s.takeProfit ?? s.entryPrice)}</code>`,
       );
     }

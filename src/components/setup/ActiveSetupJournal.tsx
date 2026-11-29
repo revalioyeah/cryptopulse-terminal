@@ -36,6 +36,7 @@ export function ActiveSetupJournal() {
   const openSettingsModal = useAppStore((s) => s.openSettingsModal);
 
   const addActivityLog = usePortfolioStore((s) => s.addActivityLog);
+  const buyOrDcaSpot = usePortfolioStore((s) => s.buyOrDcaSpot);
   const activityLogs = usePortfolioStore((s) => s.activityLogs);
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
 
@@ -590,6 +591,47 @@ export function ActiveSetupJournal() {
                         Moonbag @TP3: {formatUsd(item.moonbagValueAtTp3Usdt)}
                       </span>
                     </div>
+                    {(item.status === 'Waiting' || item.status === 'Running') &&
+                      item.layers.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="text-[10px] text-[#848E9C]">Catat ke Porto Spot:</span>
+                          {item.layers.map((layer) => (
+                            <button
+                              key={layer.layer}
+                              type="button"
+                              onClick={() => {
+                                const coinInfo = coinsMap[item.symbol];
+                                const buyPx = layer.price > 0 ? layer.price : livePrice ?? item.projectedAvgEntry;
+                                const qty = layer.budgetUsdt / Math.max(buyPx, 1e-10);
+                                const res = buyOrDcaSpot({
+                                  symbol: item.symbol,
+                                  baseAsset: item.baseAsset,
+                                  name: coinInfo?.name ?? item.baseAsset,
+                                  quantity: qty,
+                                  buyPrice: buyPx,
+                                  targetSellPrice: item.tp2,
+                                  note: `Sync 1-Klik Jurnal Spot DCA Layer ${layer.layer} (${layer.allocationPercent}%)`,
+                                });
+                                if (!res.ok) {
+                                  pushToast('Gagal Catat ke Portofolio', res.error, 'error');
+                                  return;
+                                }
+                                if (item.status === 'Waiting') {
+                                  updateSpotSetupStatus(item.id, 'Running');
+                                }
+                                pushToast(
+                                  `Layer ${layer.layer} ${item.baseAsset} Masuk Portofolio`,
+                                  `${formatUsd(layer.budgetUsdt)} @ ${formatPrice(buyPx)} · Status otomatis Running.`,
+                                  'success',
+                                );
+                              }}
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-2 text-[10px] font-semibold text-[#38BDF8] transition hover:bg-[#38BDF8] hover:text-[#0B0E11]"
+                            >
+                              +L{layer.layer} ({formatUsd(layer.budgetUsdt)})
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     {item.notes && <p className="text-[11px] text-[#848E9C]">{item.notes}</p>}
                   </div>
 

@@ -15,6 +15,7 @@ import { formatCompactUsd, formatPercent, formatPrice } from '../utils/format';
 import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
 import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 import { InteractiveCandleChart } from '../components/analysis/InteractiveCandleChart';
+import { CoinCompareCard } from '../components/analysis/CoinCompareCard';
 import { OrderbookCvdCard } from '../components/analysis/OrderbookCvdCard';
 import { CryptoNewsFeed } from '../components/dashboard/CryptoNewsFeed';
 import {
@@ -225,6 +226,9 @@ export function AnalysisPage() {
 
       {/* Live Orderbook Imbalance & CVD */}
       <OrderbookCvdCard symbol={coin.symbol} />
+
+      {/* Head-to-Head 2-Coin Comparison */}
+      <CoinCompareCard primaryCoin={coin} primaryDerivatives={derivativesQuery.data} />
 
       {/* MTF Matrix & Liquidation Clusters */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">

@@ -9,6 +9,7 @@ import { fetchStablecoinLiquidity } from '../src/services/adapters/macroLiquidit
 import { fetchOnChainSpotWhaleAccumulations } from '../src/services/adapters/onChainSpotWhaleAdapter';
 import { sendTelegramHtmlMessage } from '../src/services/adapters/telegramAdapter';
 import { runFuturesProScan, runSpot100FunnelScan } from '../src/services/scannerEngine';
+import { computeSpotPortfolioAllocation } from '../src/services/spotScoring';
 import type {
   AutoSignalConfig,
   AutoSignalLog,
@@ -634,6 +635,13 @@ export async function main(): Promise<void> {
     }
 
     const minSpotCdSec = Math.max(43_200, mergedConfig.cooldownSeconds); // >= 12 hours
+    const gistPortfolio = (cloudGist?.state.portfolio ?? {}) as {
+      holdings?: Array<{ symbol: string; quantity: number; avgBuyPrice: number }>;
+      usdtBalance?: number;
+    };
+    const gistHoldings = Array.isArray(gistPortfolio.holdings) ? gistPortfolio.holdings : [];
+    const gistUsdtBalance = typeof gistPortfolio.usdtBalance === 'number' ? gistPortfolio.usdtBalance : 0;
+
     for (const item of spotOutput.signals) {
       const currentCd = cloudGist?.state.trading.scannerCooldowns ?? rawCooldowns;
       const blockReason = getDuplicateBlockReason(item.log, {
@@ -647,6 +655,28 @@ export async function main(): Promise<void> {
       if (blockReason) {
         console.log(`[Skip Duplicate Spot] ${item.log.symbol}: ${blockReason}`);
         continue;
+      }
+
+      const coinInfo = coinsMap[item.log.symbol];
+      if (coinInfo) {
+        const allocRec = computeSpotPortfolioAllocation({
+          coin: coinInfo,
+          qualityScore: item.spotSetup.qualityScore,
+          tier: item.spotSetup.tier,
+          mcapFdvRatio:
+            item.log.mcapFdvPercent !== undefined ? item.log.mcapFdvPercent / 100 : undefined,
+          holdings: gistHoldings,
+          usdtBalance: gistUsdtBalance,
+          coinsMap,
+        });
+        const pctVal =
+          allocRec.recommendedNewPercent > 0
+            ? allocRec.recommendedNewPercent
+            : allocRec.targetTotalPercent;
+        item.log.recommendedAllocNote =
+          allocRec.recommendedBudgetUsdt >= 20
+            ? `Saran ${pctVal}% Porto ($${allocRec.recommendedBudgetUsdt})`
+            : `Saran ${pctVal}% Porto`;
       }
 
       cloudDigestLogs.push(item.log);
