@@ -31,7 +31,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -40,18 +40,25 @@ export function Modal({
       }}
     >
       <div
-        className={`flex max-h-[90vh] w-full ${maxWidthClass} flex-col rounded-t-2xl border border-[#2B3139] bg-[#161A1E] shadow-2xl sm:rounded-2xl`}
+        className={`cp-sheet-in safe-area-pb flex max-h-[92vh] w-full ${maxWidthClass} flex-col rounded-t-2xl border border-white/[0.09] bg-[#14181E] shadow-2xl sm:max-h-[88vh] sm:rounded-2xl`}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[#2B3139] px-4 py-3.5 sm:px-5">
+        {/* Mobile bottom-sheet grab handle */}
+        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-white/15" />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold text-[#EAECEF]">{title}</h2>
-            {subtitle && <p className="mt-0.5 truncate text-xs text-[#848E9C]">{subtitle}</p>}
+            <h2 className="truncate text-[15px] font-semibold tracking-tight text-[#EAECEF] sm:text-base">
+              {title}
+            </h2>
+            {subtitle && <p className="mt-0.5 truncate text-xs text-[#8B949E]">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup modal"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#2B3139] bg-[#1E2329] text-[#848E9C] transition hover:text-[#EAECEF]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#1C2128] text-[#8B949E] transition hover:text-[#EAECEF] active:scale-95"
           >
             <X className="h-4 w-4" />
           </button>

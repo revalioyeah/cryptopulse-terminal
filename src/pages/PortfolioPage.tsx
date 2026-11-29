@@ -291,32 +291,32 @@ export function PortfolioPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
             Portofolio Akumulasi Spot &amp; Rekap Historis
           </h1>
-          <p className="mt-0.5 text-xs text-[#848E9C]">
+          <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
             Kelola aset spot, kas USDT exchange, kalkulasi DCA live, TP parsial, dan riwayat terpadu Spot + Futures.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <button
             id="btn-portfolio-privacy"
             type="button"
             onClick={togglePrivacyMode}
             title={privacyMode ? 'Tampilkan nominal saldo portofolio' : 'Sembunyikan nominal saldo (Mode Privasi)'}
             aria-pressed={privacyMode}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition active:scale-95 sm:min-h-[40px] sm:px-3.5 ${
               privacyMode
                 ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]'
-                : 'border-[#2B3139] bg-[#161A1E] text-[#EAECEF] hover:border-[#F0B90B]/50 hover:text-[#F0B90B]'
+                : 'border-white/[0.08] bg-[#161B22] text-[#EAECEF] hover:border-[#F0B90B]/50 hover:text-[#F0B90B]'
             }`}
           >
-            {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            <span>{privacyMode ? 'Privasi Aktif' : 'Sembunyikan Saldo'}</span>
+            {privacyMode ? <EyeOff className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+            <span className="truncate">{privacyMode ? 'Privasi Aktif' : 'Mode Privasi'}</span>
           </button>
 
           <button
@@ -326,21 +326,23 @@ export function PortfolioPage() {
               setResetStartUsdt('0');
               setResetModalOpen(true);
             }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#F6465D]/40 bg-[#F6465D]/10 px-3.5 text-xs font-semibold text-[#F6465D] transition hover:bg-[#F6465D] hover:text-white"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#F6465D]/40 bg-[#F6465D]/10 px-3 text-xs font-semibold text-[#F6465D] transition hover:bg-[#F6465D] hover:text-white active:scale-95 sm:min-h-[40px] sm:px-3.5"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Portofolio</span>
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Reset Porto</span>
           </button>
         </div>
       </div>
 
       <SimpleGuideBanner tab="portfolio" />
 
-      {/* KPI Strip */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <div className="cp-card p-4">
-          <span className="text-xs text-[#848E9C]">Total Nilai Portofolio</span>
-          <p className="font-mono tabular-nums mt-1.5 text-xl font-bold text-[#EAECEF]">
+      {/* KPI Strip — Hero Total Balance (2-col on mobile) + 2x2 Sub-KPIs */}
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-5">
+        <div className="cp-card col-span-2 p-4 xl:col-span-1">
+          <span className="text-[11px] font-medium text-[#8B949E] sm:text-xs">
+            Total Nilai Portofolio
+          </span>
+          <p className="font-mono tabular-nums mt-1.5 text-2xl font-bold tracking-tight text-[#EAECEF] xl:text-xl">
             {maskUsd(metrics.totalPortfolioUsdt)}
           </p>
           <span className="font-mono tabular-nums text-[11px] text-[#5E6673]">
@@ -348,23 +350,23 @@ export function PortfolioPage() {
           </span>
         </div>
 
-        <div className="cp-card p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-[#848E9C]">Saldo Kas USDT</span>
-            <span className="font-mono tabular-nums rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
+        <div className="cp-card p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-1">
+            <span className="truncate text-[11px] text-[#8B949E] sm:text-xs">Saldo Kas USDT</span>
+            <span className="font-mono tabular-nums shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
               {metrics.usdtSharePct.toFixed(1)}%
             </span>
           </div>
-          <p className="font-mono tabular-nums mt-1.5 text-xl font-bold text-[#F0B90B]">
+          <p className="font-mono tabular-nums mt-1.5 text-lg font-bold text-[#F0B90B] sm:text-xl">
             {maskUsd(usdtBalance)}
           </p>
-          <span className="text-[11px] text-[#5E6673]">Dry Powder Exchange</span>
+          <span className="text-[10px] text-[#5E6673] sm:text-[11px]">Dry Powder</span>
         </div>
 
-        <div className="cp-card p-4">
-          <span className="text-xs text-[#848E9C]">Unrealized PnL</span>
+        <div className="cp-card p-3 sm:p-4">
+          <span className="text-[11px] text-[#8B949E] sm:text-xs">Unrealized PnL</span>
           <p
-            className={`font-mono tabular-nums mt-1.5 text-xl font-bold ${
+            className={`font-mono tabular-nums mt-1.5 text-lg font-bold sm:text-xl ${
               metrics.unrealizedPnl >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
             }`}
           >
@@ -379,11 +381,11 @@ export function PortfolioPage() {
           </span>
         </div>
 
-        <div className="cp-card p-4">
-          <span className="text-xs text-[#848E9C]">Best Performer</span>
+        <div className="cp-card p-3 sm:p-4">
+          <span className="text-[11px] text-[#8B949E] sm:text-xs">Best Performer</span>
           {metrics.bestPerformer ? (
             <>
-              <p className="mt-1.5 text-xl font-bold text-[#EAECEF]">
+              <p className="mt-1.5 text-lg font-bold text-[#EAECEF] sm:text-xl">
                 {metrics.bestPerformer.baseAsset}
               </p>
               <span
@@ -399,16 +401,16 @@ export function PortfolioPage() {
           )}
         </div>
 
-        <div className="cp-card p-4">
-          <span className="text-xs text-[#848E9C]">Realized TP (Spot)</span>
+        <div className="cp-card p-3 sm:p-4">
+          <span className="text-[11px] text-[#8B949E] sm:text-xs">Realized TP (Spot)</span>
           <p
-            className={`font-mono tabular-nums mt-1.5 text-xl font-bold ${
+            className={`font-mono tabular-nums mt-1.5 text-lg font-bold sm:text-xl ${
               metrics.realizedTp >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
             }`}
           >
             {maskUsd(metrics.realizedTp, true)}
           </p>
-          <span className="text-[11px] text-[#5E6673]">Profit Terealisasi</span>
+          <span className="text-[10px] text-[#5E6673] sm:text-[11px]">Profit Terealisasi</span>
         </div>
       </section>
 

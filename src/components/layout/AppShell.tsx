@@ -59,6 +59,11 @@ export function AppShell({ children }: AppShellProps) {
   const { canPromptInstall, promptInstall } = usePwaInstall();
 
   const scannerEnabled = useTradingStore((s) => s.scannerConfig.enabled);
+  const activeSetupCount = useTradingStore(
+    (s) =>
+      s.futuresSetups.filter((f) => f.status === 'Running' || f.status === 'Waiting').length +
+      s.spotSetups.filter((sp) => sp.status === 'Running' || sp.status === 'Waiting').length,
+  );
   const beginnerMode = useSettingsStore((s) => s.beginnerMode);
   const toggleBeginnerMode = useSettingsStore((s) => s.toggleBeginnerMode);
   const activeAlertsCount = useSettingsStore(
@@ -69,6 +74,12 @@ export function AppShell({ children }: AppShellProps) {
   );
 
   const btcPositive = (btcCoin?.priceChangePercent24h ?? 0) >= 0;
+  const wsDotClass =
+    wsStatus === 'connected'
+      ? 'bg-[#00C087]'
+      : wsStatus === 'connecting' || wsStatus === 'reconnecting'
+        ? 'bg-[#F0B90B] animate-pulse'
+        : 'bg-[#F6465D]';
 
   const handleQuickInstall = async () => {
     const res = await promptInstall();
@@ -80,17 +91,22 @@ export function AppShell({ children }: AppShellProps) {
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#0B0E11] text-[#EAECEF]">
       {/* Desktop Fixed Left Sidebar (>= 1024px) */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#2B3139] bg-[#161A1E] lg:flex">
-        <div className="flex items-center gap-3 border-b border-[#2B3139] px-5 py-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0B0E11] border border-[#2B3139]">
-            <Activity className="h-5 w-5 text-[#F0B90B]" />
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[260px] flex-col border-r border-white/[0.07] bg-[#11151B] lg:flex">
+        {/* Brand Header */}
+        <div className="flex items-center gap-3 border-b border-white/[0.06] px-5 py-4">
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E11] shadow-inner">
+            <Activity className="h-4.5 w-4.5 text-[#F0B90B]" />
+            <span
+              title={`Stream: ${wsStatus}`}
+              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#11151B] ${wsDotClass}`}
+            />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold tracking-tight text-[#EAECEF]">
+            <p className="truncate text-[15px] font-bold tracking-tight text-[#EAECEF]">
               CryptoPulse
             </p>
-            <p className="text-[11px] font-medium uppercase tracking-wider text-[#848E9C]">
-              Terminal Pro
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#848E9C]">
+              Trading Terminal
             </p>
           </div>
         </div>
@@ -100,25 +116,25 @@ export function AppShell({ children }: AppShellProps) {
           <button
             type="button"
             onClick={() => openAnalysis('BTCUSDT')}
-            className="mx-3 mt-3 flex items-center justify-between rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 py-2.5 text-left transition hover:border-[#F0B90B]/50"
+            className="mx-3 mt-3.5 flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#0B0E11]/90 px-3.5 py-2.5 text-left transition hover:border-[#F0B90B]/40 active:scale-[0.99]"
           >
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-[#848E9C]">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
                 BTC / USDT
               </span>
               {marketSource === 'loading' ? (
-                <div className="mt-1 h-4 w-20 animate-pulse rounded bg-[#1E2329]" />
+                <div className="mt-1 h-4 w-20 animate-pulse rounded bg-[#1C2128]" />
               ) : (
-                <p className="font-mono tabular-nums text-sm font-semibold text-[#EAECEF]">
+                <p className="font-mono tabular-nums mt-0.5 text-sm font-bold text-[#EAECEF]">
                   {formatPrice(btcCoin.price)}
                 </p>
               )}
             </div>
             {marketSource === 'loading' ? (
-              <div className="h-5 w-12 animate-pulse rounded bg-[#1E2329]" />
+              <div className="h-5 w-12 animate-pulse rounded bg-[#1C2128]" />
             ) : (
               <span
-                className={`font-mono tabular-nums rounded-md px-2 py-0.5 text-xs font-semibold ${
+                className={`font-mono tabular-nums rounded-md px-2 py-0.5 text-[11px] font-semibold ${
                   btcPositive
                     ? 'bg-[#00C087]/15 text-[#00C087]'
                     : 'bg-[#F6465D]/15 text-[#F6465D]'
@@ -131,139 +147,151 @@ export function AppShell({ children }: AppShellProps) {
         )}
 
         {/* 6 Main Navigation Items */}
-        <nav aria-label="Menu Utama" className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {NAV_ITEMS.map(({ id, label, Icon }) => {
-            const isActive = activeTab === id;
-            return (
-              <button
-                key={id}
-                id={`nav-desktop-${id}`}
-                type="button"
-                onClick={() => setActiveTab(id)}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium transition ${
-                  isActive
-                    ? 'bg-[#F0B90B]/12 text-[#F0B90B]'
-                    : 'text-[#848E9C] hover:bg-[#1E2329] hover:text-[#EAECEF]'
-                }`}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#F0B90B]' : ''}`} />
-                <span className="truncate">{label}</span>
-                {id === 'screener' && (scannerEnabled || scannerRunning) && (
-                  <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-[#00C087]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#00C087]">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#00C087]" />
-                    {scannerRunning ? 'Scan' : 'ON'}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <nav aria-label="Menu Utama" className="cp-scrollbar flex-1 overflow-y-auto px-3 py-4">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#5E6673]">
+            Workspace
+          </p>
+          <div className="space-y-1">
+            {NAV_ITEMS.map(({ id, label, Icon }) => {
+              const isActive = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  id={`nav-desktop-${id}`}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  className={`group relative flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 text-[13px] font-medium transition ${
+                    isActive
+                      ? 'bg-[#F0B90B]/12 text-[#F0B90B] font-semibold'
+                      : 'text-[#8B949E] hover:bg-white/[0.04] hover:text-[#EAECEF]'
+                  }`}
+                >
+                  {isActive && (
+                    <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-[#F0B90B]" />
+                  )}
+                  <Icon
+                    className={`h-[17px] w-[17px] shrink-0 transition ${
+                      isActive ? 'text-[#F0B90B]' : 'text-[#848E9C] group-hover:text-[#EAECEF]'
+                    }`}
+                  />
+                  <span className="truncate">{label}</span>
+                  {id === 'screener' && (scannerEnabled || scannerRunning) && (
+                    <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-[#00C087]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#00C087]">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#00C087]" />
+                      {scannerRunning ? 'Scan' : 'ON'}
+                    </span>
+                  )}
+                  {id === 'setup' && activeSetupCount > 0 && (
+                    <span className="font-mono tabular-nums ml-auto rounded-full bg-[#F0B90B]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
+                      {activeSetupCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
-        {/* Shortcuts: Bahasa Gampang, Price Alerts, Mobile Sync, Settings + WS Status */}
-        <div className="space-y-2 border-t border-[#2B3139] p-3">
-          <button
-            id="btn-desktop-beginner-mode"
-            type="button"
-            onClick={toggleBeginnerMode}
-            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl border px-3 text-xs font-medium transition ${
-              beginnerMode
-                ? 'border-[#38BDF8]/50 bg-[#38BDF8]/12 text-[#38BDF8]'
-                : 'border-[#2B3139] bg-[#1E2329] text-[#848E9C] hover:text-[#EAECEF]'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <BookOpenCheck className="h-4 w-4 shrink-0" />
-              <span>Bahasa Gampang</span>
-            </span>
-            <span
-              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+        {/* Shortcuts: Compact 2x2 Utility Grid + Live Stream Status */}
+        <div className="space-y-2 border-t border-white/[0.06] bg-[#0E1217]/60 p-3">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              id="btn-desktop-alerts"
+              type="button"
+              onClick={() => openPriceAlertsModal()}
+              className="flex min-h-[38px] items-center justify-between rounded-xl border border-white/[0.07] bg-[#161B22] px-2.5 text-[11px] font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/40"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <Bell className="h-3.5 w-3.5 shrink-0 text-[#F0B90B]" />
+                <span>Alerts</span>
+              </span>
+              <span className="font-mono tabular-nums text-[10px] font-bold text-[#F0B90B]">
+                {activeAlertsCount}
+              </span>
+            </button>
+
+            <button
+              id="btn-desktop-sync"
+              type="button"
+              onClick={() => openSettingsModal('SYNC')}
+              className="flex min-h-[38px] items-center justify-between rounded-xl border border-white/[0.07] bg-[#161B22] px-2.5 text-[11px] font-medium text-[#EAECEF] transition hover:border-[#00C087]/50"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                {cloudSyncActive ? (
+                  <Cloud
+                    className={`h-3.5 w-3.5 shrink-0 text-[#00C087] ${cloudSyncBusy ? 'animate-pulse' : ''}`}
+                  />
+                ) : (
+                  <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#F0B90B]" />
+                )}
+                <span>Sync</span>
+              </span>
+              <span
+                className={`text-[9px] font-bold ${
+                  cloudSyncActive ? 'text-[#00C087]' : 'text-[#848E9C]'
+                }`}
+              >
+                {cloudSyncBusy ? '...' : cloudSyncActive ? 'ON' : 'PWA'}
+              </span>
+            </button>
+
+            <button
+              id="btn-desktop-beginner-mode"
+              type="button"
+              onClick={toggleBeginnerMode}
+              className={`flex min-h-[38px] items-center justify-between rounded-xl border px-2.5 text-[11px] font-medium transition ${
                 beginnerMode
-                  ? 'bg-[#38BDF8]/20 text-[#38BDF8]'
-                  : 'bg-[#0B0E11] text-[#5E6673]'
+                  ? 'border-[#38BDF8]/40 bg-[#38BDF8]/12 text-[#38BDF8]'
+                  : 'border-white/[0.07] bg-[#161B22] text-[#8B949E] hover:text-[#EAECEF]'
               }`}
             >
-              {beginnerMode ? 'ON' : 'OFF'}
-            </span>
-          </button>
+              <span className="flex items-center gap-1.5 truncate">
+                <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>Panduan</span>
+              </span>
+              <span className="text-[9px] font-bold">{beginnerMode ? 'ON' : 'OFF'}</span>
+            </button>
 
-          <button
-            id="btn-desktop-alerts"
-            type="button"
-            onClick={() => openPriceAlertsModal()}
-            className="flex min-h-[40px] w-full items-center justify-between rounded-xl border border-[#2B3139] bg-[#1E2329] px-3 text-xs font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/50"
-          >
-            <span className="flex items-center gap-2">
-              <Bell className="h-4 w-4 text-[#F0B90B]" />
-              Price Alerts
-            </span>
-            <span className="font-mono tabular-nums rounded-md bg-[#0B0E11] px-2 py-0.5 text-[11px] font-semibold text-[#F0B90B]">
-              {activeAlertsCount}
-            </span>
-          </button>
-
-          <button
-            id="btn-desktop-sync"
-            type="button"
-            onClick={() => openSettingsModal('SYNC')}
-            className="flex min-h-[40px] w-full items-center justify-between rounded-xl border border-[#2B3139] bg-[#1E2329] px-3 text-xs font-medium text-[#EAECEF] transition hover:border-[#00C087]/60"
-          >
-            <span className="flex items-center gap-2">
-              {cloudSyncActive ? (
-                <Cloud
-                  className={`h-4 w-4 text-[#00C087] ${cloudSyncBusy ? 'animate-pulse' : ''}`}
-                />
-              ) : (
-                <Smartphone className="h-4 w-4 text-[#F0B90B]" />
-              )}
-              <span>Sync Mobile</span>
-            </span>
-            <span
-              className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                cloudSyncBusy
-                  ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
-                  : cloudSyncActive
-                    ? 'bg-[#00C087]/15 text-[#00C087]'
-                    : 'bg-[#0B0E11] text-[#848E9C]'
-              }`}
+            <button
+              id="btn-desktop-settings"
+              type="button"
+              onClick={() => openSettingsModal('TELEGRAM')}
+              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/[0.07] bg-[#161B22] px-2.5 text-[11px] font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/40"
             >
-              {cloudSyncBusy ? 'SYNC...' : cloudSyncActive ? 'CLOUD' : 'PWA'}
-            </span>
-          </button>
-
-          <button
-            id="btn-desktop-settings"
-            type="button"
-            onClick={() => openSettingsModal('TELEGRAM')}
-            className="flex min-h-[40px] w-full items-center gap-2 rounded-xl border border-[#2B3139] bg-[#1E2329] px-3 text-xs font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/50"
-          >
-            <Settings className="h-4 w-4 text-[#848E9C]" />
-            <span>Settings &amp; Backup</span>
-          </button>
+              <Settings className="h-3.5 w-3.5 shrink-0 text-[#8B949E]" />
+              <span className="truncate">Settings</span>
+            </button>
+          </div>
 
           <WsStatusBadge status={wsStatus} />
         </div>
       </aside>
 
-      {/* Mobile Sticky Top Header (< 1024px) */}
-      <header className="safe-area-pt sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[#2B3139] bg-[#161A1E]/95 px-3 py-2 backdrop-blur-md lg:hidden">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#2B3139] bg-[#0B0E11]">
+      {/* Mobile Sticky Top Header (< 1024px) — Clean, Breathable, Zero Crowding */}
+      <header className="safe-area-pt cp-glass sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-white/[0.07] px-3 py-2 lg:hidden">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0B0E11]">
             <Activity className="h-4 w-4 text-[#F0B90B]" />
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#0D1117] ${wsDotClass}`}
+            />
           </div>
-          {btcCoin && (
+          {btcCoin ? (
             <button
               type="button"
               onClick={() => openAnalysis('BTCUSDT')}
-              className="flex min-h-[40px] min-w-0 flex-col justify-center text-left"
+              className="flex min-h-[38px] min-w-0 flex-col justify-center text-left active:opacity-80"
             >
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[#848E9C]">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8B949E]">
                   BTC
                 </span>
                 {marketSource !== 'loading' && (
                   <span
-                    className={`font-mono tabular-nums text-[10px] font-semibold ${
-                      btcPositive ? 'text-[#00C087]' : 'text-[#F6465D]'
+                    className={`font-mono tabular-nums rounded px-1 py-0.5 text-[10px] font-semibold leading-none ${
+                      btcPositive
+                        ? 'bg-[#00C087]/15 text-[#00C087]'
+                        : 'bg-[#F6465D]/15 text-[#F6465D]'
                     }`}
                   >
                     {formatPercent(btcCoin.priceChangePercent24h)}
@@ -271,18 +299,30 @@ export function AppShell({ children }: AppShellProps) {
                 )}
               </div>
               {marketSource === 'loading' ? (
-                <span className="mt-0.5 inline-block h-3.5 w-16 animate-pulse rounded bg-[#1E2329]" />
+                <span className="mt-1 inline-block h-3.5 w-16 animate-pulse rounded bg-[#1C2128]" />
               ) : (
-                <span className="font-mono tabular-nums truncate text-xs font-bold text-[#EAECEF]">
+                <span className="font-mono tabular-nums truncate text-[13px] font-bold tracking-tight text-[#EAECEF]">
                   {formatPrice(btcCoin.price)}
                 </span>
               )}
             </button>
+          ) : (
+            <span className="text-sm font-bold tracking-tight text-[#EAECEF]">CryptoPulse</span>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <WsStatusBadge status={wsStatus} compact />
+          {canPromptInstall && (
+            <button
+              type="button"
+              onClick={() => void handleQuickInstall()}
+              aria-label="Install Aplikasi Mobile"
+              title="Install Aplikasi Mobile"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#00C087]/40 bg-[#00C087]/15 text-[#00C087] active:scale-95"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+          )}
 
           <button
             id="btn-mobile-beginner-mode"
@@ -290,26 +330,14 @@ export function AppShell({ children }: AppShellProps) {
             onClick={toggleBeginnerMode}
             aria-label="Mode Bahasa Gampang"
             title={beginnerMode ? 'Bahasa Gampang: AKTIF' : 'Aktifkan Bahasa Gampang'}
-            className={`flex h-10 w-10 items-center justify-center rounded-lg border ${
+            className={`flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-95 ${
               beginnerMode
-                ? 'border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#38BDF8]'
-                : 'border-[#2B3139] bg-[#1E2329] text-[#848E9C]'
+                ? 'border-[#38BDF8]/45 bg-[#38BDF8]/15 text-[#38BDF8]'
+                : 'border-white/[0.08] bg-[#161B22] text-[#8B949E]'
             }`}
           >
             <BookOpenCheck className="h-4 w-4" />
           </button>
-
-          {canPromptInstall && (
-            <button
-              type="button"
-              onClick={() => void handleQuickInstall()}
-              aria-label="Install Aplikasi Mobile"
-              title="Install Aplikasi Mobile"
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#00C087]/50 bg-[#00C087]/15 text-[#00C087]"
-            >
-              <Download className="h-4 w-4" />
-            </button>
-          )}
 
           <button
             id="btn-mobile-sync"
@@ -317,13 +345,13 @@ export function AppShell({ children }: AppShellProps) {
             onClick={() => openSettingsModal('SYNC')}
             aria-label="Sync Mobile dan Cloud"
             title="Sync Web & Mobile"
-            className={`relative flex h-10 w-10 items-center justify-center rounded-lg border ${
+            className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition active:scale-95 ${
               cloudSyncActive
-                ? 'border-[#00C087]/50 bg-[#00C087]/15 text-[#00C087]'
-                : 'border-[#2B3139] bg-[#1E2329] text-[#EAECEF]'
+                ? 'border-[#00C087]/40 bg-[#00C087]/12 text-[#00C087]'
+                : 'border-white/[0.08] bg-[#161B22] text-[#EAECEF]'
             }`}
           >
-            <Cloud className="h-4 w-4" />
+            <Cloud className={`h-4 w-4 ${cloudSyncBusy ? 'animate-pulse' : ''}`} />
           </button>
 
           <button
@@ -331,11 +359,11 @@ export function AppShell({ children }: AppShellProps) {
             type="button"
             onClick={() => openPriceAlertsModal()}
             aria-label="Price Alerts"
-            className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-[#2B3139] bg-[#1E2329] text-[#EAECEF]"
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-[#161B22] text-[#EAECEF] transition active:scale-95"
           >
             <Bell className="h-4 w-4 text-[#F0B90B]" />
             {activeAlertsCount > 0 && (
-              <span className="font-mono tabular-nums absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F0B90B] px-1 text-[10px] font-bold text-[#0B0E11]">
+              <span className="font-mono tabular-nums absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F0B90B] px-1 text-[9px] font-bold text-[#0B0E11] shadow">
                 {activeAlertsCount}
               </span>
             )}
@@ -346,26 +374,29 @@ export function AppShell({ children }: AppShellProps) {
             type="button"
             onClick={() => openSettingsModal('TELEGRAM')}
             aria-label="Settings dan Backup"
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#2B3139] bg-[#1E2329] text-[#EAECEF]"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-[#161B22] text-[#8B949E] transition active:scale-95"
           >
-            <Settings className="h-4 w-4 text-[#848E9C]" />
+            <Settings className="h-4 w-4" />
           </button>
         </div>
       </header>
 
       {/* Main Content Area */}
-      <main className="min-w-0 max-w-full pb-24 lg:pb-8 lg:pl-64">
-        <div className="mx-auto w-full max-w-[1440px] px-3 py-4 sm:px-5 lg:px-6 lg:py-6">
+      <main className="min-w-0 max-w-full pb-24 lg:pb-10 lg:pl-[260px]">
+        <div
+          key={activeTab}
+          className="cp-fade-in mx-auto w-full max-w-[1440px] px-3 py-3.5 sm:px-5 sm:py-5 lg:px-7 lg:py-6"
+        >
           {children}
         </div>
       </main>
 
-      {/* Mobile Fixed Bottom Navigation Bar (6 tabs, >= 40px touch target, env(safe-area-inset-bottom)) */}
+      {/* Mobile Fixed Bottom Navigation Bar — Native App Feel with Active Indicator */}
       <nav
         aria-label="Navigasi Bawah"
-        className="safe-area-pb fixed inset-x-0 bottom-0 z-30 border-t border-[#2B3139] bg-[#161A1E]/95 backdrop-blur-md lg:hidden"
+        className="safe-area-pb cp-glass fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.08] lg:hidden"
       >
-        <div className="grid grid-cols-6 px-1 py-1">
+        <div className="grid grid-cols-6 px-1.5 py-1">
           {NAV_ITEMS.map(({ id, mobileLabel, Icon }) => {
             const isActive = activeTab === id;
             return (
@@ -374,17 +405,27 @@ export function AppShell({ children }: AppShellProps) {
                 id={`nav-mobile-${id}`}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-[10px] font-medium transition ${
-                  isActive ? 'text-[#F0B90B]' : 'text-[#848E9C]'
+                className={`relative flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-[10px] font-medium transition active:scale-95 ${
+                  isActive
+                    ? 'bg-[#F0B90B]/[0.08] text-[#F0B90B] font-semibold'
+                    : 'text-[#8B949E]'
                 }`}
               >
+                {isActive && (
+                  <span className="absolute top-0 left-1/2 h-[2px] w-6 -translate-x-1/2 rounded-full bg-[#F0B90B]" />
+                )}
                 <span className="relative">
-                  <Icon className={`h-4 w-4 ${isActive ? 'text-[#F0B90B]' : ''}`} />
+                  <Icon className={`h-[18px] w-[18px] ${isActive ? 'text-[#F0B90B]' : ''}`} />
                   {id === 'screener' && (scannerEnabled || scannerRunning) && (
                     <span className="absolute -right-1 -top-1 h-2 w-2 animate-pulse rounded-full bg-[#00C087]" />
                   )}
+                  {id === 'setup' && activeSetupCount > 0 && (
+                    <span className="font-mono tabular-nums absolute -right-2 -top-1.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#F0B90B] px-1 text-[8px] font-bold text-[#0B0E11]">
+                      {activeSetupCount}
+                    </span>
+                  )}
                 </span>
-                <span className="max-w-full truncate">{mobileLabel}</span>
+                <span className="max-w-full truncate leading-none">{mobileLabel}</span>
               </button>
             );
           })}

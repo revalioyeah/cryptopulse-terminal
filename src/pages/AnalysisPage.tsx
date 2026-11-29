@@ -103,13 +103,13 @@ export function AnalysisPage() {
   const pos = coin.priceChangePercent24h >= 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 sm:space-y-5">
       <SimpleGuideBanner tab="analysis" />
 
       {/* Header & Coin Switcher */}
-      <div className="cp-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-[200px] flex-1 sm:flex-none">
+      <div className="cp-card flex flex-col gap-3 p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="w-full sm:w-auto sm:min-w-[210px]">
             <CoinSearchSelect
               id="analysis-coin-select"
               coins={coins}
@@ -118,13 +118,13 @@ export function AnalysisPage() {
             />
           </div>
 
-          <div>
-            <div className="flex flex-wrap items-baseline gap-2">
-              <h1 className="font-mono tabular-nums text-xl font-bold text-[#EAECEF] sm:text-2xl">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <h1 className="font-mono tabular-nums text-xl font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
                 {formatPrice(coin.price)}
               </h1>
               <span
-                className={`font-mono tabular-nums rounded px-2 py-0.5 text-xs font-semibold ${
+                className={`font-mono tabular-nums rounded-md px-2 py-0.5 text-xs font-semibold ${
                   pos ? 'bg-[#00C087]/15 text-[#00C087]' : 'bg-[#F6465D]/15 text-[#F6465D]'
                 }`}
               >
@@ -133,10 +133,10 @@ export function AnalysisPage() {
               {rsVsBtc24h !== null && (
                 <span
                   title="Kekuatan relatif koin ini dibandingkan pergerakan BTC 24 jam terakhir"
-                  className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                  className={`font-mono tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                     rsVsBtc24h >= 0
                       ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                      : 'bg-[#1E2329] text-[#848E9C]'
+                      : 'bg-white/[0.06] text-[#8B949E]'
                   }`}
                 >
                   vs BTC {rsVsBtc24h >= 0 ? '+' : ''}
@@ -144,27 +144,27 @@ export function AnalysisPage() {
                 </span>
               )}
               <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                   coin.hasFutures
                     ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
-                    : 'bg-[#1E2329] text-[#848E9C]'
+                    : 'bg-white/[0.06] text-[#8B949E]'
                 }`}
               >
                 {coin.hasFutures
                   ? coin.futuresSymbol && coin.futuresSymbol !== coin.symbol
-                    ? `FUTURES (${coin.futuresSymbol}) + SPOT`
+                    ? `FUTURES (${coin.futuresSymbol})`
                     : 'FUTURES + SPOT'
                   : 'SPOT ONLY'}
               </span>
             </div>
-            <p className="font-mono tabular-nums mt-0.5 text-[11px] text-[#848E9C]">
-              24h H {formatPrice(coin.high24h)} · L {formatPrice(coin.low24h)} · Vol{' '}
+            <p className="font-mono tabular-nums mt-1 text-[11px] text-[#8B949E]">
+              H {formatPrice(coin.high24h)} · L {formatPrice(coin.low24h)} · Vol{' '}
               {formatCompactUsd(coin.quoteVolume24h)}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={() => {
@@ -175,30 +175,30 @@ export function AnalysisPage() {
                 added ? 'success' : 'info',
               );
             }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-medium text-[#EAECEF] hover:border-[#F0B90B]/60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0B0E11] px-2.5 text-xs font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/50 active:scale-95 sm:px-3"
           >
             <Star
-              className={`h-4 w-4 ${isStarred ? 'fill-[#F0B90B] text-[#F0B90B]' : 'text-[#848E9C]'}`}
+              className={`h-4 w-4 shrink-0 ${isStarred ? 'fill-[#F0B90B] text-[#F0B90B]' : 'text-[#8B949E]'}`}
             />
-            <span>{isStarred ? 'Watchlist' : 'Bintangi'}</span>
+            <span className="truncate">{isStarred ? 'Watchlist' : 'Bintangi'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => openPriceAlertsModal(coin.symbol)}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-medium text-[#EAECEF] hover:border-[#F0B90B]/60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0B0E11] px-2.5 text-xs font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/50 active:scale-95 sm:px-3"
           >
-            <Bell className="h-4 w-4 text-[#F0B90B]" />
+            <Bell className="h-4 w-4 shrink-0 text-[#F0B90B]" />
             <span>Alert</span>
           </button>
 
           <button
             type="button"
             onClick={() => openSetupForCoin(coin.symbol, coin.hasFutures ? 'FUTURES' : 'SPOT')}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#F0B90B] px-3.5 text-xs font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#F0B90B] px-2.5 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 active:scale-95 sm:px-3.5"
           >
-            <ShieldCheck className="h-4 w-4" />
-            <span>{coin.hasFutures ? 'Setup Futures' : 'Setup Spot'}</span>
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span className="truncate">{coin.hasFutures ? 'Setup' : 'Spot'}</span>
           </button>
         </div>
       </div>

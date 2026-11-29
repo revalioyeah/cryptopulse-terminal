@@ -58,14 +58,14 @@ export function SetupRiskPage() {
   const clearApplied = useCallback(() => setAppliedBacktest(null), []);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 sm:space-y-5">
       <SimpleGuideBanner tab="setup" />
 
       {/* Header + Mode Switcher + Coin Selector */}
-      <div className="cp-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
+      <div className="cp-card flex flex-col gap-3 p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
+            <h1 className="text-lg font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
               Setup Coin &amp; Risk Calculator
             </h1>
             <span
@@ -76,40 +76,41 @@ export function SetupRiskPage() {
               }`}
             >
               {setupMode === 'FUTURES'
-                ? `KHUSUS FUTURES (${futuresCoins.length} PERP)`
-                : `PASAR SPOT (${coins.length} PAIR)`}
+                ? `FUTURES (${futuresCoins.length})`
+                : `SPOT (${coins.length})`}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-[#848E9C]">
+          <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
             {setupMode === 'FUTURES'
-              ? 'Daftar coin tersaring khusus pair USDT-M Perpetual aktif di Binance Futures (coin Spot-only otomatis dipisahkan).'
-              : 'Daftar coin lengkap seluruh pair Spot USDT aktif di Binance untuk perencanaan akumulasi DCA & Moonbag.'}
+              ? 'Tersaring khusus pair USDT-M Perpetual Binance Futures (coin Spot-only dipisahkan otomatis).'
+              : 'Seluruh pair Spot USDT Binance untuk perencanaan akumulasi DCA & Moonbag.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Coin Selector */}
-          <div className="flex items-center gap-2">
-            <CoinSearchSelect
-              id="setup-coin-select"
-              coins={selectableCoins}
-              value={coin.symbol}
-              onChange={setSelectedSymbol}
-              placeholder={
-                setupMode === 'FUTURES'
-                  ? `Cari dari ${futuresCoins.length} coin Futures Binance...`
-                  : `Cari dari ${coins.length} coin Spot Binance...`
-              }
-              showMarketBadge={setupMode === 'SPOT'}
-              className="min-w-[175px]"
-            />
-            <div className="hidden text-right sm:block">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+          {/* Coin Selector + Always-Visible Live Price */}
+          <div className="flex items-center justify-between gap-2.5 sm:justify-start">
+            <div className="min-w-0 flex-1 sm:w-[190px] sm:flex-none">
+              <CoinSearchSelect
+                id="setup-coin-select"
+                coins={selectableCoins}
+                value={coin.symbol}
+                onChange={setSelectedSymbol}
+                placeholder={
+                  setupMode === 'FUTURES'
+                    ? `Cari dari ${futuresCoins.length} coin Futures...`
+                    : `Cari dari ${coins.length} coin Spot...`
+                }
+                showMarketBadge={setupMode === 'SPOT'}
+              />
+            </div>
+            <div className="shrink-0 rounded-xl border border-white/[0.07] bg-[#0B0E11] px-2.5 py-1.5 text-right">
               <p className="font-mono tabular-nums text-xs font-bold text-[#EAECEF]">
                 {formatPrice(coin.price)}
               </p>
               <div className="flex items-center justify-end gap-1">
                 <span
-                  className={`font-mono tabular-nums text-[11px] font-semibold ${
+                  className={`font-mono tabular-nums text-[10px] font-semibold ${
                     pos ? 'text-[#00C087]' : 'text-[#F6465D]'
                   }`}
                 >
@@ -128,15 +129,15 @@ export function SetupRiskPage() {
           </div>
 
           {/* Dual Mode Switcher */}
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
+          <div className="grid w-full grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#0B0E11] p-1 sm:w-auto">
             <button
               id="btn-mode-futures"
               type="button"
               onClick={() => setSetupMode('FUTURES')}
-              className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold transition ${
+              className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition active:scale-95 ${
                 setupMode === 'FUTURES'
                   ? 'bg-[#F0B90B] text-[#0B0E11]'
-                  : 'text-[#848E9C] hover:text-[#EAECEF]'
+                  : 'text-[#8B949E] hover:text-[#EAECEF]'
               }`}
             >
               Futures ({futuresCoins.length})
@@ -145,10 +146,10 @@ export function SetupRiskPage() {
               id="btn-mode-spot"
               type="button"
               onClick={() => setSetupMode('SPOT')}
-              className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold transition ${
+              className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition active:scale-95 ${
                 setupMode === 'SPOT'
                   ? 'bg-[#F0B90B] text-[#0B0E11]'
-                  : 'text-[#848E9C] hover:text-[#EAECEF]'
+                  : 'text-[#8B949E] hover:text-[#EAECEF]'
               }`}
             >
               Spot ({coins.length})

@@ -27,20 +27,20 @@ function ToastRow({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: stri
     <div
       role="status"
       aria-live="polite"
-      className={`pointer-events-auto flex items-start gap-3 rounded-xl border ${border} bg-[#161A1E]/95 p-3.5 shadow-2xl backdrop-blur-md`}
+      className={`cp-fade-in pointer-events-auto flex items-start gap-3 rounded-xl border ${border} bg-[#14181E]/95 p-3.5 shadow-2xl backdrop-blur-md`}
     >
       <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${iconColor}`} />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold text-[#EAECEF]">{toast.title}</p>
+        <p className="text-[13px] font-semibold tracking-tight text-[#EAECEF]">{toast.title}</p>
         {toast.description && (
-          <p className="mt-0.5 text-xs leading-relaxed text-[#848E9C]">{toast.description}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-[#8B949E]">{toast.description}</p>
         )}
       </div>
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Tutup notifikasi"
-        className="flex h-10 w-10 -mr-1.5 -mt-1.5 shrink-0 items-center justify-center rounded-lg text-[#848E9C] transition hover:bg-[#1E2329] hover:text-[#EAECEF]"
+        className="flex h-8 w-8 -mr-1 -mt-1 shrink-0 items-center justify-center rounded-lg text-[#8B949E] transition hover:bg-white/[0.06] hover:text-[#EAECEF]"
       >
         <X className="h-4 w-4" />
       </button>
@@ -55,7 +55,7 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed right-3 top-16 z-50 flex w-[calc(100vw-24px)] max-w-sm flex-col gap-2 lg:right-5 lg:top-5">
+    <div className="pointer-events-none fixed inset-x-3 top-14 z-50 mx-auto flex max-w-sm flex-col gap-2 sm:inset-x-auto sm:right-4 lg:right-5 lg:top-5">
       {toasts.map((toast) => (
         <ToastRow key={toast.id} toast={toast} onDismiss={dismissToast} />
       ))}

@@ -106,36 +106,36 @@ export function WhaleActivityPage() {
   }, [transactions, minUsd, typeFilter]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 sm:space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
+            <h1 className="text-lg font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
               Pantauan Bandar &amp; Whale
             </h1>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#00C087]/15 px-2 py-0.5 text-[10px] font-bold text-[#00C087]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#00C087]" />
-              100% DATA LIVE
+              LIVE
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-[#848E9C]">
-            Lihat koin apa yang sedang diborong/disimpan pemain besar (Bandar/Whale) untuk acuan Spot &amp; Futures Anda.
+          <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
+            Pantau arus akumulasi Spot &amp; posisi Futures pemain besar sebagai konfluensi trading Anda.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={toggleBeginnerMode}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition active:scale-95 ${
               showSimpleGuide
-                ? 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#38BDF8]'
-                : 'border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:text-[#EAECEF]'
+                ? 'border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#38BDF8]'
+                : 'border-white/[0.08] bg-[#161B22] text-[#8B949E] hover:text-[#EAECEF]'
             }`}
           >
-            <HelpCircle className="h-3.5 w-3.5" />
-            <span>{showSimpleGuide ? 'Panduan Gampang: AKTIF' : 'Panduan Gampang'}</span>
+            <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>{showSimpleGuide ? 'Panduan: ON' : 'Panduan'}</span>
           </button>
 
           {subTab === 'BINANCE_TAPE' && (
@@ -144,72 +144,75 @@ export function WhaleActivityPage() {
                 type="button"
                 disabled={loading}
                 onClick={() => void refreshSnapshot()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3.5 text-xs font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/60 disabled:opacity-60"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#161B22] px-3 text-xs font-semibold text-[#EAECEF] transition hover:border-[#F0B90B]/50 active:scale-95 disabled:opacity-60"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-[#F0B90B]' : ''}`} />
-                <span>Muat Ulang</span>
+                <span className="hidden sm:inline">Muat Ulang</span>
               </button>
 
               <button
                 id="btn-whale-pause"
                 type="button"
                 onClick={togglePause}
-                className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition active:scale-95 sm:px-4 ${
                   paused
                     ? 'bg-[#00C087] text-[#0B0E11] hover:bg-[#00C087]/90'
-                    : 'border border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B] hover:bg-[#F0B90B]/25'
+                    : 'border border-[#F0B90B]/50 bg-[#F0B90B]/15 text-[#F0B90B] hover:bg-[#F0B90B]/25'
                 }`}
               >
-                {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-                <span>{paused ? 'Lanjutkan Stream' : 'Jeda Stream'}</span>
+                {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                <span>{paused ? 'Lanjut' : 'Jeda'}</span>
               </button>
             </>
           )}
         </div>
       </div>
 
-      {/* 3-Mode Whale Intelligence Switcher */}
-      <div className="grid grid-cols-1 gap-1.5 rounded-2xl border border-[#2B3139] bg-[#0B0E11] p-1.5 sm:grid-cols-3">
+      {/* 3-Mode Whale Intelligence Segmented Control (Compact 3-Col on Mobile) */}
+      <div className="grid grid-cols-3 gap-1 rounded-2xl border border-white/[0.08] bg-[#0B0E11] p-1 sm:gap-1.5 sm:p-1.5">
         <button
           id="btn-whale-tab-spot"
           type="button"
           onClick={() => setSubTab('SPOT_ONCHAIN')}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition active:scale-95 sm:flex-row sm:gap-2 sm:px-3 sm:text-xs ${
             subTab === 'SPOT_ONCHAIN'
               ? 'bg-[#F0B90B] text-[#0B0E11]'
-              : 'text-[#848E9C] hover:bg-[#161A1E] hover:text-[#EAECEF]'
+              : 'text-[#8B949E] hover:bg-white/[0.04] hover:text-[#EAECEF]'
           }`}
         >
-          <Sparkles className="h-4 w-4" />
-          <span>1. Bandar Borong Spot</span>
+          <Sparkles className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+          <span className="truncate sm:hidden">Spot Bandar</span>
+          <span className="hidden sm:inline">1. Bandar Borong Spot</span>
         </button>
 
         <button
           id="btn-whale-tab-hl"
           type="button"
           onClick={() => setSubTab('HYPERLIQUID')}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition active:scale-95 sm:flex-row sm:gap-2 sm:px-3 sm:text-xs ${
             subTab === 'HYPERLIQUID'
               ? 'bg-[#F0B90B] text-[#0B0E11]'
-              : 'text-[#848E9C] hover:bg-[#161A1E] hover:text-[#EAECEF]'
+              : 'text-[#8B949E] hover:bg-white/[0.04] hover:text-[#EAECEF]'
           }`}
         >
-          <Users className="h-4 w-4" />
-          <span>2. Posisi Whale Futures</span>
+          <Users className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+          <span className="truncate sm:hidden">Whale Futures</span>
+          <span className="hidden sm:inline">2. Posisi Whale Futures</span>
         </button>
 
         <button
           id="btn-whale-tab-tape"
           type="button"
           onClick={() => setSubTab('BINANCE_TAPE')}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+          className={`flex min-h-[42px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold transition active:scale-95 sm:flex-row sm:gap-2 sm:px-3 sm:text-xs ${
             subTab === 'BINANCE_TAPE'
               ? 'bg-[#F0B90B] text-[#0B0E11]'
-              : 'text-[#848E9C] hover:bg-[#161A1E] hover:text-[#EAECEF]'
+              : 'text-[#8B949E] hover:bg-white/[0.04] hover:text-[#EAECEF]'
           }`}
         >
-          <Waves className="h-4 w-4" />
-          <span>3. Transaksi Besar Live ({MONITORED_WHALE_PAIRS.length} Koin)</span>
+          <Waves className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+          <span className="truncate sm:hidden">Tape Live</span>
+          <span className="hidden sm:inline">3. Transaksi Besar Live ({MONITORED_WHALE_PAIRS.length})</span>
         </button>
       </div>
 
@@ -418,18 +421,20 @@ export function WhaleActivityPage() {
       </section>
 
       {/* Filters */}
-      <section className="cp-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11px] font-medium uppercase text-[#848E9C]">Nominal:</span>
+      <section className="cp-card flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+        <div className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5">
+          <span className="shrink-0 pr-1 text-[10px] font-semibold uppercase tracking-wider text-[#8B949E]">
+            Nominal:
+          </span>
           {MIN_FILTERS.map((f) => (
             <button
               key={f.value}
               type="button"
               onClick={() => setMinUsd(f.value)}
-              className={`font-mono tabular-nums min-h-[40px] rounded-lg px-3 text-xs font-semibold transition ${
+              className={`font-mono tabular-nums min-h-[34px] shrink-0 rounded-lg px-2.5 text-xs font-semibold transition active:scale-95 ${
                 minUsd === f.value
                   ? 'bg-[#F0B90B] text-[#0B0E11]'
-                  : 'border border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:text-[#EAECEF]'
+                  : 'border border-white/[0.08] bg-[#0B0E11] text-[#8B949E] hover:text-[#EAECEF]'
               }`}
             >
               {f.label}
@@ -437,16 +442,16 @@ export function WhaleActivityPage() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5">
           {TYPE_FILTERS.map((f) => (
             <button
               key={f.value}
               type="button"
               onClick={() => setTypeFilter(f.value)}
-              className={`min-h-[40px] rounded-lg border px-3 text-xs font-medium transition ${
+              className={`min-h-[34px] shrink-0 rounded-lg border px-2.5 text-xs font-medium transition active:scale-95 ${
                 typeFilter === f.value
-                  ? 'border-[#F0B90B] bg-[#F0B90B]/15 text-[#F0B90B]'
-                  : 'border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:text-[#EAECEF]'
+                  ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B] font-semibold'
+                  : 'border-white/[0.08] bg-[#0B0E11] text-[#8B949E] hover:text-[#EAECEF]'
               }`}
             >
               {f.label}

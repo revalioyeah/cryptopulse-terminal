@@ -151,12 +151,12 @@ export function ScreenerPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 sm:space-y-5">
       <div>
-        <h1 className="text-xl font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
+        <h1 className="text-lg font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
           Smart Crypto Screener
         </h1>
-        <p className="mt-0.5 text-xs text-[#848E9C]">
+        <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
           Filter momentum teknikal real-time, narasi sektor, dan pemindai sinyal otomatis.
         </p>
       </div>
@@ -166,21 +166,21 @@ export function ScreenerPage() {
       {/* Auto-Signal Scanner Bot */}
       <AutoSignalBotPanel />
 
-      {/* Screener Filters Bar */}
-      <section aria-label="Filter Screener" className="cp-card space-y-3 p-4">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#848E9C]" />
+      {/* Screener Filters Bar — Swipeable Chips on Mobile, Wrapped on Desktop */}
+      <section aria-label="Filter Screener" className="cp-card space-y-3 p-3.5 sm:p-4">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative flex-1 lg:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8B949E]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari symbol atau nama (BTC, SOL, TAO)..."
-              className="min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] pl-9 pr-3 text-xs text-[#EAECEF] placeholder-[#5E6673] focus:border-[#F0B90B] focus:outline-none"
+              className="min-h-[40px] w-full rounded-xl border border-white/[0.08] bg-[#0B0E11] pl-9 pr-3 text-xs text-[#EAECEF] placeholder-[#5E6673]"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5 pb-0.5 sm:pb-0">
             {SECTORS.map((sec) => {
               const active = sectorFilter === sec;
               return (
@@ -188,10 +188,10 @@ export function ScreenerPage() {
                   key={sec}
                   type="button"
                   onClick={() => setSectorFilter(sec)}
-                  className={`min-h-[40px] rounded-lg px-3 text-xs font-medium transition ${
+                  className={`min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-medium transition active:scale-95 ${
                     active
                       ? 'bg-[#F0B90B] text-[#0B0E11] font-semibold'
-                      : 'border border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:text-[#EAECEF]'
+                      : 'border border-white/[0.08] bg-[#0B0E11] text-[#8B949E] hover:text-[#EAECEF]'
                   }`}
                 >
                   {sec === 'ALL' ? 'Semua Narasi' : sec}
@@ -202,33 +202,38 @@ export function ScreenerPage() {
         </div>
 
         {/* Market Filter (Futures Perp vs Spot Only) */}
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#2B3139] pt-3">
-          <span className="mr-1 text-[11px] font-medium uppercase text-[#848E9C]">Pasar:</span>
-          {(
-            [
-              { id: 'ALL', label: `Semua (${marketCounts.all})` },
-              { id: 'FUTURES', label: `Futures Perp (${marketCounts.futures})` },
-              { id: 'SPOT_ONLY', label: `Spot Only (${marketCounts.spotOnly})` },
-            ] as const
-          ).map((m) => (
-            <button
-              key={m.id}
-              id={`btn-screener-market-${m.id.toLowerCase()}`}
-              type="button"
-              onClick={() => setMarketFilter(m.id)}
-              className={`min-h-[38px] rounded-lg border px-3 text-xs font-semibold transition ${
-                marketFilter === m.id
-                  ? 'border-[#F0B90B] bg-[#F0B90B] text-[#0B0E11]'
-                  : 'border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:text-[#EAECEF]'
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+          <div className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'ALL', label: `Semua (${marketCounts.all})` },
+                { id: 'FUTURES', label: `Futures (${marketCounts.futures})` },
+                { id: 'SPOT_ONLY', label: `Spot Only (${marketCounts.spotOnly})` },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                id={`btn-screener-market-${m.id.toLowerCase()}`}
+                type="button"
+                onClick={() => setMarketFilter(m.id)}
+                className={`min-h-[34px] shrink-0 rounded-lg border px-2.5 text-xs font-semibold transition active:scale-95 ${
+                  marketFilter === m.id
+                    ? 'border-[#F0B90B] bg-[#F0B90B] text-[#0B0E11]'
+                    : 'border-white/[0.08] bg-[#0B0E11] text-[#8B949E] hover:text-[#EAECEF]'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <span className="font-mono tabular-nums text-[11px] font-semibold text-[#8B949E]">
+            {filteredCoins.length} aset
+          </span>
         </div>
 
         {/* Quick Presets */}
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#2B3139] pt-3">
+        <div className="cp-scroll-x cp-scroll-x-sm-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
           {PRESETS.map((p) => {
             const active = preset === p.id;
             return (
@@ -236,19 +241,49 @@ export function ScreenerPage() {
                 key={p.id}
                 type="button"
                 onClick={() => setPreset(p.id)}
-                className={`min-h-[40px] rounded-lg border px-3 text-xs font-medium transition ${
+                className={`min-h-[34px] shrink-0 rounded-lg border px-2.5 text-xs font-medium transition active:scale-95 ${
                   active
-                    ? 'border-[#F0B90B] bg-[#F0B90B]/15 text-[#F0B90B]'
-                    : 'border-[#2B3139] bg-[#1E2329] text-[#848E9C] hover:text-[#EAECEF]'
+                    ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B] font-semibold'
+                    : 'border-white/[0.07] bg-[#1C2128] text-[#8B949E] hover:text-[#EAECEF]'
                 }`}
               >
                 {p.label}
               </button>
             );
           })}
-          <span className="font-mono tabular-nums ml-auto text-xs text-[#848E9C]">
-            {filteredCoins.length} aset
+        </div>
+
+        {/* Mobile Quick-Sort Strip (< 1024px) */}
+        <div className="cp-scroll-x items-center gap-1.5 border-t border-white/[0.06] pt-2.5 lg:hidden">
+          <span className="shrink-0 pr-1 text-[10px] font-semibold uppercase tracking-wider text-[#5E6673]">
+            Urut:
           </span>
+          {(
+            [
+              { key: 'quoteVolume24h', label: 'Vol 24h' },
+              { key: 'priceChangePercent24h', label: '24h %' },
+              { key: 'volumeSpikeRatio', label: 'Vol Spike' },
+              { key: 'rsi14', label: 'RSI' },
+              { key: 'oiChange24h', label: 'Flow/OI' },
+            ] as Array<{ key: SortKey; label: string }>
+          ).map((s) => {
+            const active = sortKey === s.key;
+            return (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => handleSort(s.key)}
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition active:scale-95 ${
+                  active
+                    ? 'border-[#F0B90B]/50 bg-[#F0B90B]/12 text-[#F0B90B]'
+                    : 'border-white/[0.07] bg-[#0B0E11] text-[#8B949E]'
+                }`}
+              >
+                <span>{s.label}</span>
+                {renderSortIcon(s.key)}
+              </button>
+            );
+          })}
         </div>
       </section>
 

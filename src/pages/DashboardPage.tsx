@@ -47,41 +47,41 @@ export function DashboardPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
+            <h1 className="text-lg font-bold tracking-tight text-[#EAECEF] sm:text-2xl">
               Market Overview
             </h1>
             {marketSource === 'live' && (
               <span className="inline-flex items-center gap-1 rounded-md bg-[#00C087]/15 px-2 py-0.5 text-[10px] font-bold text-[#00C087]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#00C087]" />
-                {coins.length} PAIR BINANCE LIVE
+                {coins.length} PAIR LIVE
               </span>
             )}
             {marketSource === 'fallback' && (
               <span className="inline-flex items-center gap-1 rounded-md bg-[#F0B90B]/15 px-2 py-0.5 text-[10px] font-bold text-[#F0B90B]">
-                MODE CACHE OFFLINE
+                CACHE OFFLINE
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-xs text-[#848E9C]">
-            Intelijen pasar real-time, kondisi breadth &amp; likuiditas stablecoin, radar funding squeeze, berita live, dan kalender makro.
+          <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
+            Intelijen pasar real-time, breadth &amp; likuiditas stablecoin, radar squeeze, berita live, dan kalender makro.
           </p>
         </div>
 
         <button
           type="button"
           onClick={handleRefresh}
-          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3.5 text-xs font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/60 hover:text-[#F0B90B]"
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#161B22] px-3 text-xs font-medium text-[#EAECEF] transition hover:border-[#F0B90B]/50 hover:text-[#F0B90B] active:scale-95 sm:min-h-[40px] sm:px-3.5"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${
               globalQuery.isFetching || fgQuery.isFetching ? 'animate-spin text-[#F0B90B]' : ''
             }`}
           />
-          <span>Segarkan KPI</span>
+          <span>Segarkan</span>
         </button>
       </div>
 
@@ -98,7 +98,7 @@ export function DashboardPage() {
           {[0, 1, 2].map((i) => (
             <div
               key={i}
-              className="h-32 animate-pulse rounded-xl border border-[#2B3139] bg-[#161A1E]"
+              className="h-32 animate-pulse rounded-xl border border-white/[0.07] bg-[#14181E]"
             />
           ))}
         </div>
@@ -118,9 +118,14 @@ export function DashboardPage() {
 
           <TopMovers coins={coins} onSelectCoin={openAnalysis} />
 
-          <CryptoNewsFeed />
-
-          <MacroCalendar coinsMap={coinsMap} onSelectCoin={openAnalysis} />
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+            <div className="min-w-0 xl:col-span-7">
+              <CryptoNewsFeed />
+            </div>
+            <div className="min-w-0 xl:col-span-5">
+              <MacroCalendar coinsMap={coinsMap} onSelectCoin={openAnalysis} />
+            </div>
+          </div>
         </>
       )}
     </div>

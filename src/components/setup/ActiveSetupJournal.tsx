@@ -363,7 +363,7 @@ export function ActiveSetupJournal() {
         <div
           role="tablist"
           aria-label="Filter status setup"
-          className="mb-3 flex flex-wrap items-center gap-1.5"
+          className="cp-scroll-x cp-scroll-x-sm-wrap mb-3 items-center gap-1.5 pb-0.5 sm:pb-0"
         >
           {(
             [
@@ -405,10 +405,10 @@ export function ActiveSetupJournal() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setStatusFilter(btn.id)}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition active:scale-95 ${
                   active
                     ? btn.activeClass
-                    : 'border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:border-[#3A414A] hover:text-[#EAECEF]'
+                    : 'border-white/[0.08] bg-[#0B0E11] text-[#8B949E] hover:border-white/20 hover:text-[#EAECEF]'
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${btn.dotClass}`} />
