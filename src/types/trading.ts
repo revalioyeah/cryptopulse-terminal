@@ -197,6 +197,7 @@ export interface SetupDraftPayload {
   tp2?: number;
   tp3?: number;
   poiLabel?: string;
+  budgetUsdt?: number;
   notes?: string;
 }
 

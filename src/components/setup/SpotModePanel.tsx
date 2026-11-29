@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   Layers,
+  PieChart,
   Rocket,
   Save,
   Send,
@@ -17,6 +18,7 @@ import { detectSupportResistance } from '../../services/indicators';
 import {
   SPOT_DCA_PROFILES,
   type SpotDcaProfileId,
+  computeSpotPortfolioAllocation,
   computeSpotTargetsAndMoonbag,
   evaluateSpotQuality,
   generateSpotDcaPlan,
@@ -30,6 +32,7 @@ import { formatSpotSetupTelegram } from '../../utils/telegramFormatters';
 
 export function SpotModePanel({ coin }: { coin: Coin }) {
   const coins = useAppStore((s) => s.coins);
+  const coinsMap = useAppStore((s) => s.coinsMap);
   const pendingSetupDraft = useAppStore((s) => s.pendingSetupDraft);
   const clearPendingSetupDraft = useAppStore((s) => s.clearPendingSetupDraft);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -37,6 +40,7 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
 
   const addSpotSetup = useTradingStore((s) => s.addSpotSetup);
   const usdtCash = usePortfolioStore((s) => s.usdtBalance);
+  const holdings = usePortfolioStore((s) => s.holdings);
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
 
   const klines1dQuery = useBinanceKlinesQuery(coin.symbol, '1d', 200, coin.price);
@@ -66,6 +70,23 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
         h4Candles: candles4h,
       }),
     [coin, candles1d, candles4h, coinTokenomics, btcBench7d, btcBench30d],
+  );
+
+  const allocRec = useMemo(
+    () =>
+      computeSpotPortfolioAllocation({
+        coin,
+        qualityScore: quality.totalScore,
+        tier: quality.tier,
+        mcapFdvRatio:
+          coinTokenomics && !coinTokenomics.isFallback
+            ? coinTokenomics.mcapToFdvRatio
+            : undefined,
+        holdings,
+        usdtBalance: usdtCash,
+        coinsMap,
+      }),
+    [coin, quality.totalScore, quality.tier, coinTokenomics, holdings, usdtCash, coinsMap],
   );
 
   const { supports, resistances } = useMemo(
@@ -114,6 +135,9 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
   useEffect(() => {
     if (!pendingSetupDraft || pendingSetupDraft.mode !== 'SPOT' || pendingSetupDraft.symbol !== coin.symbol) {
       return;
+    }
+    if (pendingSetupDraft.budgetUsdt && pendingSetupDraft.budgetUsdt >= 20) {
+      setBudgetUsdt(Math.floor(pendingSetupDraft.budgetUsdt));
     }
     if (pendingSetupDraft.tp1) setTp1(pendingSetupDraft.tp1);
     if (pendingSetupDraft.tp2) setTp2(pendingSetupDraft.tp2);
@@ -164,7 +188,7 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
     sellPercentAtTp2ForBreakEven: plan.sellPercentAtTp2ForBreakEven,
     moonbagQty: plan.moonbagQty,
     moonbagValueAtTp3Usdt: plan.moonbagValueAtTp3Usdt,
-    notes: notes.trim() || `Profil DCA ${activeWeights.join('/')} · Invalidation < ${formatPrice(plan.invalidationPrice)}`,
+    notes: notes.trim() || `Profil DCA ${activeWeights.join('/')} · Saran Alokasi ${allocRec.targetTotalPercent}% Porto · Invalidation < ${formatPrice(plan.invalidationPrice)}`,
     status: 'Waiting',
     source: 'Manual',
     createdAt: Date.now(),
@@ -204,6 +228,15 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
       : quality.tier === 'Growth'
         ? 'bg-[#F0B90B]/15 text-[#F0B90B] border-[#F0B90B]/40'
         : 'bg-[#F6465D]/15 text-[#F6465D] border-[#F6465D]/40';
+
+  const allocTone =
+    allocRec.status === 'IDEAL'
+      ? 'border-[#00C087]/40 bg-[#00C087]/8 text-[#00C087]'
+      : allocRec.status === 'SUDAH_CUKUP'
+        ? 'border-[#38BDF8]/40 bg-[#38BDF8]/8 text-[#38BDF8]'
+        : allocRec.status === 'TERBATAS_KAS'
+          ? 'border-[#F0B90B]/40 bg-[#F0B90B]/8 text-[#F0B90B]'
+          : 'border-[#F6465D]/40 bg-[#F6465D]/8 text-[#F6465D]';
 
   return (
     <div className="space-y-4">
@@ -261,6 +294,96 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* Rekomendasi Porsi Portofolio (Tokenomic + Fundamental + Kondisi Porto Live) */}
+      <section aria-label="Rekomendasi Porsi Portofolio Spot" className="cp-card p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#2B3139] pb-3">
+          <div className="flex items-start gap-2.5">
+            <PieChart className="mt-0.5 h-5 w-5 shrink-0 text-[#38BDF8]" />
+            <div>
+              <h2 className="text-sm font-semibold text-[#EAECEF]">
+                Rekomendasi Porsi Portofolio — {coin.baseAsset}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#848E9C]">
+                Dihitung otomatis dari kondisi Portofolio Spot Anda + Tokenomic (MCap/FDV &amp; Unlock) + Fundamental koin.
+              </p>
+            </div>
+          </div>
+
+          {allocRec.recommendedBudgetUsdt >= 20 && (
+            <button
+              id="btn-apply-spot-alloc"
+              type="button"
+              onClick={() => {
+                setBudgetUsdt(allocRec.recommendedBudgetUsdt);
+                pushToast(
+                  `Budget Rekomendasi Diterapkan`,
+                  `Budget DCA diatur ke ${formatUsd(allocRec.recommendedBudgetUsdt)} (+${allocRec.recommendedNewPercent}% portofolio).`,
+                  'success',
+                );
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#00C087] px-3.5 text-xs font-bold text-[#0B0E11] transition hover:bg-[#00C087]/90"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Pakai Budget {formatUsd(allocRec.recommendedBudgetUsdt)}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
+            <span className="text-[11px] text-[#848E9C]">Target Ideal di {coin.baseAsset}</span>
+            <p className="font-mono tabular-nums mt-1 text-xl font-bold text-[#F0B90B]">
+              {allocRec.targetTotalPercent}%
+              <span className="ml-1 text-[11px] font-normal text-[#848E9C]">
+                (maks {allocRec.maxCapPercent}%)
+              </span>
+            </p>
+            <span className="text-[10px] text-[#5E6673]">Berdasarkan Tier &amp; Tokenomic</span>
+          </div>
+
+          <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
+            <span className="text-[11px] text-[#848E9C]">Saran Masuk Baru</span>
+            <p className="font-mono tabular-nums mt-1 text-xl font-bold text-[#00C087]">
+              +{allocRec.recommendedNewPercent}%
+            </p>
+            <span className="font-mono tabular-nums text-[10px] text-[#EAECEF]">
+              {allocRec.totalPortfolioUsdt > 0
+                ? `≈ ${formatUsd(allocRec.recommendedBudgetUsdt)}`
+                : 'Isi Kas di Tab Porto'}
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
+            <span className="text-[11px] text-[#848E9C]">Kepemilikan Saat Ini</span>
+            <p className="font-mono tabular-nums mt-1 text-xl font-bold text-[#EAECEF]">
+              {allocRec.currentCoinPercent}%
+            </p>
+            <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
+              Sektor {coin.sector}: {allocRec.currentSectorPercent}%
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
+            <span className="text-[11px] text-[#848E9C]">Kas USDT (Dry Powder)</span>
+            <p className="font-mono tabular-nums mt-1 text-xl font-bold text-[#38BDF8]">
+              {allocRec.currentCashPercent}%
+            </p>
+            <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
+              Siap pakai: {formatUsd(allocRec.deployableCashUsdt)} (sisa ≥20%)
+            </span>
+          </div>
+        </div>
+
+        <div className={`mt-3 rounded-xl border p-3 text-xs ${allocTone}`}>
+          <p className="font-bold">{allocRec.headline}</p>
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] text-[#EAECEF]/90">
+            {allocRec.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
         </div>
       </section>
 

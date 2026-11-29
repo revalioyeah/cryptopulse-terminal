@@ -338,3 +338,233 @@ export function computeSpotTargetsAndMoonbag(
     moonbagValueAtTp3Usdt,
   };
 }
+
+export interface SpotAllocationInput {
+  coin: {
+    symbol: string;
+    baseAsset: string;
+    sector: string;
+    marketCapRank: number;
+  };
+  qualityScore: number;
+  tier: 'Core' | 'Growth' | 'High-Risk';
+  mcapFdvRatio?: number;
+  holdings: Array<{ symbol: string; quantity: number; avgBuyPrice: number }>;
+  usdtBalance: number;
+  coinsMap: Record<string, Pick<Coin, 'price' | 'sector'>>;
+  nowMs?: number;
+}
+
+export interface SpotAllocationRecommendation {
+  /** Target total porsi koin ini terhadap total portofolio (%) berdasarkan fundamental & tokenomic */
+  targetTotalPercent: number;
+  /** Batas maksimal aman koin ini di portofolio (%) */
+  maxCapPercent: number;
+  /** Porsi koin ini yang sudah dimiliki user saat ini (%) */
+  currentCoinPercent: number;
+  /** Porsi sektor koin ini yang sudah ada di portofolio saat ini (%) */
+  currentSectorPercent: number;
+  /** Persentase kas USDT saat ini (%) */
+  currentCashPercent: number;
+  /** Tambahan porsi yang disarankan untuk masuk baru saat ini (%) setelah cek porto & cadangan kas 20% */
+  recommendedNewPercent: number;
+  /** Nominal USDT yang disarankan untuk DCA (mempertahankan minimal 20% kas USDT cadangan) */
+  recommendedBudgetUsdt: number;
+  /** Total nilai portofolio Spot saat ini (Coin + Kas USDT) */
+  totalPortfolioUsdt: number;
+  /** Kas USDT yang boleh dipakai tanpa melanggar cadangan 20% dry powder */
+  deployableCashUsdt: number;
+  status: 'IDEAL' | 'TERBATAS_KAS' | 'SUDAH_CUKUP' | 'HATI_HATI';
+  headline: string;
+  reasons: string[];
+}
+
+/**
+ * Menghitung rekomendasi alokasi % portofolio & budget USDT untuk sinyal Spot
+ * berdasarkan kombinasi:
+ * 1) Fundamental & Tier kualitas (Core / Growth / High-Risk + Market Cap Rank + Sektor)
+ * 2) Tokenomics (MCap/FDV circulating float + jadwal Cliff Token Unlock <14 hari)
+ * 3) Kondisi Portofolio Live (kepemilikan koin saat ini, konsentrasi sektor, & cadangan minimal 20% Kas USDT).
+ */
+export function computeSpotPortfolioAllocation(
+  input: SpotAllocationInput,
+): SpotAllocationRecommendation {
+  const { coin, qualityScore, tier, mcapFdvRatio, holdings, usdtBalance, coinsMap } = input;
+  const nowMs = input.nowMs ?? Date.now();
+  const reasons: string[] = [];
+
+  // 1) Base Target & Cap from Fundamental Tier
+  const isBlueChipAnchor = coin.symbol === 'BTCUSDT' || coin.symbol === 'ETHUSDT';
+  let targetPct = 8;
+  let maxCapPct = 12;
+
+  if (isBlueChipAnchor) {
+    targetPct = qualityScore >= 75 ? 24 : 20;
+    maxCapPct = 30;
+    reasons.push(`Aset jangkar utama (${coin.baseAsset}) layak porsi inti besar (20–30%).`);
+  } else if (tier === 'Core') {
+    targetPct = qualityScore >= 85 ? 15 : 12;
+    maxCapPct = 18;
+    reasons.push(`Fundamental Tier Core (Skor ${qualityScore}/100) cocok untuk porsi utama 12–15%.`);
+  } else if (tier === 'Growth') {
+    targetPct = qualityScore >= 70 ? 9 : 7;
+    maxCapPct = 12;
+    reasons.push(`Fundamental Tier Growth (Skor ${qualityScore}/100) ideal di porsi menengah 7–10%.`);
+  } else {
+    targetPct = 3.5;
+    maxCapPct = 5;
+    reasons.push(`Tier High-Risk (Skor ${qualityScore}/100) dibatasi ketat maksimal 5% modal.`);
+  }
+
+  // 2) Tokenomics Adjustment (MCap/FDV Float + Cliff Unlock)
+  if (typeof mcapFdvRatio === 'number' && Number.isFinite(mcapFdvRatio) && mcapFdvRatio > 0) {
+    const floatPct = Math.round(mcapFdvRatio * 100);
+    if (mcapFdvRatio < 0.45) {
+      targetPct *= 0.65;
+      maxCapPct = Math.min(maxCapPct, 8);
+      reasons.push(`Tokenomic dilusi tinggi (Float ${floatPct}%) → porsi dipangkas 35% agar aman.`);
+    } else if (mcapFdvRatio >= 0.8) {
+      targetPct = Math.min(maxCapPct, targetPct + 1.5);
+      reasons.push(`Tokenomic sehat (Float ${floatPct}% beredar) → minim tekanan jual unlock.`);
+    } else {
+      reasons.push(`Tokenomic cukup terjaga (Float ${floatPct}% beredar).`);
+    }
+  }
+
+  const upcomingUnlocks = getMacroAndUnlockEvents(nowMs);
+  const heavyUnlock = upcomingUnlocks.find(
+    (ev) =>
+      ev.category === 'Token Unlock' &&
+      ev.symbol === coin.symbol &&
+      (ev.unlockSupplyPercent ?? 0) >= 1.0 &&
+      ev.timestamp - nowMs > 0 &&
+      ev.timestamp - nowMs <= 14 * 24 * 3600 * 1000,
+  );
+  if (heavyUnlock) {
+    targetPct *= 0.75;
+    reasons.push(
+      `Ada Cliff Unlock ${heavyUnlock.unlockSupplyPercent}% dalam <14 hari → tahan ukuran masuk lebih kecil.`,
+    );
+  }
+
+  // 3) Sector & Liquidity Rank Risk Guard
+  if (coin.sector === 'Meme') {
+    targetPct = Math.min(targetPct, 4);
+    maxCapPct = Math.min(maxCapPct, 5);
+    reasons.push('Sektor Meme volatilitas ekstrem → dibatasi maksimal 4–5% portofolio.');
+  } else if (coin.marketCapRank > 80) {
+    targetPct *= 0.8;
+    reasons.push(`Peringkat #${coin.marketCapRank} (mid/small cap) → porsi diperkecil 20%.`);
+  }
+
+  targetPct = Number(Math.max(2, Math.min(maxCapPct, targetPct)).toFixed(1));
+
+  // 4) Live Portfolio Condition Analysis
+  let coinValueUsdt = 0;
+  let existingCoinUsd = 0;
+  let existingSectorUsd = 0;
+
+  for (const h of holdings) {
+    const liveInfo = coinsMap[h.symbol];
+    const px = liveInfo?.price ?? h.avgBuyPrice;
+    const val = Math.max(0, h.quantity * px);
+    coinValueUsdt += val;
+    if (h.symbol === coin.symbol) {
+      existingCoinUsd += val;
+    }
+    const hSector = liveInfo?.sector ?? 'Altcoin';
+    if (hSector === coin.sector) {
+      existingSectorUsd += val;
+    }
+  }
+
+  const safeUsdt = Math.max(0, usdtBalance);
+  const totalPortfolioUsdt = coinValueUsdt + safeUsdt;
+  const currentCoinPercent =
+    totalPortfolioUsdt > 0 ? Number(((existingCoinUsd / totalPortfolioUsdt) * 100).toFixed(1)) : 0;
+  const currentSectorPercent =
+    totalPortfolioUsdt > 0 ? Number(((existingSectorUsd / totalPortfolioUsdt) * 100).toFixed(1)) : 0;
+  const currentCashPercent =
+    totalPortfolioUsdt > 0 ? Number(((safeUsdt / totalPortfolioUsdt) * 100).toFixed(1)) : 0;
+
+  // Keep >= 20% USDT dry powder reserve at all times
+  const reserveUsdt = totalPortfolioUsdt * 0.2;
+  const deployableCashUsdt = Math.max(0, safeUsdt - reserveUsdt);
+
+  const sectorCapPct = coin.sector === 'Layer 1' ? 60 : 45;
+  let remainingCoinPct = Math.max(0, targetPct - currentCoinPercent);
+  let sectorTrimmed = false;
+
+  if (totalPortfolioUsdt > 0 && currentSectorPercent >= sectorCapPct && remainingCoinPct > 0) {
+    remainingCoinPct = Number((remainingCoinPct * 0.5).toFixed(1));
+    sectorTrimmed = true;
+    reasons.push(
+      `Sektor ${coin.sector} di porto sudah ${currentSectorPercent.toFixed(0)}% (batas ${sectorCapPct}%) → porsi baru dikurangi setengah.`,
+    );
+  }
+
+  let recommendedNewPercent = targetPct;
+  let recommendedBudgetUsdt = 0;
+  let status: SpotAllocationRecommendation['status'] = 'IDEAL';
+  let headline = `Alokasi ideal ${targetPct}% portofolio di ${coin.baseAsset}`;
+
+  if (totalPortfolioUsdt <= 0) {
+    recommendedNewPercent = targetPct;
+    recommendedBudgetUsdt = 0;
+    status = tier === 'High-Risk' || coin.sector === 'Meme' ? 'HATI_HATI' : 'IDEAL';
+    headline = `Saran porsi ${targetPct}% dari total modal Spot (maks ${maxCapPct}%)`;
+    reasons.push(
+      'Saldo portofolio masih $0 — isi Kas USDT di Tab Portofolio agar nominal budget USDT otomatis terhitung.',
+    );
+  } else if (remainingCoinPct < 0.8) {
+    recommendedNewPercent = 0;
+    recommendedBudgetUsdt = 0;
+    status = 'SUDAH_CUKUP';
+    headline = `Porsi ${coin.baseAsset} sudah penuh (${currentCoinPercent}% ≥ target ${targetPct}%)`;
+    reasons.push(
+      `Anda sudah memegang ${currentCoinPercent}% di ${coin.baseAsset}. Tidak perlu tambah besar dulu kecuali terjadi koreksi dalam.`,
+    );
+  } else {
+    const idealNewUsd = (remainingCoinPct / 100) * totalPortfolioUsdt;
+    if (deployableCashUsdt < 15) {
+      recommendedNewPercent = 0;
+      recommendedBudgetUsdt = 0;
+      status = 'TERBATAS_KAS';
+      headline = `Kas USDT tersisa ${currentCashPercent}% — tahan dulu agar cadangan ≥20% aman`;
+      reasons.push(
+        `Kas USDT saat ini ${currentCashPercent}% dari porto. Disarankan menjaga minimal 20% kas (dry powder) untuk antisipasi market turun.`,
+      );
+    } else if (deployableCashUsdt < idealNewUsd) {
+      recommendedBudgetUsdt = Math.floor(deployableCashUsdt);
+      recommendedNewPercent = Number(
+        ((recommendedBudgetUsdt / totalPortfolioUsdt) * 100).toFixed(1),
+      );
+      status = 'TERBATAS_KAS';
+      headline = `Saran masuk +${recommendedNewPercent}% ($${recommendedBudgetUsdt}) agar Kas USDT tetap ≥20%`;
+      reasons.push(
+        `Target ruang +${remainingCoinPct.toFixed(1)}% disesuaikan ke +${recommendedNewPercent}% agar cadangan kas 20% tetap terjaga.`,
+      );
+    } else {
+      recommendedBudgetUsdt = Math.floor(idealNewUsd);
+      recommendedNewPercent = Number(remainingCoinPct.toFixed(1));
+      status =
+        tier === 'High-Risk' || coin.sector === 'Meme' || sectorTrimmed ? 'HATI_HATI' : 'IDEAL';
+      headline = `Saran masuk +${recommendedNewPercent}% porto ($${recommendedBudgetUsdt}) · Target total ${targetPct}%`;
+    }
+  }
+
+  return {
+    targetTotalPercent: targetPct,
+    maxCapPercent: maxCapPct,
+    currentCoinPercent,
+    currentSectorPercent,
+    currentCashPercent,
+    recommendedNewPercent,
+    recommendedBudgetUsdt,
+    totalPortfolioUsdt,
+    deployableCashUsdt,
+    status,
+    headline,
+    reasons,
+  };
+}

@@ -11,9 +11,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { SpotFunnelCandidate, SpotFunnelReport, SpotFunnelStage } from '../../types';
+import { computeSpotPortfolioAllocation } from '../../services/spotScoring';
 import { useAppStore } from '../../store/useAppStore';
+import { usePortfolioStore } from '../../store/usePortfolioStore';
 import { useTradingStore } from '../../store/useTradingStore';
-import { formatCompactUsd, formatPercent, formatPrice } from '../../utils/format';
+import { formatCompactUsd, formatPercent, formatPrice, formatUsd } from '../../utils/format';
 
 interface SpotFunnelPanelProps {
   report: SpotFunnelReport | null;
@@ -34,9 +36,12 @@ export function SpotFunnelPanel({
   const watchlist = useTradingStore((s) => s.watchlist);
   const toggleWatchlist = useTradingStore((s) => s.toggleWatchlist);
   const addToWatchlistBatch = useTradingStore((s) => s.addToWatchlistBatch);
+  const coinsMap = useAppStore((s) => s.coinsMap);
   const openAnalysis = useAppStore((s) => s.openAnalysis);
   const openSetupForCoin = useAppStore((s) => s.openSetupForCoin);
   const pushToast = useAppStore((s) => s.pushToast);
+  const holdings = usePortfolioStore((s) => s.holdings);
+  const usdtBalance = usePortfolioStore((s) => s.usdtBalance);
 
   const watchSet = useMemo(() => new Set(watchlist), [watchlist]);
 
@@ -276,6 +281,22 @@ export function SpotFunnelPanel({
           {visibleList.map((cand) => {
             const isStarred = watchSet.has(cand.symbol);
             const isReady = cand.stageReached === 'WATCHLIST_READY';
+            const allocRec = isReady
+              ? computeSpotPortfolioAllocation({
+                  coin: {
+                    symbol: cand.symbol,
+                    baseAsset: cand.baseAsset,
+                    sector: cand.sector,
+                    marketCapRank: cand.marketCapRank,
+                  },
+                  qualityScore: cand.finalScore,
+                  tier: cand.tier ?? 'Growth',
+                  mcapFdvRatio: cand.mcapFdvRatio,
+                  holdings,
+                  usdtBalance,
+                  coinsMap,
+                })
+              : null;
 
             return (
               <div
@@ -312,6 +333,25 @@ export function SpotFunnelPanel({
                       <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] font-semibold text-[#F0B90B]">
                         Skor {cand.finalScore}/100
                       </span>
+                      {allocRec && (
+                        <span
+                          title={allocRec.headline}
+                          className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            allocRec.status === 'IDEAL'
+                              ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                              : allocRec.status === 'SUDAH_CUKUP'
+                                ? 'bg-[#1E2329] text-[#848E9C]'
+                                : 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                          }`}
+                        >
+                          🎯 Saran {allocRec.recommendedNewPercent > 0 ? `${allocRec.recommendedNewPercent}%` : `${allocRec.targetTotalPercent}%`} Porto
+                          {allocRec.recommendedBudgetUsdt >= 20
+                            ? ` (${formatUsd(allocRec.recommendedBudgetUsdt)})`
+                            : allocRec.status === 'SUDAH_CUKUP'
+                              ? ' · Sudah Cukup'
+                              : ''}
+                        </span>
+                      )}
                       {cand.whaleAccumulationUsd && cand.whaleAccumulationUsd >= 150_000 && (
                         <span className="font-mono tabular-nums rounded bg-[#F0B90B]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
                           💰 Bandar +{formatCompactUsd(cand.whaleAccumulationUsd)}
@@ -441,7 +481,18 @@ export function SpotFunnelPanel({
 
                       <button
                         type="button"
-                        onClick={() => openSetupForCoin(cand.symbol, 'SPOT')}
+                        onClick={() =>
+                          openSetupForCoin(cand.symbol, 'SPOT', {
+                            budgetUsdt:
+                              allocRec && allocRec.recommendedBudgetUsdt >= 20
+                                ? allocRec.recommendedBudgetUsdt
+                                : undefined,
+                            tp1: cand.tp1,
+                            tp2: cand.tp2,
+                            tp3: cand.tp3,
+                            notes: allocRec ? allocRec.headline : undefined,
+                          })
+                        }
                         aria-label={`Setup Spot ${cand.baseAsset}`}
                         className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[#F0B90B]/15 px-2.5 text-[11px] font-semibold text-[#F0B90B] transition hover:bg-[#F0B90B] hover:text-[#0B0E11]"
                       >

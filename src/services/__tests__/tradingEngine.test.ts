@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AutoSignalLog, Candle } from '../../types';
 import { classifyNewsSentiment, extractMentionedCoins } from '../adapters/newsAdapter';
 import { runBacktest } from '../backtestEngine';
-import { generateSpotDcaPlan } from '../spotScoring';
+import { computeSpotPortfolioAllocation, generateSpotDcaPlan } from '../spotScoring';
 import {
   buildSignalDedupeKey,
   buildWhaleCoinDedupeKey,
@@ -285,5 +285,54 @@ describe('Crypto News Sentiment & Coin Tag Extraction', () => {
     expect(extractMentionedCoins('Bitcoin and Solana outperform Ethereum as Arbitrum rises')).toEqual(
       ['BTC', 'ETH', 'SOL', 'ARB'],
     );
+  });
+});
+
+describe('Spot Portfolio Allocation Sizing Engine', () => {
+  it('recommends higher % for Core high-float L1 than Meme, subtracts existing holding, and protects 20% USDT cash reserve', () => {
+    const coinsMap = {
+      SOLUSDT: { price: 100, sector: 'Layer 1' as const },
+      PEPEUSDT: { price: 0.00001, sector: 'Meme' as const },
+      ETHUSDT: { price: 2000, sector: 'Layer 1' as const },
+    };
+
+    // Core L1 with 88% float & $10,000 portfolio ($6,000 ETH + $4,000 USDT)
+    const coreRec = computeSpotPortfolioAllocation({
+      coin: { symbol: 'SOLUSDT', baseAsset: 'SOL', sector: 'Layer 1', marketCapRank: 5 },
+      qualityScore: 86,
+      tier: 'Core',
+      mcapFdvRatio: 0.88,
+      holdings: [{ symbol: 'ETHUSDT', quantity: 3, avgBuyPrice: 2000 }],
+      usdtBalance: 4000,
+      coinsMap,
+    });
+    expect(coreRec.targetTotalPercent).toBeGreaterThanOrEqual(15);
+    expect(coreRec.recommendedBudgetUsdt).toBeGreaterThan(500);
+
+    // Meme coin strictly capped <= 5% even with high score
+    const memeRec = computeSpotPortfolioAllocation({
+      coin: { symbol: 'PEPEUSDT', baseAsset: 'PEPE', sector: 'Meme', marketCapRank: 25 },
+      qualityScore: 78,
+      tier: 'Growth',
+      mcapFdvRatio: 0.99,
+      holdings: [],
+      usdtBalance: 10_000,
+      coinsMap,
+    });
+    expect(memeRec.targetTotalPercent).toBeLessThanOrEqual(4);
+    expect(memeRec.maxCapPercent).toBeLessThanOrEqual(5);
+
+    // Low cash (<20% dry powder) protects reserve -> recommends $0 new buy
+    const lowCashRec = computeSpotPortfolioAllocation({
+      coin: { symbol: 'SOLUSDT', baseAsset: 'SOL', sector: 'Layer 1', marketCapRank: 5 },
+      qualityScore: 85,
+      tier: 'Core',
+      mcapFdvRatio: 0.85,
+      holdings: [{ symbol: 'ETHUSDT', quantity: 4.5, avgBuyPrice: 2000 }], // $9,000 coin
+      usdtBalance: 1000, // only 10% cash (< 20% reserve)
+      coinsMap,
+    });
+    expect(lowCashRec.status).toBe('TERBATAS_KAS');
+    expect(lowCashRec.recommendedBudgetUsdt).toBe(0);
   });
 });
