@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Flame, LayoutGrid, Newspaper, RefreshCw, TrendingUp } from 'lucide-react';
 import { useGlobalMarketQuery, useFearGreedQuery } from '../hooks/useMarketQueries';
 import { buildFallbackFearGreed, buildFallbackGlobalMarket } from '../services/adapters/mockData';
@@ -16,6 +17,7 @@ import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 type DashboardSection = 'ALL' | 'PULSE' | 'MOVERS' | 'NEWS_MACRO';
 
 export function DashboardPage() {
+  const queryClient = useQueryClient();
   const coins = useAppStore((s) => s.coins);
   const coinsMap = useAppStore((s) => s.coinsMap);
   const marketSource = useAppStore((s) => s.marketSource);
@@ -36,9 +38,10 @@ export function DashboardPage() {
   const fearGreed = fgQuery.data ?? buildFallbackFearGreed();
 
   const handleRefresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['binance', 'tickers24h'] });
     void globalQuery.refetch();
     void fgQuery.refetch();
-    pushToast('Data Global Diperbarui', 'Menyegarkan data CoinGecko & Fear & Greed Index.', 'info');
+    pushToast('Data Pasar Diperbarui', 'Menyegarkan seluruh pair koin live, CoinGecko & Fear & Greed.', 'info');
   };
 
   const handleToggleWatchlist = (symbol: string) => {

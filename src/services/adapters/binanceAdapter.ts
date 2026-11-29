@@ -97,8 +97,26 @@ interface OkxInstrumentsRaw {
   }>;
 }
 
-const FUTURES_LIST_CACHE_KEY = 'cryptopulse-binance-futures-list-v1';
+interface BitgetFuturesContractRaw {
+  symbol?: string;
+  quoteCoin?: string;
+  symbolStatus?: string;
+}
+
+interface BitgetSpotTickerRaw {
+  symbol?: string;
+  lastPr?: string;
+  open?: string;
+  high24h?: string;
+  low24h?: string;
+  baseVolume?: string;
+  quoteVolume?: string;
+  usdtVolume?: string;
+}
+
+const FUTURES_LIST_CACHE_KEY = 'cryptopulse-binance-futures-list-v2';
 const FUTURES_LIST_TTL_MS = 6 * 60 * 60_000; // 6 hours
+const LIVE_COINS_CACHE_KEY = 'cryptopulse-last-live-coins-v1';
 
 let cachedFuturesMap: { fetchedAt: number; map: Map<string, string> } | null = null;
 
@@ -112,7 +130,7 @@ function readPersistedFuturesMap(): Map<string, string> | null {
       !parsed.fetchedAt ||
       Date.now() - parsed.fetchedAt > FUTURES_LIST_TTL_MS ||
       !Array.isArray(parsed.entries) ||
-      parsed.entries.length < 50
+      parsed.entries.length < 150
     ) {
       return null;
     }
@@ -136,6 +154,38 @@ function persistFuturesMap(map: Map<string, string>, fetchedAt: number): void {
   }
 }
 
+export function readPersistedLiveCoins(): Coin[] | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(LIVE_COINS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; coins?: Coin[] };
+    if (
+      !parsed.savedAt ||
+      !Array.isArray(parsed.coins) ||
+      parsed.coins.length < 80 ||
+      Date.now() - parsed.savedAt > 24 * 60 * 60_000
+    ) {
+      return null;
+    }
+    return parsed.coins;
+  } catch {
+    return null;
+  }
+}
+
+function persistLiveCoins(coins: Coin[]): void {
+  if (typeof window === 'undefined' || !window.localStorage || coins.length < 80) return;
+  try {
+    window.localStorage.setItem(
+      LIVE_COINS_CACHE_KEY,
+      JSON.stringify({ savedAt: Date.now(), coins: coins.slice(0, 650) }),
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 function registerFuturesContract(map: Map<string, string>, rawSymbol: string): void {
   const sym = rawSymbol.toUpperCase();
   if (!sym.endsWith('USDT')) return;
@@ -149,12 +199,72 @@ function registerFuturesContract(map: Map<string, string>, rawSymbol: string): v
   }
 }
 
+async function fetchCgBinanceFutures(): Promise<Map<string, string> | null> {
+  try {
+    const res = await fetchWithTimeout(
+      'https://api.coingecko.com/api/v3/derivatives/exchanges/binance_futures?include_tickers=unexpired',
+      4500,
+    );
+    if (!res.ok) return null;
+    const cg = (await res.json()) as CoinGeckoBinanceFuturesRaw;
+    if (!Array.isArray(cg.tickers) || cg.tickers.length < 100) return null;
+    const map = new Map<string, string>();
+    for (const t of cg.tickers) {
+      if (t.contract_type === 'perpetual' && t.symbol && t.symbol.endsWith('USDT')) {
+        registerFuturesContract(map, t.symbol);
+      }
+    }
+    return map.size >= 100 ? map : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchDirectBinanceFutures(): Promise<Map<string, string> | null> {
+  try {
+    const res = await fetchWithTimeout('https://fapi.binance.com/fapi/v1/exchangeInfo', 3200);
+    if (!res.ok) return null;
+    const info = (await res.json()) as BinanceFuturesExchangeInfoRaw;
+    if (!Array.isArray(info.symbols) || info.symbols.length < 100) return null;
+    const map = new Map<string, string>();
+    for (const s of info.symbols) {
+      if (s.quoteAsset === 'USDT' && s.status === 'TRADING' && s.contractType === 'PERPETUAL') {
+        registerFuturesContract(map, s.symbol);
+      }
+    }
+    return map.size >= 100 ? map : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchBitgetFutures(): Promise<Map<string, string> | null> {
+  try {
+    const res = await fetchWithTimeout(
+      'https://api.bitget.com/api/v2/mix/market/contracts?productType=USDT-FUTURES',
+      5000,
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { code?: string; data?: BitgetFuturesContractRaw[] };
+    if (json.code !== '00000' || !Array.isArray(json.data) || json.data.length < 100) return null;
+    const map = new Map<string, string>();
+    for (const item of json.data) {
+      if (item.quoteCoin === 'USDT' && item.symbolStatus === 'normal' && item.symbol) {
+        registerFuturesContract(map, item.symbol);
+      }
+    }
+    return map.size >= 100 ? map : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Mengambil daftar kontrak USDT-M Perpetual aktif di Binance Futures secara real-time:
- * 1) Cache lokal 6 jam (instan, tanpa boros kuota API)
- * 2) CoinGecko Derivatives Binance Futures (`binance_futures`, 760+ kontrak perpetual resmi Binance, bebas geo-block)
- * 3) Binance Futures API resmi (`fapi.binance.com/fapi/v1/exchangeInfo`)
- * 4) OKX Live USDT Perpetuals (fallback bila kedua sumber di atas rate-limited)
+ * Mengambil daftar kontrak USDT-M Perpetual aktif secara real-time & cepat (<1s):
+ * 1) Cache lokal 6 jam (>=150 kontrak)
+ * 2) Paralel: Binance Futures API resmi + CoinGecko Binance Futures (bebas geo-block)
+ * 3) Bitget USDT-FUTURES (902 kontrak, CORS *, bebas blokir ISP Indonesia)
+ * 4) OKX Live USDT Perpetuals
  */
 export async function fetchBinanceFuturesContractsMap(): Promise<Map<string, string>> {
   const now = Date.now();
@@ -165,64 +275,31 @@ export async function fetchBinanceFuturesContractsMap(): Promise<Map<string, str
   const persisted = readPersistedFuturesMap();
   if (persisted) return persisted;
 
-  // 1) CoinGecko official Binance Futures derivatives exchange list (CORS *, worldwide)
-  try {
-    const res = await fetchWithTimeout(
-      'https://api.coingecko.com/api/v3/derivatives/exchanges/binance_futures?include_tickers=unexpired',
-      6500,
-    );
-    if (res.ok) {
-      const cg = (await res.json()) as CoinGeckoBinanceFuturesRaw;
-      if (Array.isArray(cg.tickers) && cg.tickers.length > 50) {
-        const map = new Map<string, string>();
-        for (const t of cg.tickers) {
-          if (t.contract_type === 'perpetual' && t.symbol && t.symbol.endsWith('USDT')) {
-            registerFuturesContract(map, t.symbol);
-          }
-        }
-        if (map.size > 50) {
-          cachedFuturesMap = { fetchedAt: now, map };
-          persistFuturesMap(map, now);
-          return map;
-        }
-      }
-    }
-  } catch {
-    // Fallback to direct Binance Futures API
+  // Run official Binance Futures & CoinGecko Binance Futures in parallel for speed
+  const [directMap, cgMap] = await Promise.all([
+    fetchDirectBinanceFutures(),
+    fetchCgBinanceFutures(),
+  ]);
+  const primary = directMap ?? cgMap;
+  if (primary) {
+    cachedFuturesMap = { fetchedAt: now, map: primary };
+    persistFuturesMap(primary, now);
+    return primary;
   }
 
-  // 2) Official Binance USDT-M Futures exchangeInfo (works directly in Asia/ID/EU)
-  try {
-    const res = await fetchWithTimeout('https://fapi.binance.com/fapi/v1/exchangeInfo', 3500);
-    if (res.ok) {
-      const info = (await res.json()) as BinanceFuturesExchangeInfoRaw;
-      if (Array.isArray(info.symbols) && info.symbols.length > 50) {
-        const map = new Map<string, string>();
-        for (const s of info.symbols) {
-          if (
-            s.quoteAsset === 'USDT' &&
-            s.status === 'TRADING' &&
-            s.contractType === 'PERPETUAL'
-          ) {
-            registerFuturesContract(map, s.symbol);
-          }
-        }
-        if (map.size > 50) {
-          cachedFuturesMap = { fetchedAt: now, map };
-          persistFuturesMap(map, now);
-          return map;
-        }
-      }
-    }
-  } catch {
-    // Region-blocked (HTTP 451 in US) or network error -> try OKX
+  // Fast CORS-friendly Bitget Futures failover (works reliably on mobile & Indonesian ISPs)
+  const bitgetMap = await fetchBitgetFutures();
+  if (bitgetMap) {
+    cachedFuturesMap = { fetchedAt: now, map: bitgetMap };
+    persistFuturesMap(bitgetMap, now);
+    return bitgetMap;
   }
 
-  // 3) OKX live USDT SWAP contracts fallback
+  // OKX live USDT SWAP contracts fallback
   try {
     const res = await fetchWithTimeout(
       'https://www.okx.com/api/v5/public/instruments?instType=SWAP',
-      5500,
+      4500,
     );
     if (res.ok) {
       const okx = (await res.json()) as OkxInstrumentsRaw;
@@ -234,7 +311,7 @@ export async function fetchBinanceFuturesContractsMap(): Promise<Map<string, str
             registerFuturesContract(map, `${base}USDT`);
           }
         }
-        if (map.size > 50) {
+        if (map.size >= 100) {
           cachedFuturesMap = { fetchedAt: now, map };
           persistFuturesMap(map, now);
           return map;
@@ -257,14 +334,91 @@ export interface TickerFetchResult {
   isFallback: boolean;
 }
 
+async function fetchBitgetSpotTickersFallback(
+  futuresMap: Map<string, string>,
+): Promise<Coin[] | null> {
+  try {
+    const res = await fetchWithTimeout('https://api.bitget.com/api/v2/spot/market/tickers', 8500);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { code?: string; data?: BitgetSpotTickerRaw[] };
+    if (json.code !== '00000' || !Array.isArray(json.data) || json.data.length < 100) return null;
+
+    const now = Date.now();
+    const mapped: Coin[] = [];
+    for (const row of json.data) {
+      const sym = row.symbol?.toUpperCase() ?? '';
+      if (!sym.endsWith('USDT')) continue;
+      const baseAsset = sym.slice(0, -4);
+      if (!baseAsset || isExcludedBinanceBase(baseAsset)) continue;
+
+      const price = Number.parseFloat(row.lastPr ?? '0');
+      const open = Number.parseFloat(row.open ?? '0') || price;
+      const high24h = Number.parseFloat(row.high24h ?? '0') || price;
+      const low24h = Number.parseFloat(row.low24h ?? '0') || price;
+      const volume24h = Number.parseFloat(row.baseVolume ?? '0');
+      const quoteVolume24h = Number.parseFloat(row.usdtVolume ?? row.quoteVolume ?? '0');
+
+      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(quoteVolume24h) || quoteVolume24h < 50_000) {
+        continue;
+      }
+
+      const priceChange24h = price - open;
+      const priceChangePercent24h = open > 0 ? (priceChange24h / open) * 100 : 0;
+      const meta = COIN_META_MAP[sym];
+      const hints = deriveTechnicalHints(
+        sym,
+        price,
+        high24h,
+        low24h,
+        priceChangePercent24h,
+        quoteVolume24h,
+      );
+      const futuresSymbol = futuresMap.get(sym);
+
+      mapped.push({
+        symbol: sym,
+        baseAsset,
+        name: meta?.name ?? baseAsset,
+        sector: meta?.sector ?? resolveSectorForBase(baseAsset),
+        price,
+        priceChange24h,
+        priceChangePercent24h,
+        high24h,
+        low24h,
+        volume24h,
+        quoteVolume24h,
+        marketCapRank: meta?.marketCapRank ?? 999,
+        hasFutures: Boolean(futuresSymbol),
+        futuresSymbol,
+        lastUpdated: now,
+        ...hints,
+      });
+    }
+
+    if (mapped.length < 80) return null;
+    mapped.sort((a, b) => b.quoteVolume24h - a.quoteVolume24h);
+    const trimmed = mapped.slice(0, 550);
+    for (let i = 0; i < trimmed.length; i++) {
+      if (trimmed[i].marketCapRank === 999) {
+        trimmed[i].marketCapRank = Math.max(40, i + 1);
+      }
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchBinanceTickers24h(): Promise<TickerFetchResult> {
+  const futuresMapPromise = fetchBinanceFuturesContractsMap();
+
   try {
     const [tickerRes, exchangeInfoRes, futuresMap] = await Promise.all([
-      fetchWithTimeout(`${BINANCE_REST_BASE}/api/v3/ticker/24hr`, 8500),
-      fetchWithTimeout(`${BINANCE_REST_BASE}/api/v3/exchangeInfo?permissions=SPOT`, 8500).catch(
+      fetchWithTimeout(`${BINANCE_REST_BASE}/api/v3/ticker/24hr`, 12_000),
+      fetchWithTimeout(`${BINANCE_REST_BASE}/api/v3/exchangeInfo?permissions=SPOT`, 5500).catch(
         () => null,
       ),
-      fetchBinanceFuturesContractsMap(),
+      futuresMapPromise,
     ]);
 
     if (!tickerRes.ok) throw new Error(`Binance REST HTTP ${tickerRes.status}`);
@@ -363,8 +517,23 @@ export async function fetchBinanceTickers24h(): Promise<TickerFetchResult> {
       }
     }
 
+    persistLiveCoins(mapped);
     return { coins: mapped, isFallback: false };
   } catch {
+    // Live Secondary Exchange Failover (Bitget Spot 500+ USDT pairs, CORS *)
+    const futuresMap = await futuresMapPromise.catch(() => new Map<string, string>());
+    const bitgetCoins = await fetchBitgetSpotTickersFallback(futuresMap);
+    if (bitgetCoins && bitgetCoins.length >= 80) {
+      persistLiveCoins(bitgetCoins);
+      return { coins: bitgetCoins, isFallback: false };
+    }
+
+    // Tertiary: Use last persisted 500+ live coins before ever falling back to 30 mock coins
+    const cached = readPersistedLiveCoins();
+    if (cached && cached.length >= 80) {
+      return { coins: cached, isFallback: true };
+    }
+
     return { coins: buildFallbackCoins(), isFallback: true };
   }
 }

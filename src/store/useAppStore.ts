@@ -13,6 +13,7 @@ import type {
   ToastVariant,
   WsConnectionStatus,
 } from '../types';
+import { readPersistedLiveCoins } from '../services/adapters/binanceAdapter';
 import { buildFallbackCoins, deriveTechnicalHints } from '../services/adapters/mockData';
 import { generateId } from '../utils/format';
 
@@ -82,7 +83,8 @@ interface AppState {
   dismissToast: (id: string) => void;
 }
 
-const initialCoins = buildFallbackCoins();
+const persistedLiveCoins = readPersistedLiveCoins();
+const initialCoins = persistedLiveCoins ?? buildFallbackCoins();
 const initialMap: Record<string, Coin> = Object.fromEntries(initialCoins.map((c) => [c.symbol, c]));
 
 export const useAppStore = create<AppState>((set) => ({
@@ -93,7 +95,7 @@ export const useAppStore = create<AppState>((set) => ({
   screenerSectorFilter: 'ALL',
   screenerPreset: 'ALL',
   wsStatus: 'connecting',
-  marketSource: 'loading',
+  marketSource: persistedLiveCoins ? 'live' : 'loading',
   coinsMap: initialMap,
   coins: initialCoins,
   priceAlertsModalOpen: false,
@@ -121,17 +123,22 @@ export const useAppStore = create<AppState>((set) => ({
   setWsStatus: (status) => set({ wsStatus: status }),
   setScannerRuntime: (partial) => set(partial),
 
-  seedCoins: (coins, isFallback = false) => {
-    const coinsMap: Record<string, Coin> = {};
-    for (const c of coins) {
-      coinsMap[c.symbol] = c;
-    }
-    set({
-      coinsMap,
-      coins,
-      marketSource: isFallback ? 'fallback' : 'live',
-    });
-  },
+  seedCoins: (coins, isFallback = false) =>
+    set((state) => {
+      // Never downgrade an already-loaded full live universe (500+ coins) to a 30-coin fallback on transient network hiccups!
+      if (isFallback && state.coins.length > 80 && coins.length < state.coins.length) {
+        return state;
+      }
+      const coinsMap: Record<string, Coin> = {};
+      for (const c of coins) {
+        coinsMap[c.symbol] = c;
+      }
+      return {
+        coinsMap,
+        coins,
+        marketSource: isFallback ? 'fallback' : 'live',
+      };
+    }),
 
   applyMiniTicks: (ticks) =>
     set((state) => {

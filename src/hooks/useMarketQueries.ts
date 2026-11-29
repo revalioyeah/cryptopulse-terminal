@@ -10,7 +10,8 @@ export function useBinanceTickersQuery() {
     queryFn: fetchBinanceTickers24h,
     staleTime: 60_000, // 1 min
     refetchInterval: 120_000,
-    retry: 1,
+    refetchOnReconnect: true,
+    retry: 2,
   });
 }
 
