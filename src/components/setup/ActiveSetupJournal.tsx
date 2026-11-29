@@ -20,6 +20,21 @@ import { formatFuturesSetupTelegram, formatSpotSetupTelegram } from '../../utils
 import { ConfirmModal } from '../ui/ConfirmModal';
 
 const STATUS_OPTIONS: SetupStatus[] = ['Waiting', 'Running', 'Hit TP', 'Hit SL'];
+type JournalStatusFilter = 'ALL' | 'RUNNING' | 'WAITING' | 'CLOSED';
+
+const STATUS_SORT_ORDER: Record<SetupStatus, number> = {
+  Running: 0,
+  Waiting: 1,
+  'Hit TP': 2,
+  'Hit SL': 3,
+};
+
+function matchesStatusFilter(status: SetupStatus, filter: JournalStatusFilter): boolean {
+  if (filter === 'ALL') return true;
+  if (filter === 'RUNNING') return status === 'Running';
+  if (filter === 'WAITING') return status === 'Waiting';
+  return status === 'Hit TP' || status === 'Hit SL';
+}
 
 export function ActiveSetupJournal() {
   const futuresSetups = useTradingStore((s) => s.futuresSetups);
@@ -41,11 +56,51 @@ export function ActiveSetupJournal() {
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
 
   const [journalTab, setJournalTab] = useState<'FUTURES' | 'SPOT'>('FUTURES');
+  const [statusFilter, setStatusFilter] = useState<JournalStatusFilter>('ALL');
   const [deleteTarget, setDeleteTarget] = useState<{
     type: 'FUTURES' | 'SPOT';
     id: string;
     label: string;
   } | null>(null);
+
+  const activeTabList = journalTab === 'FUTURES' ? futuresSetups : spotSetups;
+
+  const statusCounts = useMemo(() => {
+    let running = 0;
+    let waiting = 0;
+    let closed = 0;
+    for (const s of activeTabList) {
+      if (s.status === 'Running') running += 1;
+      else if (s.status === 'Waiting') waiting += 1;
+      else closed += 1;
+    }
+    return {
+      all: activeTabList.length,
+      running,
+      waiting,
+      closed,
+    };
+  }, [activeTabList]);
+
+  const filteredFutures = useMemo(() => {
+    return futuresSetups
+      .filter((s) => matchesStatusFilter(s.status, statusFilter))
+      .sort(
+        (a, b) =>
+          STATUS_SORT_ORDER[a.status] - STATUS_SORT_ORDER[b.status] ||
+          (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt),
+      );
+  }, [futuresSetups, statusFilter]);
+
+  const filteredSpots = useMemo(() => {
+    return spotSetups
+      .filter((s) => matchesStatusFilter(s.status, statusFilter))
+      .sort(
+        (a, b) =>
+          STATUS_SORT_ORDER[a.status] - STATUS_SORT_ORDER[b.status] ||
+          (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt),
+      );
+  }, [spotSetups, statusFilter]);
 
   // Upgraded Summary Statistics + AI Journal Reviewer (Profit Factor, Expectancy R, Long vs Short)
   const stats = useMemo(() => {
@@ -304,14 +359,89 @@ export function ActiveSetupJournal() {
           </div>
         </div>
 
+        {/* Status Filter Pills: Running / Waiting / Close (TP & SL) / Semua */}
+        <div
+          role="tablist"
+          aria-label="Filter status setup"
+          className="mb-3 flex flex-wrap items-center gap-1.5"
+        >
+          {(
+            [
+              {
+                id: 'ALL',
+                label: 'Semua',
+                count: statusCounts.all,
+                activeClass: 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]',
+                dotClass: 'bg-[#EAECEF]',
+              },
+              {
+                id: 'RUNNING',
+                label: 'Running',
+                count: statusCounts.running,
+                activeClass: 'border-[#00C087]/60 bg-[#00C087]/15 text-[#00C087]',
+                dotClass: 'bg-[#00C087]',
+              },
+              {
+                id: 'WAITING',
+                label: 'Waiting',
+                count: statusCounts.waiting,
+                activeClass: 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]',
+                dotClass: 'bg-[#F0B90B]',
+              },
+              {
+                id: 'CLOSED',
+                label: 'Close (TP/SL)',
+                count: statusCounts.closed,
+                activeClass: 'border-[#848E9C]/60 bg-[#1E2329] text-[#EAECEF]',
+                dotClass: 'bg-[#848E9C]',
+              },
+            ] as const
+          ).map((btn) => {
+            const active = statusFilter === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setStatusFilter(btn.id)}
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                  active
+                    ? btn.activeClass
+                    : 'border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:border-[#3A414A] hover:text-[#EAECEF]'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${btn.dotClass}`} />
+                <span>{btn.label}</span>
+                <span className="font-mono tabular-nums rounded bg-[#161A1E] px-1.5 py-0.5 text-[10px]">
+                  {btn.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {journalTab === 'FUTURES' ? (
           futuresSetups.length === 0 ? (
             <p className="py-6 text-center text-xs text-[#5E6673]">
               Belum ada setup Futures tersimpan.
             </p>
+          ) : filteredFutures.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-6 text-center">
+              <p className="text-xs text-[#5E6673]">
+                Tidak ada setup Futures pada filter status ini.
+              </p>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-3 py-1.5 text-xs font-semibold text-[#F0B90B] hover:border-[#F0B90B]/60"
+              >
+                Tampilkan Semua ({futuresSetups.length})
+              </button>
+            </div>
           ) : (
             <div className="space-y-2.5">
-              {futuresSetups.map((item) => {
+              {filteredFutures.map((item) => {
                 const livePrice = coinsMap[item.symbol]?.price;
                 const isOpen = item.status === 'Waiting' || item.status === 'Running';
                 const livePnlUsdt =
@@ -347,6 +477,19 @@ export function ActiveSetupJournal() {
                           }`}
                         >
                           {item.direction} {item.leverage}x
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            item.status === 'Running'
+                              ? 'bg-[#00C087]/15 text-[#00C087]'
+                              : item.status === 'Waiting'
+                                ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                                : item.status === 'Hit TP'
+                                  ? 'bg-[#00C087]/10 text-[#00C087]'
+                                  : 'bg-[#F6465D]/10 text-[#F6465D]'
+                          }`}
+                        >
+                          {item.status}
                         </span>
                         <span className="rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] text-[#848E9C]">
                           {item.timeframe.toUpperCase()} · {item.source}
@@ -549,9 +692,22 @@ export function ActiveSetupJournal() {
           <p className="py-6 text-center text-xs text-[#5E6673]">
             Belum ada setup Spot DCA tersimpan. Beralih ke mode Spot (DCA &amp; Moonbag) untuk membuat rencana.
           </p>
+        ) : filteredSpots.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-6 text-center">
+            <p className="text-xs text-[#5E6673]">
+              Tidak ada setup Spot DCA pada filter status ini.
+            </p>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('ALL')}
+              className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-3 py-1.5 text-xs font-semibold text-[#F0B90B] hover:border-[#F0B90B]/60"
+            >
+              Tampilkan Semua ({spotSetups.length})
+            </button>
+          </div>
         ) : (
           <div className="space-y-2.5">
-            {spotSetups.map((item) => {
+            {filteredSpots.map((item) => {
               const livePrice = coinsMap[item.symbol]?.price;
               const liveRoiPct =
                 livePrice && item.projectedAvgEntry > 0
@@ -569,6 +725,19 @@ export function ActiveSetupJournal() {
                       </span>
                       <span className="rounded bg-[#F0B90B]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
                         Spot {item.tier} ({item.qualityScore}/100)
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          item.status === 'Running'
+                            ? 'bg-[#00C087]/15 text-[#00C087]'
+                            : item.status === 'Waiting'
+                              ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                              : item.status === 'Hit TP'
+                                ? 'bg-[#00C087]/10 text-[#00C087]'
+                                : 'bg-[#F6465D]/10 text-[#F6465D]'
+                        }`}
+                      >
+                        {item.status}
                       </span>
                       {livePrice && liveRoiPct !== null && (
                         <span
