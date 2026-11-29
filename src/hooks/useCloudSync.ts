@@ -330,14 +330,15 @@ export function useCloudSync() {
       }, AUTO_PUSH_DEBOUNCE_MS);
     };
 
-    // Only push on genuine user data changes (ignore live price snapshots & ephemeral cooldown ticks!)
+    // Push on genuine user data changes & newly sent scanner logs so Cloud/Mobile share anti-duplicate memory
     const unsubTrading = useTradingStore.subscribe((state, prev) => {
       if (
         state.watchlist !== prev.watchlist ||
         state.futuresSetups !== prev.futuresSetups ||
         state.spotSetups !== prev.spotSetups ||
         state.maxDailySlHits !== prev.maxDailySlHits ||
-        state.scannerConfig !== prev.scannerConfig
+        state.scannerConfig !== prev.scannerConfig ||
+        state.scannerLogs !== prev.scannerLogs
       ) {
         schedulePush();
       }

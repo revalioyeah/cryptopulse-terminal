@@ -6,7 +6,9 @@ import { generateSpotDcaPlan } from '../spotScoring';
 import {
   buildSignalDedupeKey,
   buildWhaleCoinDedupeKey,
+  getDuplicateBlockReason,
   isSignalAllowedByCooldown,
+  mergeCooldownMaps,
 } from '../../utils/telegramDedupe';
 import {
   formatAutoScannerDigestTelegram,
@@ -159,6 +161,118 @@ describe('Telegram Anti-Spam Dedupe & Clean Digest Formatter', () => {
     expect(digest).toContain('SINYAL BARU CRYPTOPULSE (2)');
     expect(digest).toContain('BTC SHORT');
     expect(digest).toContain('LTC');
+  });
+
+  it('blocks signals already active in Journal, recently Hit TP (<24h), or sent at same entry zone, and preserves cooldowns on Cloud Sync merge', () => {
+    const now = 1_800_000_000_000;
+
+    // 1) Active setup in Journal -> BLOCKED even with empty cooldowns
+    const blockActive = getDuplicateBlockReason(sampleLog, {
+      cooldowns: {},
+      futuresSetups: [
+        {
+          id: 'fut-1',
+          symbol: 'BTCUSDT',
+          baseAsset: 'BTC',
+          direction: 'SHORT',
+          timeframe: '1h',
+          entryMode: 'SINGLE',
+          entries: [{ price: 60000, weightPercent: 100 }],
+          avgEntry: 60000,
+          stopLoss: 60800,
+          takeProfits: [],
+          accountEquity: 5000,
+          riskPercent: 1,
+          leverage: 5,
+          riskAmountUsdt: 50,
+          positionSizeUsdt: 3750,
+          positionQty: 0.0625,
+          marginRequiredUsdt: 750,
+          estimatedLiquidation: 71000,
+          rrTp1: 1.1,
+          rrTp2: 2.2,
+          rrTp3: 3.3,
+          btcBetaAligned: true,
+          confluenceChecks: [],
+          notes: '',
+          status: 'Running',
+          source: 'AutoBot',
+          createdAt: now - 3600_000,
+          updatedAt: now - 3600_000,
+        },
+      ],
+      spotSetups: [],
+      scannerLogs: [],
+      minCooldownSeconds: 3600,
+      nowMs: now,
+    });
+    expect(blockActive).toContain('Jurnal Futures');
+
+    // 2) Recently Hit TP (<24h) in same direction -> BLOCKED
+    const blockRecentTp = getDuplicateBlockReason(sampleLog, {
+      cooldowns: {},
+      futuresSetups: [
+        {
+          id: 'fut-2',
+          symbol: 'BTCUSDT',
+          baseAsset: 'BTC',
+          direction: 'SHORT',
+          timeframe: '1h',
+          entryMode: 'SINGLE',
+          entries: [{ price: 60000, weightPercent: 100 }],
+          avgEntry: 60000,
+          stopLoss: 60800,
+          takeProfits: [],
+          accountEquity: 5000,
+          riskPercent: 1,
+          leverage: 5,
+          riskAmountUsdt: 50,
+          positionSizeUsdt: 3750,
+          positionQty: 0.0625,
+          marginRequiredUsdt: 750,
+          estimatedLiquidation: 71000,
+          rrTp1: 1.1,
+          rrTp2: 2.2,
+          rrTp3: 3.3,
+          btcBetaAligned: true,
+          confluenceChecks: [],
+          notes: '',
+          status: 'Hit TP',
+          source: 'AutoBot',
+          createdAt: now - 5 * 3600_000,
+          updatedAt: now - 2 * 3600_000,
+          closedAt: now - 2 * 3600_000,
+        },
+      ],
+      spotSetups: [],
+      scannerLogs: [],
+      minCooldownSeconds: 3600,
+      nowMs: now,
+    });
+    expect(blockRecentTp).toContain('Hit TP');
+
+    // 3) Same entry zone (<1.5% diff) already sent in scannerLogs within 24h -> BLOCKED
+    const blockSentLog = getDuplicateBlockReason(
+      { ...sampleLog, entryPrice: 60100 },
+      {
+        cooldowns: {},
+        futuresSetups: [],
+        spotSetups: [],
+        scannerLogs: [{ ...sampleLog, telegramSent: true, createdAt: now - 5 * 3600_000 }],
+        minCooldownSeconds: 3600,
+        nowMs: now,
+      },
+    );
+    expect(blockSentLog).toContain('sudah pernah dikirim');
+
+    // 4) Cloud Sync MAX-MERGE never erases newer local cooldown with older/missing remote cooldown
+    const merged = mergeCooldownMaps(
+      { SOLUSDT: 2000, 'FP:FUTURES:SOLUSDT:SHORT': 2000 },
+      { BTCUSDT: 1500, SOLUSDT: 1000 },
+    );
+    expect(merged.SOLUSDT).toBe(2000);
+    expect(merged['FP:FUTURES:SOLUSDT:SHORT']).toBe(2000);
+    expect(merged.BTCUSDT).toBe(1500);
   });
 });
 

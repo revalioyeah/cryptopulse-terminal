@@ -25,7 +25,7 @@ import { formatCompactUsd, formatPrice } from '../src/utils/format';
 import {
   buildSignalDedupeKey,
   buildWhaleCoinDedupeKey,
-  isSignalAllowedByCooldown,
+  getDuplicateBlockReason,
 } from '../src/utils/telegramDedupe';
 import {
   formatAutoScannerDigestTelegram,
@@ -543,11 +543,16 @@ export async function main(): Promise<void> {
     const minFutCdSec = Math.max(21_600, mergedConfig.cooldownSeconds); // >= 6 hours per direction
     for (const item of futuresOutput.signals) {
       const currentCd = cloudGist?.state.trading.scannerCooldowns ?? rawCooldowns;
-      const allowed = isSignalAllowedByCooldown(currentCd, item.log, minFutCdSec);
-      if (!allowed) {
-        console.log(
-          `[Skip Duplicate Futures] ${item.log.direction} ${item.log.symbol} sudah terkirim dalam ${Math.round(minFutCdSec / 3600)} jam terakhir.`,
-        );
+      const blockReason = getDuplicateBlockReason(item.log, {
+        cooldowns: currentCd,
+        futuresSetups: cloudGist?.state.trading.futuresSetups ?? [],
+        spotSetups: cloudGist?.state.trading.spotSetups ?? [],
+        scannerLogs: (cloudGist?.state.trading.scannerLogs ?? []) as Array<Partial<AutoSignalLog>>,
+        minCooldownSeconds: minFutCdSec,
+        closedCooloffHours: 24,
+      });
+      if (blockReason) {
+        console.log(`[Skip Duplicate Futures] ${item.log.direction} ${item.log.symbol}: ${blockReason}`);
         continue;
       }
 
@@ -631,11 +636,16 @@ export async function main(): Promise<void> {
     const minSpotCdSec = Math.max(43_200, mergedConfig.cooldownSeconds); // >= 12 hours
     for (const item of spotOutput.signals) {
       const currentCd = cloudGist?.state.trading.scannerCooldowns ?? rawCooldowns;
-      const allowed = isSignalAllowedByCooldown(currentCd, item.log, minSpotCdSec);
-      if (!allowed) {
-        console.log(
-          `[Skip Duplicate Spot] ${item.log.symbol} sudah terkirim dalam ${Math.round(minSpotCdSec / 3600)} jam terakhir.`,
-        );
+      const blockReason = getDuplicateBlockReason(item.log, {
+        cooldowns: currentCd,
+        futuresSetups: cloudGist?.state.trading.futuresSetups ?? [],
+        spotSetups: cloudGist?.state.trading.spotSetups ?? [],
+        scannerLogs: (cloudGist?.state.trading.scannerLogs ?? []) as Array<Partial<AutoSignalLog>>,
+        minCooldownSeconds: minSpotCdSec,
+        closedCooloffHours: 24,
+      });
+      if (blockReason) {
+        console.log(`[Skip Duplicate Spot] ${item.log.symbol}: ${blockReason}`);
         continue;
       }
 

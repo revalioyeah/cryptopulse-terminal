@@ -8,6 +8,7 @@ import type {
   TrackedWhaleWallet,
   TradeSetup,
 } from '../types';
+import { mergeCooldownMaps, mergeScannerLogs } from '../utils/telegramDedupe';
 
 export interface TradingPersistedData {
   watchlist: string[];
@@ -217,8 +218,10 @@ export const useTradingStore = create<TradingState>()(
           scannerConfig: data.scannerConfig
             ? { ...DEFAULT_SCANNER_CONFIG, ...data.scannerConfig }
             : state.scannerConfig,
-          scannerLogs: Array.isArray(data.scannerLogs) ? data.scannerLogs : state.scannerLogs,
-          scannerCooldowns: data.scannerCooldowns ?? state.scannerCooldowns,
+          scannerLogs: Array.isArray(data.scannerLogs)
+            ? mergeScannerLogs(state.scannerLogs, data.scannerLogs)
+            : state.scannerLogs,
+          scannerCooldowns: mergeCooldownMaps(state.scannerCooldowns, data.scannerCooldowns),
           trackedWhaleWallets: Array.isArray(data.trackedWhaleWallets)
             ? data.trackedWhaleWallets
             : state.trackedWhaleWallets,

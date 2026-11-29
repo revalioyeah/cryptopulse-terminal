@@ -9,7 +9,7 @@ import { useAppStore } from '../store/useAppStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { generateId } from '../utils/format';
-import { buildSignalDedupeKey, isSignalAllowedByCooldown } from '../utils/telegramDedupe';
+import { buildSignalDedupeKey, getDuplicateBlockReason } from '../utils/telegramDedupe';
 import {
   formatAutoScannerDigestTelegram,
   formatAutoScannerTelegram,
@@ -57,6 +57,7 @@ export async function executeScannerCycle(manual = false): Promise<void> {
     let futuresEvaluated = 0;
     let spotSignalsCount = 0;
     let spotWatchlistReady = 0;
+    let skippedDuplicateCount = 0;
     const digestLogsToSend: AutoSignalLog[] = [];
 
     if (runFutures) {
@@ -74,25 +75,33 @@ export async function executeScannerCycle(manual = false): Promise<void> {
         },
       );
 
-      futuresSignalsCount = signals.length;
       futuresEvaluated = report.evaluatedCount;
       const minFutCdSec = Math.max(3600, config.cooldownSeconds);
 
       for (const item of signals) {
         const { log, setup } = item;
-        const freshCooldowns = useTradingStore.getState().scannerCooldowns;
-        const allowedForTelegram = isSignalAllowedByCooldown(
-          freshCooldowns,
-          log,
-          minFutCdSec,
-          now,
-        );
+        const freshState = useTradingStore.getState();
+        const blockReason = getDuplicateBlockReason(log, {
+          cooldowns: freshState.scannerCooldowns,
+          futuresSetups: freshState.futuresSetups,
+          spotSetups: freshState.spotSetups,
+          scannerLogs: freshState.scannerLogs,
+          minCooldownSeconds: minFutCdSec,
+          closedCooloffHours: 24,
+          nowMs: now,
+        });
 
-        if (config.autoSaveJournal && allowedForTelegram) {
+        if (blockReason) {
+          skippedDuplicateCount += 1;
+          continue;
+        }
+
+        futuresSignalsCount += 1;
+        if (config.autoSaveJournal) {
           useTradingStore.getState().addFuturesSetup(setup);
           log.savedToJournal = true;
         }
-        if (shouldAutoSend && allowedForTelegram) {
+        if (shouldAutoSend) {
           digestLogsToSend.push(log);
         }
         useTradingStore.getState().setSymbolCooldown(log.symbol, now);
@@ -130,7 +139,6 @@ export async function executeScannerCycle(manual = false): Promise<void> {
         },
       );
 
-      spotSignalsCount = signals.length;
       spotWatchlistReady = report.watchlistReady;
 
       if (config.autoAddWatchlist) {
@@ -145,19 +153,28 @@ export async function executeScannerCycle(manual = false): Promise<void> {
       const minSpotCdSec = Math.max(14_400, config.cooldownSeconds);
       for (const item of signals) {
         const { log, spotSetup } = item;
-        const freshCooldowns = useTradingStore.getState().scannerCooldowns;
-        const allowedForTelegram = isSignalAllowedByCooldown(
-          freshCooldowns,
-          log,
-          minSpotCdSec,
-          now,
-        );
+        const freshState = useTradingStore.getState();
+        const blockReason = getDuplicateBlockReason(log, {
+          cooldowns: freshState.scannerCooldowns,
+          futuresSetups: freshState.futuresSetups,
+          spotSetups: freshState.spotSetups,
+          scannerLogs: freshState.scannerLogs,
+          minCooldownSeconds: minSpotCdSec,
+          closedCooloffHours: 24,
+          nowMs: now,
+        });
 
-        if (config.autoSaveJournal && allowedForTelegram) {
+        if (blockReason) {
+          skippedDuplicateCount += 1;
+          continue;
+        }
+
+        spotSignalsCount += 1;
+        if (config.autoSaveJournal) {
           useTradingStore.getState().addSpotSetup(spotSetup);
           log.savedToJournal = true;
         }
-        if (shouldAutoSend && allowedForTelegram) {
+        if (shouldAutoSend) {
           digestLogsToSend.push(log);
         }
         useTradingStore.getState().setSymbolCooldown(`SPOT:${log.symbol}`, now);
@@ -184,6 +201,14 @@ export async function executeScannerCycle(manual = false): Promise<void> {
       } else {
         appState.pushToast('Auto-Kirim Telegram Gagal', res.message, 'error');
       }
+    }
+
+    if (skippedDuplicateCount > 0 && manual && digestLogsToSend.length === 0) {
+      appState.pushToast(
+        'Anti-Spam Aktif',
+        `${skippedDuplicateCount} sinyal dilewati karena sudah ada di Jurnal (Aktif/baru TP) atau sudah pernah terkirim ke Telegram.`,
+        'info',
+      );
     }
 
     if (runFutures && runSpot) {
