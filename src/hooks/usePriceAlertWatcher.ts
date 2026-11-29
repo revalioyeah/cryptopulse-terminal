@@ -58,5 +58,5 @@ export function usePriceAlertWatcher(): void {
         );
       }
     }
-  }, [coinsMap, priceAlerts, markAlertTriggered]);
+  }, [coinsMap, marketSource, priceAlerts, markAlertTriggered]);
 }

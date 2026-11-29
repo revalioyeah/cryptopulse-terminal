@@ -14,6 +14,7 @@ import {
   formatAutoScannerDigestTelegram,
   formatAutoScannerTelegram,
 } from '../../utils/telegramFormatters';
+import { sendTelegramHtmlMessage } from '../adapters/telegramAdapter';
 
 function buildSyntheticCandles(count: number): Candle[] {
   const candles: Candle[] = [];
@@ -336,3 +337,16 @@ describe('Spot Portfolio Allocation Sizing Engine', () => {
     expect(lowCashRec.recommendedBudgetUsdt).toBe(0);
   });
 });
+
+describe('Telegram Transport Guard', () => {
+  it('rejects sending to bot own numeric ID without hitting network', async () => {
+    const res = await sendTelegramHtmlMessage(
+      { botToken: '123456789:AAFakeTokenValue', chatId: '123456789' },
+      '<b>Test</b>',
+      { bypassDedupe: true },
+    );
+    expect(res.ok).toBe(false);
+    expect(res.message).toContain('bot sendiri');
+  });
+});
+

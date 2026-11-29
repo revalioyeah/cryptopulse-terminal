@@ -765,6 +765,9 @@ export async function runFuturesProScan(
       if (!rejectReason && bt.profitFactor < config.minProfitFactor) {
         rejectReason = `Backtest ${chosenDir} PF ${bt.profitFactor} < min ${config.minProfitFactor}`;
       }
+      if (!rejectReason && bt.totalTrades >= 6 && bt.expectancyR < 0.05) {
+        rejectReason = `Expectancy backtest ${chosenDir} terlalu tipis (${bt.expectancyR.toFixed(2)}R < +0.05R)`;
+      }
       if (!rejectReason && bt.oos.verdict === 'OVERFIT' && bt.oos.outOfSampleTrades >= 3) {
         rejectReason = `Walk-Forward OOS ${chosenDir} Overfit (30% bar terbaru PF ${bt.oos.outOfSampleProfitFactor})`;
       }
@@ -773,6 +776,7 @@ export async function runFuturesProScan(
       let openInterestChange24h: number | undefined;
       const extraReasons: string[] = [];
       if (bt.oos.verdict === 'ROBUST') {
+        adjustedScore = Math.min(100, adjustedScore + 3);
         extraReasons.push(`OOS Robust (PF ${bt.oos.outOfSampleProfitFactor})`);
       }
 
@@ -1342,8 +1346,8 @@ export async function runSpot100FunnelScan(
           : 'High-Risk';
     cand.tier = tier;
 
-    const { supports } = detectSupportResistance(d1Closed);
-    const plan = generateSpotDcaPlan(cand.price, config.defaultSpotBudget, supports);
+    const { supports, resistances } = detectSupportResistance(d1Closed);
+    const plan = generateSpotDcaPlan(cand.price, config.defaultSpotBudget, supports, resistances);
     cand.projectedAvgEntry = plan.projectedAvgEntry;
     cand.tp1 = plan.tp1;
     cand.tp2 = plan.tp2;
@@ -1385,6 +1389,11 @@ export async function runSpot100FunnelScan(
           takeProfit: plan.tp2,
           confluenceScore: finalScore,
           rsiReal: cand.rsi1d,
+          whaleAligned: whaleAccUsd >= 150_000 ? 'ALIGNED' : undefined,
+          whaleNote:
+            whaleAccUsd >= 150_000
+              ? `💰 Bandar +${formatCompactUsd(whaleAccUsd)}`
+              : undefined,
           mcapFdvPercent: Math.round(cand.mcapFdvRatio * 100),
           rsVsBtc7d: cand.rsVsBtc7d,
           reasons: highlights,
@@ -1444,7 +1453,7 @@ export async function runSpot100FunnelScan(
     return b.finalScore - a.finalScore;
   });
 
-  // Sort emitted signals by final score and cap at top 5 per cycle to avoid Telegram spam
+  // Sort emitted signals by final score and cap at top 3 highest-conviction coins per cycle
   signals.sort((a, b) => (b.log.confluenceScore ?? 0) - (a.log.confluenceScore ?? 0));
 
   onProgress?.('Funnel Spot 100 Coin selesai!', 100);
@@ -1463,6 +1472,6 @@ export async function runSpot100FunnelScan(
       isTokenomicsFallback,
       candidates,
     },
-    signals: signals.slice(0, 5),
+    signals: signals.slice(0, 3),
   };
 }

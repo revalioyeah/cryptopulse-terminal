@@ -71,9 +71,7 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
       `Skor: <b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
       `Avg DCA: <code>${formatPrice(log.entryPrice)}</code> | TP2: <code>${formatPrice(log.takeProfit ?? log.entryPrice)}</code>`,
       log.recommendedAllocNote ? `🎯 ${escapeHtml(log.recommendedAllocNote)}` : '',
-      log.rsVsBtc7d !== undefined
-        ? `RS 7D vs BTC: <code>${log.rsVsBtc7d >= 0 ? '+' : ''}${log.rsVsBtc7d}%</code> · Float: <code>${log.mcapFdvPercent ?? '-'}%</code>`
-        : '',
+      `<i>Aksi: Cicil 3-Layer DCA · Jual sebagian di TP2 agar modal kembali 100%.</i>`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -91,17 +89,12 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
     .filter(Boolean)
     .join(' · ');
 
-  const quickReason =
-    log.reasons && log.reasons.length > 0
-      ? `<i>${escapeHtml(log.reasons.slice(0, 2).join(' · '))}</i>`
-      : '';
-
   return [
     `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · ${log.direction}${tfTag}</b>`,
     `<b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
     `Entry${log.poiLabel ? ` (${escapeHtml(log.poiLabel)})` : ''}: ${entryStr}`,
     slTpParts,
-    quickReason,
+    `<i>Aksi: Pasang Limit POI (risk 1%) · Ambil 40% di TP1 lalu geser SL ke BE.</i>`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -115,12 +108,12 @@ export function formatAutoScannerDigestTelegram(logs: AutoSignalLog[]): string {
   if (logs.length === 0) return '';
   if (logs.length === 1) return formatAutoScannerTelegram(logs[0]);
 
-  const futures = logs.filter((l) => l.mode === 'FUTURES').slice(0, 4);
-  const spots = logs.filter((l) => l.mode === 'SPOT_DCA').slice(0, 4);
+  const futures = logs.filter((l) => l.mode === 'FUTURES').slice(0, 3);
+  const spots = logs.filter((l) => l.mode === 'SPOT_DCA').slice(0, 3);
   const lines: string[] = [`⚡ <b>SINYAL BARU CRYPTOPULSE (${futures.length + spots.length})</b>`];
 
   if (futures.length > 0) {
-    lines.push('', '<b>Futures Pro:</b>');
+    lines.push('', '<b>Futures Pro (Limit POI · Risk 1%):</b>');
     for (const f of futures) {
       const icon = f.direction === 'SHORT' ? '🔴' : '🟢';
       const whale = f.whaleAligned === 'ALIGNED' ? ' 🐋' : '';
@@ -133,7 +126,7 @@ export function formatAutoScannerDigestTelegram(logs: AutoSignalLog[]): string {
   }
 
   if (spots.length > 0) {
-    lines.push('', '<b>Spot DCA Layak Watchlist:</b>');
+    lines.push('', '<b>Spot DCA (Cicil 3-Layer · TP2 Balik Modal):</b>');
     for (const s of spots) {
       const bandar = s.whaleNote ? ' 💰' : '';
       const alloc = s.recommendedAllocNote ? ` · ${escapeHtml(s.recommendedAllocNote)}` : '';

@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowDownCircle,
   ArrowUpCircle,
+  Eye,
+  EyeOff,
   History,
   Pencil,
   PieChart,
@@ -14,6 +16,7 @@ import {
 import type { SpotHolding } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { usePortfolioStore } from '../store/usePortfolioStore';
+import { useSettingsStore } from '../store/useSettingsStore';
 import {
   formatDateTime,
   formatPercent,
@@ -37,6 +40,12 @@ export function PortfolioPage() {
   const coins = useAppStore((s) => s.coins);
   const coinsMap = useAppStore((s) => s.coinsMap);
   const pushToast = useAppStore((s) => s.pushToast);
+
+  const privacyMode = useSettingsStore((s) => s.privacyMode);
+  const togglePrivacyMode = useSettingsStore((s) => s.togglePrivacyMode);
+
+  const maskUsd = (val: number, signed = false) => (privacyMode ? '••••••' : formatUsd(val, signed));
+  const maskQty = (val: number) => (privacyMode ? '••••' : formatQty(val));
 
   const usdtBalance = usePortfolioStore((s) => s.usdtBalance);
   const autoDeductUsdtOnBuy = usePortfolioStore((s) => s.autoDeductUsdtOnBuy);
@@ -293,18 +302,36 @@ export function PortfolioPage() {
           </p>
         </div>
 
-        <button
-          id="btn-reset-portfolio"
-          type="button"
-          onClick={() => {
-            setResetStartUsdt('0');
-            setResetModalOpen(true);
-          }}
-          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#F6465D]/40 bg-[#F6465D]/10 px-3.5 text-xs font-semibold text-[#F6465D] transition hover:bg-[#F6465D] hover:text-white"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Reset Portofolio</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            id="btn-portfolio-privacy"
+            type="button"
+            onClick={togglePrivacyMode}
+            title={privacyMode ? 'Tampilkan nominal saldo portofolio' : 'Sembunyikan nominal saldo (Mode Privasi)'}
+            aria-pressed={privacyMode}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition ${
+              privacyMode
+                ? 'border-[#F0B90B]/60 bg-[#F0B90B]/15 text-[#F0B90B]'
+                : 'border-[#2B3139] bg-[#161A1E] text-[#EAECEF] hover:border-[#F0B90B]/50 hover:text-[#F0B90B]'
+            }`}
+          >
+            {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            <span>{privacyMode ? 'Privasi Aktif' : 'Sembunyikan Saldo'}</span>
+          </button>
+
+          <button
+            id="btn-reset-portfolio"
+            type="button"
+            onClick={() => {
+              setResetStartUsdt('0');
+              setResetModalOpen(true);
+            }}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#F6465D]/40 bg-[#F6465D]/10 px-3.5 text-xs font-semibold text-[#F6465D] transition hover:bg-[#F6465D] hover:text-white"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset Portofolio</span>
+          </button>
+        </div>
       </div>
 
       <SimpleGuideBanner tab="portfolio" />
@@ -314,10 +341,10 @@ export function PortfolioPage() {
         <div className="cp-card p-4">
           <span className="text-xs text-[#848E9C]">Total Nilai Portofolio</span>
           <p className="font-mono tabular-nums mt-1.5 text-xl font-bold text-[#EAECEF]">
-            {formatUsd(metrics.totalPortfolioUsdt)}
+            {maskUsd(metrics.totalPortfolioUsdt)}
           </p>
           <span className="font-mono tabular-nums text-[11px] text-[#5E6673]">
-            Coin {formatUsd(metrics.coinValueUsdt)} + Kas
+            Coin {maskUsd(metrics.coinValueUsdt)} + Kas
           </span>
         </div>
 
@@ -329,7 +356,7 @@ export function PortfolioPage() {
             </span>
           </div>
           <p className="font-mono tabular-nums mt-1.5 text-xl font-bold text-[#F0B90B]">
-            {formatUsd(usdtBalance)}
+            {maskUsd(usdtBalance)}
           </p>
           <span className="text-[11px] text-[#5E6673]">Dry Powder Exchange</span>
         </div>
@@ -341,7 +368,7 @@ export function PortfolioPage() {
               metrics.unrealizedPnl >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
             }`}
           >
-            {formatUsd(metrics.unrealizedPnl, true)}
+            {maskUsd(metrics.unrealizedPnl, true)}
           </p>
           <span
             className={`font-mono tabular-nums text-[11px] font-semibold ${
@@ -379,7 +406,7 @@ export function PortfolioPage() {
               metrics.realizedTp >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
             }`}
           >
-            {formatUsd(metrics.realizedTp, true)}
+            {maskUsd(metrics.realizedTp, true)}
           </p>
           <span className="text-[11px] text-[#5E6673]">Profit Terealisasi</span>
         </div>
@@ -396,10 +423,10 @@ export function PortfolioPage() {
               </h2>
             </div>
             <span className="font-mono tabular-nums text-xs font-bold text-[#EAECEF]">
-              {formatUsd(metrics.totalPortfolioUsdt)}
+              {maskUsd(metrics.totalPortfolioUsdt)}
             </span>
           </div>
-          <PortfolioPerfChart snapshots={snapshots} />
+          <PortfolioPerfChart snapshots={snapshots} privacyMode={privacyMode} />
         </div>
 
         <div className="cp-card flex flex-col justify-between p-4 xl:col-span-5">
@@ -417,6 +444,7 @@ export function PortfolioPage() {
             <AllocationDonutChart
               items={metrics.allocationItems}
               totalUsd={metrics.totalPortfolioUsdt}
+              privacyMode={privacyMode}
             />
           </div>
         </div>
@@ -428,6 +456,7 @@ export function PortfolioPage() {
         coinsMap={coinsMap}
         totalPortfolioUsdt={metrics.totalPortfolioUsdt}
         activityLogs={activityLogs}
+        privacyMode={privacyMode}
       />
 
       {/* Manajemen Kas USDT + Form Pembelian / DCA */}
@@ -637,20 +666,20 @@ export function PortfolioPage() {
                         <span className="text-xs text-[#848E9C]">{item.name}</span>
                       </div>
                       <p className="font-mono tabular-nums mt-0.5 text-xs text-[#848E9C]">
-                        {formatQty(item.quantity)} {item.baseAsset} · Avg {formatPrice(item.avgBuyPrice)}
+                        {maskQty(item.quantity)} {item.baseAsset} · Avg {formatPrice(item.avgBuyPrice)}
                       </p>
                     </div>
 
                     <div className="text-right">
                       <p className="font-mono tabular-nums text-base font-bold text-[#EAECEF]">
-                        {formatUsd(item.currentValue)}
+                        {maskUsd(item.currentValue)}
                       </p>
                       <p
                         className={`font-mono tabular-nums text-xs font-semibold ${
                           pos ? 'text-[#00C087]' : 'text-[#F6465D]'
                         }`}
                       >
-                        {formatUsd(item.unrealizedPnl, true)} ({formatPercent(item.roiPct)})
+                        {maskUsd(item.unrealizedPnl, true)} ({formatPercent(item.roiPct)})
                       </p>
                     </div>
                   </div>
@@ -776,14 +805,14 @@ export function PortfolioPage() {
                   </div>
 
                   <div className="font-mono tabular-nums text-right">
-                    <p className="font-semibold text-[#EAECEF]">{formatUsd(log.amountUsdt)}</p>
+                    <p className="font-semibold text-[#EAECEF]">{maskUsd(log.amountUsdt)}</p>
                     {log.pnlUsdt !== undefined && (
                       <p
                         className={`text-[11px] font-bold ${
                           log.pnlUsdt >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
                         }`}
                       >
-                        PnL {formatUsd(log.pnlUsdt, true)}
+                        PnL {maskUsd(log.pnlUsdt, true)}
                       </p>
                     )}
                   </div>

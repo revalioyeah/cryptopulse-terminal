@@ -219,7 +219,12 @@ export function AnalysisPage() {
           />
         </div>
         <div className="min-w-0 space-y-4 xl:col-span-4">
-          <TechnicalSummaryCard summary={summary} />
+          <TechnicalSummaryCard
+            summary={summary}
+            candles={candles}
+            mtfItems={mtfItems}
+            baseAsset={coin.baseAsset}
+          />
           {derivativesQuery.data && <DerivativesSnapshotCard data={derivativesQuery.data} />}
         </div>
       </div>

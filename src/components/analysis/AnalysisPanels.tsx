@@ -1,14 +1,33 @@
-import { useEffect, useState } from 'react';
-import { Activity, Crosshair, Layers, Zap } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, Compass, Crosshair, Layers, Zap } from 'lucide-react';
 import type {
+  Candle,
   DerivativesSnapshot,
   LiquidationCluster,
   MtfTrendItem,
   TechnicalSummary,
 } from '../../types';
+import {
+  calculateADX,
+  calculateCandleVolumeRatio,
+  calculateRSI,
+  detectMarketStructure,
+  detectPoiZones,
+  detectRsiDivergence,
+} from '../../services/indicators';
 import { formatCompactUsd, formatCountdown, formatPercent, formatPrice } from '../../utils/format';
 
-export function TechnicalSummaryCard({ summary }: { summary: TechnicalSummary }) {
+export function TechnicalSummaryCard({
+  summary,
+  candles,
+  mtfItems,
+  baseAsset,
+}: {
+  summary: TechnicalSummary;
+  candles?: Candle[];
+  mtfItems?: MtfTrendItem[];
+  baseAsset?: string;
+}) {
   const biasStyles = {
     'Strong Buy': 'bg-[#00C087]/20 text-[#00C087] border-[#00C087]/40',
     Buy: 'bg-[#00C087]/12 text-[#00C087] border-[#00C087]/30',
@@ -18,6 +37,100 @@ export function TechnicalSummaryCard({ summary }: { summary: TechnicalSummary })
   }[summary.bias];
 
   const gaugePct = Math.round(((summary.score + 100) / 200) * 100);
+
+  const deepInsight = useMemo(() => {
+    if (!candles || candles.length < 32) return null;
+    const closed = candles.slice(0, -1);
+    const livePrice = candles[candles.length - 1]?.close ?? 0;
+    if (closed.length < 30 || livePrice <= 0) return null;
+
+    const structure = detectMarketStructure(closed);
+    const adxRes = calculateADX(closed, 14);
+    const volRatio = calculateCandleVolumeRatio(closed, 20);
+    const rsiSeries = calculateRSI(closed, 14);
+    const divergence = detectRsiDivergence(closed, rsiSeries);
+    const poi = detectPoiZones(closed, livePrice);
+    const atrPct = (summary.atr14 / livePrice) * 100;
+
+    const bullMtf = (mtfItems ?? []).filter((m) => m.trend === 'Bullish').length;
+    const bearMtf = (mtfItems ?? []).filter((m) => m.trend === 'Bearish').length;
+
+    const structureLabel =
+      structure.structure === 'UPTREND_HH_HL'
+        ? structure.bosBullish
+          ? 'Uptrend HH/HL + BOS ↑'
+          : 'Uptrend HH/HL'
+        : structure.structure === 'DOWNTREND_LH_LL'
+          ? structure.bosBearish
+            ? 'Downtrend LH/LL + BOS ↓'
+            : 'Downtrend LH/LL'
+          : structure.structure === 'SQUEEZE'
+            ? 'Squeeze (Siap Breakout)'
+            : 'Sideways / Range';
+
+    const structureTone =
+      structure.structure === 'UPTREND_HH_HL'
+        ? 'text-[#00C087] bg-[#00C087]/10 border-[#00C087]/30'
+        : structure.structure === 'DOWNTREND_LH_LL'
+          ? 'text-[#F6465D] bg-[#F6465D]/10 border-[#F6465D]/30'
+          : 'text-[#F0B90B] bg-[#F0B90B]/10 border-[#F0B90B]/30';
+
+    const adxLabel =
+      adxRes.adx >= 25
+        ? `Tren Kuat (${adxRes.adx})`
+        : adxRes.adx >= 18
+          ? `Tren Sedang (${adxRes.adx})`
+          : `Sideways (${adxRes.adx})`;
+
+    const adxTone =
+      adxRes.adx >= 25
+        ? 'text-[#00C087]'
+        : adxRes.adx >= 18
+          ? 'text-[#F0B90B]'
+          : 'text-[#848E9C]';
+
+    const volTone =
+      volRatio >= 1.4 ? 'text-[#00C087]' : volRatio >= 0.8 ? 'text-[#EAECEF]' : 'text-[#848E9C]';
+
+    const assetLabel = baseAsset ?? 'koin ini';
+    let verdictTone: 'bull' | 'bear' | 'warn' = 'warn';
+    let verdictTitle = 'Tunggu Konfirmasi — Jangan Kejar Harga';
+    let verdictBody = `Struktur ${assetLabel} masih sideways/transisi (ADX ${adxRes.adx}). Hindari FOMO breakout; tunggu harga menyentuh Support ${formatPrice(summary.supports[0] ?? livePrice)} atau Resistance ${formatPrice(summary.resistances[0] ?? livePrice)}.`;
+
+    if (adxRes.adx < 18 && !structure.bosBullish && !structure.bosBearish) {
+      verdictTone = 'warn';
+      verdictTitle = 'Market Sideways / Choppy — Wait & See';
+      verdictBody = `ADX ${adxRes.adx} (<18) menandakan tren belum kuat. Risiko false breakout tinggi; lebih aman tunggu penembusan tegas atau pantulan di area Demand ${formatPrice(poi.bestLongPoi.entryPrice)}.`;
+    } else if (summary.score >= 22 && (bullMtf >= 3 || structure.structure === 'UPTREND_HH_HL')) {
+      verdictTone = 'bull';
+      verdictTitle =
+        divergence === 'BEARISH'
+          ? 'Bias Bullish (Waspada Bearish Div — Tunggu Pullback)'
+          : 'Arahan: Fokus Cari LONG / Akumulasi saat Pullback';
+      verdictBody = `Struktur naik searah momentum (ADX ${adxRes.adx}). Hindari beli di pucuk; pasang antrean Limit di Demand POI ${formatPrice(poi.bestLongPoi.entryPrice)} (${poi.bestLongPoi.label}), invalidasi di bawah ${formatPrice(poi.bestLongPoi.invalidationPrice)}.`;
+    } else if (summary.score <= -22 && (bearMtf >= 3 || structure.structure === 'DOWNTREND_LH_LL')) {
+      verdictTone = 'bear';
+      verdictTitle =
+        divergence === 'BULLISH'
+          ? 'Bias Bearish (Waspada Bullish Div — Jangan FOMO Short)'
+          : 'Arahan: Fokus Cari SHORT saat Pantulan (Retest)';
+      verdictBody = `Tekanan jual dominan (ADX ${adxRes.adx}). Tunggu harga retest ke Supply POI ${formatPrice(poi.bestShortPoi.entryPrice)} (${poi.bestShortPoi.label}) untuk R:R lebih sehat, invalidasi di atas ${formatPrice(poi.bestShortPoi.invalidationPrice)}.`;
+    }
+
+    return {
+      structureLabel,
+      structureTone,
+      adxLabel,
+      adxTone,
+      atrPct,
+      volRatio,
+      volTone,
+      divergence,
+      verdictTone,
+      verdictTitle,
+      verdictBody,
+    };
+  }, [candles, mtfItems, summary.atr14, summary.score, summary.supports, summary.resistances, baseAsset]);
 
   return (
     <div className="cp-card p-4">
@@ -47,6 +160,75 @@ export function TechnicalSummaryCard({ summary }: { summary: TechnicalSummary })
           />
         </div>
       </div>
+
+      {/* Kualitas Tren & Arahan Eksekusi */}
+      {deepInsight && (
+        <div className="mt-4 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${deepInsight.structureTone}`}>
+              {deepInsight.structureLabel}
+            </span>
+            {deepInsight.divergence !== 'NONE' && (
+              <span
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                  deepInsight.divergence === 'BULLISH'
+                    ? 'border-[#00C087]/35 bg-[#00C087]/15 text-[#00C087]'
+                    : 'border-[#F6465D]/35 bg-[#F6465D]/15 text-[#F6465D]'
+                }`}
+              >
+                {deepInsight.divergence === 'BULLISH' ? 'RSI Bullish Div ↑' : 'RSI Bearish Div ↓'}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
+              <span className="block text-[10px] text-[#848E9C]">ADX 14</span>
+              <span className={`font-mono tabular-nums text-[11px] font-bold ${deepInsight.adxTone}`}>
+                {deepInsight.adxLabel}
+              </span>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
+              <span className="block text-[10px] text-[#848E9C]">Volatilitas ATR</span>
+              <span className="font-mono tabular-nums text-[11px] font-bold text-[#EAECEF]">
+                {deepInsight.atrPct.toFixed(2)}%
+              </span>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
+              <span className="block text-[10px] text-[#848E9C]">Vol Ratio</span>
+              <span className={`font-mono tabular-nums text-[11px] font-bold ${deepInsight.volTone}`}>
+                {deepInsight.volRatio.toFixed(2)}x
+              </span>
+            </div>
+          </div>
+
+          <div
+            className={`rounded-xl border p-2.5 text-xs ${
+              deepInsight.verdictTone === 'bull'
+                ? 'border-[#00C087]/35 bg-[#00C087]/8'
+                : deepInsight.verdictTone === 'bear'
+                  ? 'border-[#F6465D]/35 bg-[#F6465D]/8'
+                  : 'border-[#F0B90B]/35 bg-[#F0B90B]/8'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 font-bold text-[#EAECEF]">
+              <Compass
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  deepInsight.verdictTone === 'bull'
+                    ? 'text-[#00C087]'
+                    : deepInsight.verdictTone === 'bear'
+                      ? 'text-[#F6465D]'
+                      : 'text-[#F0B90B]'
+                }`}
+              />
+              <span>{deepInsight.verdictTitle}</span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
+              {deepInsight.verdictBody}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Patterns */}
       <div className="mt-4">

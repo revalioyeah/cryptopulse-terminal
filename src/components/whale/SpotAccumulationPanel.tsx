@@ -68,7 +68,7 @@ export function SpotAccumulationPanel() {
     staleTime: 60_000,
   });
 
-  const allEvents = feedQuery.data ?? [];
+  const allEvents = useMemo(() => feedQuery.data ?? [], [feedQuery.data]);
 
   const filteredEvents = useMemo(() => {
     return allEvents.filter((ev) => {

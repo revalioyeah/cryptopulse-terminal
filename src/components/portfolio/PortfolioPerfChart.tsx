@@ -2,7 +2,13 @@ import { useEffect, useRef } from 'react';
 import { AreaSeries, ColorType, createChart, type UTCTimestamp } from 'lightweight-charts';
 import type { PortfolioSnapshot } from '../../types';
 
-export function PortfolioPerfChart({ snapshots }: { snapshots: PortfolioSnapshot[] }) {
+export function PortfolioPerfChart({
+  snapshots,
+  privacyMode = false,
+}: {
+  snapshots: PortfolioSnapshot[];
+  privacyMode?: boolean;
+}) {
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -33,7 +39,10 @@ export function PortfolioPerfChart({ snapshots }: { snapshots: PortfolioSnapshot
         vertLines: { color: '#1E2329' },
         horzLines: { color: '#1E2329' },
       },
-      rightPriceScale: { borderColor: '#2B3139' },
+      rightPriceScale: { borderColor: '#2B3139', visible: !privacyMode },
+      crosshair: {
+        horzLine: { visible: !privacyMode, labelVisible: !privacyMode },
+      },
       timeScale: { borderColor: '#2B3139', timeVisible: true, secondsVisible: false },
     });
 
@@ -42,6 +51,8 @@ export function PortfolioPerfChart({ snapshots }: { snapshots: PortfolioSnapshot
       topColor: positive ? 'rgba(0, 192, 135, 0.25)' : 'rgba(246, 70, 93, 0.25)',
       bottomColor: 'rgba(11, 14, 17, 0)',
       lineWidth: 2,
+      priceLineVisible: !privacyMode,
+      lastValueVisible: !privacyMode,
     });
 
     series.setData(
@@ -62,7 +73,7 @@ export function PortfolioPerfChart({ snapshots }: { snapshots: PortfolioSnapshot
       ro.disconnect();
       chart.remove();
     };
-  }, [snapshots]);
+  }, [snapshots, privacyMode]);
 
   if (snapshots.length === 0) {
     return (

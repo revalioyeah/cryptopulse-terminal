@@ -11,10 +11,16 @@ export interface AllocationSegment {
 interface AllocationDonutChartProps {
   items: AllocationSegment[];
   totalUsd: number;
+  privacyMode?: boolean;
 }
 
-export function AllocationDonutChart({ items, totalUsd }: AllocationDonutChartProps) {
+export function AllocationDonutChart({
+  items,
+  totalUsd,
+  privacyMode = false,
+}: AllocationDonutChartProps) {
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
+  const maskUsd = (val: number) => (privacyMode ? '••••••' : formatUsd(val));
 
   const visibleItems = items.filter((seg) => seg.valueUsd > 0 && seg.percent > 0);
   const activeSeg = visibleItems.find((seg) => seg.label === activeLabel) ?? null;
@@ -112,14 +118,14 @@ export function AllocationDonutChart({ items, totalUsd }: AllocationDonutChartPr
                   {activeSeg.percent.toFixed(1)}%
                 </span>
                 <span className="font-mono tabular-nums text-[11px] text-[#EAECEF]">
-                  {formatUsd(activeSeg.valueUsd)}
+                  {maskUsd(activeSeg.valueUsd)}
                 </span>
               </>
             ) : (
               <>
                 <span className="text-[11px] font-medium text-[#848E9C]">Total Porto</span>
                 <span className="font-mono tabular-nums mt-0.5 text-sm font-bold text-[#EAECEF]">
-                  {formatUsd(totalUsd)}
+                  {maskUsd(totalUsd)}
                 </span>
                 <span className="font-mono tabular-nums mt-0.5 text-[10px] text-[#5E6673]">
                   {visibleItems.length} komponen
@@ -161,7 +167,7 @@ export function AllocationDonutChart({ items, totalUsd }: AllocationDonutChartPr
                     <span className="truncate font-semibold text-[#EAECEF]">{seg.label}</span>
                   </div>
                   <div className="font-mono tabular-nums flex shrink-0 items-center gap-2.5">
-                    <span className="text-[#848E9C]">{formatUsd(seg.valueUsd)}</span>
+                    <span className="text-[#848E9C]">{maskUsd(seg.valueUsd)}</span>
                     <span className="w-12 text-right font-bold text-[#EAECEF]">
                       {seg.percent.toFixed(1)}%
                     </span>

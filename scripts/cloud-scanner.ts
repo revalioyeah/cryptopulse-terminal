@@ -241,16 +241,24 @@ export async function main(): Promise<void> {
     console.log('[Gist] Tidak terhubung (mode standalone menggunakan GitHub Secrets).');
   }
 
-  // Resolve Telegram credentials (Secrets take priority, fallback to Private Gist config)
+  // Resolve Telegram credentials (automatically skip invalid bot self-ID and fallback to verified Private Gist chatId!)
   const botToken =
     process.env.TELEGRAM_BOT_TOKEN?.trim() ||
     cloudGist?.state.settings.telegramConfig?.botToken?.trim() ||
     '';
-  const chatId =
-    process.env.TELEGRAM_CHAT_ID?.trim() ||
-    cloudGist?.state.settings.telegramConfig?.chatId?.trim() ||
-    '';
-  const telegramReady = Boolean(botToken && chatId);
+  const botSelfId = botToken.split(':')[0]?.trim() || '';
+  const envChatId = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+  const gistChatId = cloudGist?.state.settings.telegramConfig?.chatId?.trim() || '';
+  const envChatValid = Boolean(envChatId && envChatId !== botSelfId && !/^@.+bot$/i.test(envChatId));
+  const gistChatValid = Boolean(gistChatId && gistChatId !== botSelfId && !/^@.+bot$/i.test(gistChatId));
+  const chatId = envChatValid ? envChatId : gistChatValid ? gistChatId : envChatId || gistChatId;
+  const telegramReady = Boolean(botToken && chatId && chatId !== botSelfId);
+
+  if (!envChatValid && gistChatValid) {
+    console.log(
+      '[Telegram] Secret TELEGRAM_CHAT_ID terdeteksi berisi ID Bot sendiri — otomatis memakai Chat ID valid dari Private Gist!',
+    );
+  }
 
   if (!telegramReady && !dryRun) {
     console.warn(

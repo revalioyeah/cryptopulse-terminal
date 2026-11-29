@@ -18,6 +18,7 @@ interface PnlCalendarAndRiskCardProps {
   coinsMap: Record<string, Coin>;
   totalPortfolioUsdt: number;
   activityLogs: ActivityLog[];
+  privacyMode?: boolean;
 }
 
 const MONTH_NAMES_ID = [
@@ -50,10 +51,13 @@ export function PnlCalendarAndRiskCard({
   coinsMap,
   totalPortfolioUsdt,
   activityLogs,
+  privacyMode = false,
 }: PnlCalendarAndRiskCardProps) {
   const futuresSetups = useTradingStore((s) => s.futuresSetups);
   const spotSetups = useTradingStore((s) => s.spotSetups);
   const pushToast = useAppStore((s) => s.pushToast);
+  const maskUsd = (val: number, signed = false) =>
+    privacyMode ? '••••••' : formatUsd(val, signed);
 
   const now = new Date();
   const [viewYear, setViewYear] = useState<number>(now.getFullYear());
@@ -195,7 +199,7 @@ export function PnlCalendarAndRiskCard({
       warnings.push({
         level: 'danger',
         title: `Total Risiko Futures Aktif Tinggi (${activeRiskPct.toFixed(1)}% dari Ekuitas)`,
-        detail: `${activeFutures.length} setup Futures aktif menanggung total risiko ${formatUsd(activeFuturesRiskUsdt)} (notional ${formatUsd(activeFuturesNotionalUsdt)}). Batas sehat pro adalah ≤ 3–5% total risiko terbuka bersamaan.`,
+        detail: `${activeFutures.length} setup Futures aktif menanggung total risiko ${privacyMode ? '••••••' : formatUsd(activeFuturesRiskUsdt)} (notional ${privacyMode ? '••••••' : formatUsd(activeFuturesNotionalUsdt)}). Batas sehat pro adalah ≤ 3–5% total risiko terbuka bersamaan.`,
       });
     }
 
@@ -206,7 +210,7 @@ export function PnlCalendarAndRiskCard({
       activeRiskPct,
       warnings,
     };
-  }, [holdings, coinsMap, futuresSetups, totalPortfolioUsdt]);
+  }, [holdings, coinsMap, futuresSetups, totalPortfolioUsdt, privacyMode]);
 
   const handlePrevMonth = () => {
     if (viewMonth === 0) {
@@ -286,7 +290,7 @@ export function PnlCalendarAndRiskCard({
                 calendarData.monthNetPnl >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
               }`}
             >
-              {formatUsd(calendarData.monthNetPnl, true)}
+              {maskUsd(calendarData.monthNetPnl, true)}
             </p>
           </div>
           <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
@@ -300,7 +304,7 @@ export function PnlCalendarAndRiskCard({
             <span className="text-[10px] text-[#848E9C]">Hari Terbaik</span>
             <p className="font-mono tabular-nums mt-0.5 text-xs font-bold text-[#00C087]">
               {calendarData.bestDay && calendarData.bestDay.pnl > 0
-                ? `Tgl ${calendarData.bestDay.day}: ${formatUsd(calendarData.bestDay.pnl, true)}`
+                ? `Tgl ${calendarData.bestDay.day}: ${maskUsd(calendarData.bestDay.pnl, true)}`
                 : '—'}
             </p>
           </div>
@@ -308,7 +312,7 @@ export function PnlCalendarAndRiskCard({
             <span className="text-[10px] text-[#848E9C]">Hari Terberat</span>
             <p className="font-mono tabular-nums mt-0.5 text-xs font-bold text-[#F6465D]">
               {calendarData.worstDay && calendarData.worstDay.pnl < 0
-                ? `Tgl ${calendarData.worstDay.day}: ${formatUsd(calendarData.worstDay.pnl, true)}`
+                ? `Tgl ${calendarData.worstDay.day}: ${maskUsd(calendarData.worstDay.pnl, true)}`
                 : '—'}
             </p>
           </div>
@@ -339,7 +343,7 @@ export function PnlCalendarAndRiskCard({
                 key={cell.dateKey}
                 title={
                   hasTrades
-                    ? `Tanggal ${cell.day}: ${formatUsd(cell.pnl, true)} (${cell.trades} transaksi)`
+                    ? `Tanggal ${cell.day}: ${privacyMode ? 'Tersembunyi' : formatUsd(cell.pnl, true)} (${cell.trades} transaksi)`
                     : `Tanggal ${cell.day}: Belum ada trade ditutup`
                 }
                 className={`flex h-14 flex-col justify-between rounded-lg border p-1.5 transition ${
@@ -371,10 +375,13 @@ export function PnlCalendarAndRiskCard({
                       isProfit ? 'text-[#00C087]' : isLoss ? 'text-[#F6465D]' : 'text-[#EAECEF]'
                     }`}
                   >
-                    {cell.pnl >= 0 ? '+' : ''}
-                    {Math.abs(cell.pnl) >= 1000
-                      ? `$${(cell.pnl / 1000).toFixed(1)}K`
-                      : `$${cell.pnl.toFixed(0)}`}
+                    {privacyMode
+                      ? '••••'
+                      : `${cell.pnl >= 0 ? '+' : ''}${
+                          Math.abs(cell.pnl) >= 1000
+                            ? `$${(cell.pnl / 1000).toFixed(1)}K`
+                            : `$${cell.pnl.toFixed(0)}`
+                        }`}
                   </p>
                 ) : (
                   <span className="text-[9px] text-[#2B3139]">—</span>
@@ -459,7 +466,7 @@ export function PnlCalendarAndRiskCard({
                       : 'text-[#00C087]'
                 }`}
               >
-                {formatUsd(riskAnalysis.activeFuturesRiskUsdt)} (
+                {maskUsd(riskAnalysis.activeFuturesRiskUsdt)} (
                 {riskAnalysis.activeRiskPct.toFixed(1)}%)
               </span>
             </div>
@@ -483,7 +490,7 @@ export function PnlCalendarAndRiskCard({
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-medium text-[#EAECEF]">{s.sector}</span>
                       <span className="font-mono tabular-nums text-[#848E9C]">
-                        {formatUsd(s.usd)} ({s.pct.toFixed(0)}%)
+                        {maskUsd(s.usd)} ({s.pct.toFixed(0)}%)
                       </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1E2329]">
