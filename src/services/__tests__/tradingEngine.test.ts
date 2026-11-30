@@ -501,4 +501,59 @@ describe('Whale Setup Guard (OPEN / CLOSE / FLIP / TRIM on User Active Setups)',
   });
 });
 
+describe('Upgraded Futures Anti-Wick & Spot Regime Protection Strategies', () => {
+  it('enforces asset-aware anti-wick SL floors, TP1 >= 1.48R, and safe leverage caps', async () => {
+    const { buildSmartFuturesLevels } = await import('../setupAdvisor');
+    const candles = buildSyntheticCandles(220);
+    const livePrice = candles[candles.length - 1].close;
+
+    const altLong = buildSmartFuturesLevels(candles, livePrice, 'LONG', 1.85, 'POI_LIMIT', undefined, 'SOLUSDT');
+    const altSlPct = (Math.abs(altLong.avgEntry - altLong.stopLoss) / altLong.avgEntry) * 100;
+    const altRr1 = Math.abs(altLong.tp1 - altLong.avgEntry) / Math.abs(altLong.avgEntry - altLong.stopLoss);
+
+    expect(altSlPct).toBeGreaterThanOrEqual(1.89);
+    expect(altRr1).toBeGreaterThanOrEqual(1.48);
+    expect(altLong.recommendedLeverage).toBeLessThanOrEqual(7);
+
+    const btcShort = buildSmartFuturesLevels(candles, livePrice, 'SHORT', 1.85, 'POI_LIMIT', undefined, 'BTCUSDT');
+    const btcSlPct = (Math.abs(btcShort.avgEntry - btcShort.stopLoss) / btcShort.avgEntry) * 100;
+    expect(btcSlPct).toBeGreaterThanOrEqual(1.39);
+    expect(btcShort.recommendedLeverage).toBeLessThanOrEqual(10);
+  });
+
+  it('detects Spot downtrend/overextended regimes and widens DCA protection layers with max invalidation loss', async () => {
+    const { evaluateSpotEntryRegime } = await import('../spotScoring');
+    // Build clear falling-knife downtrend candles
+    const downCandles: Candle[] = [];
+    let p = 100;
+    for (let i = 0; i < 120; i += 1) {
+      const open = p;
+      const close = Math.max(10, p * 0.988);
+      downCandles.push({
+        time: 1_700_000_000 + i * 86400,
+        open,
+        high: open * 1.005,
+        low: close * 0.992,
+        close,
+        volume: 1500,
+      });
+      p = close;
+    }
+
+    const regime = evaluateSpotEntryRegime(p, downCandles, downCandles, downCandles);
+    expect(regime.regime).toBe('MODE_BERTAHAN');
+    expect(regime.budgetMultiplier).toBeLessThan(1);
+
+    const safePlan = generateSpotDcaPlan(p, 500, [], [], [20, 30, 50], {
+      regime: regime.regime,
+    });
+    const normalPlan = generateSpotDcaPlan(p, 500, [], [], [20, 30, 50]);
+    // Defensive mode must wait deeper for Layer 1 than normal mode
+    expect(safePlan.layers[0].price).toBeLessThan(normalPlan.layers[0].price);
+    expect(safePlan.maxInvalidationLossUsdt).toBeGreaterThan(0);
+    expect(safePlan.maxInvalidationLossPct).toBeGreaterThan(0);
+  });
+});
+
+
 

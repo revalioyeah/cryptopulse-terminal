@@ -1,6 +1,12 @@
 import type { Candle, Coin, CoinTokenomicsRecord, DcaLayer, SpotQualityScore } from '../types';
 import { getMacroAndUnlockEvents } from './adapters/calendarAdapter';
-import { buildTechnicalSummary, detectMarketStructure, evaluateSingleTimeframeTrend } from './indicators';
+import {
+  buildTechnicalSummary,
+  calculateATR,
+  detectMarketStructure,
+  detectPoiZones,
+  evaluateSingleTimeframeTrend,
+} from './indicators';
 
 export type SpotDcaProfileId = 'CONSERVATIVE' | 'BALANCED' | 'BREAKOUT';
 
@@ -200,11 +206,164 @@ export function evaluateSpotQuality(
   };
 }
 
+export type SpotEntryRegimeId =
+  | 'AKUMULASI_IDEAL'
+  | 'TUNGGU_KOREKSI'
+  | 'MODE_BERTAHAN'
+  | 'SIDEWAYS_RANGE';
+
+export interface SpotEntryRegimeAssessment {
+  regime: SpotEntryRegimeId;
+  badgeLabel: string;
+  headline: string;
+  recommendedProfile: SpotDcaProfileId;
+  budgetMultiplier: number;
+  demandPoiPrice: number;
+  demandPoiLabel: string;
+  trend1d: 'Bullish' | 'Bearish' | 'Sideways';
+  trend4h: 'Bullish' | 'Bearish' | 'Sideways';
+  btcTrend1d: 'Bullish' | 'Bearish' | 'Sideways';
+  rsi1d: number;
+  distFromEma20Atr: number;
+  actionSteps: string[];
+}
+
+/**
+ * Regime-Aware Spot Strategy Gate:
+ * Mencegah beli di pucuk (overextended) maupun tangkap pisau jatuh (1D+4H downtrend),
+ * serta mengunci zona antrean DCA pada Demand POI & Support 1D yang terukur.
+ */
+export function evaluateSpotEntryRegime(
+  livePrice: number,
+  candles1d: Candle[],
+  candles4h: Candle[] = [],
+  btc1dCandles: Candle[] = [],
+): SpotEntryRegimeAssessment {
+  const safePrice = Math.max(livePrice, 1e-8);
+  const closed1d = candles1d.length > 35 ? candles1d.slice(0, -1) : candles1d;
+  const closed4h = candles4h.length > 35 ? candles4h.slice(0, -1) : candles4h;
+  const closedBtc1d = btc1dCandles.length > 35 ? btc1dCandles.slice(0, -1) : btc1dCandles;
+
+  const summary1d = buildTechnicalSummary(closed1d);
+  const trend1d = evaluateSingleTimeframeTrend(closed1d, '1d').trend;
+  const trend4h = closed4h.length > 25 ? evaluateSingleTimeframeTrend(closed4h, '4h').trend : trend1d;
+  const btcTrend1d =
+    closedBtc1d.length > 25 ? evaluateSingleTimeframeTrend(closedBtc1d, '1d').trend : 'Sideways';
+
+  const atr1dArr = calculateATR(closed1d, 14);
+  const atr1d = atr1dArr[atr1dArr.length - 1]?.value ?? safePrice * 0.04;
+  const distFromEma20Atr = Number(
+    ((safePrice - summary1d.ema20) / Math.max(atr1d, 1e-9)).toFixed(2),
+  );
+  const poi1d = detectPoiZones(closed1d, safePrice);
+  const demandPoiPrice = poi1d.bestLongPoi.entryPrice;
+  const demandPoiLabel = poi1d.bestLongPoi.label;
+  const rsi1d = Number(summary1d.rsi14.toFixed(1));
+
+  // 1) Overextended / Parabolic Top Gate -> Prevent buying the top!
+  if (rsi1d >= 69 || distFromEma20Atr >= 1.85) {
+    return {
+      regime: 'TUNGGU_KOREKSI',
+      badgeLabel: 'TUNGGU KOREKSI · JANGAN FOMO',
+      headline: `Harga terlalu jauh di atas EMA20 1D (RSI ${rsi1d} · +${distFromEma20Atr}× ATR) — antre Limit di bawah, jangan beli Market.`,
+      recommendedProfile: 'CONSERVATIVE',
+      budgetMultiplier: 0.85,
+      demandPoiPrice,
+      demandPoiLabel,
+      trend1d,
+      trend4h,
+      btcTrend1d,
+      rsi1d,
+      distFromEma20Atr,
+      actionSteps: [
+        `Tahan pembelian Market; pasang Layer 1 lebih dalam di area ${demandPoiLabel} (sekitar -4% s/d -6%).`,
+        'Gunakan profil Konservatif (20/30/50) agar porsi terbesar terisi saat pullback sehat.',
+        'Amankan 30% di TP1 lalu tarik 100% modal awal di TP2 supaya sisa koin jadi Moonbag gratis.',
+      ],
+    };
+  }
+
+  // 2) Falling Knife Gate -> 1D & 4H both Bearish (or BTC 1D Bearish + coin 1D Bearish)
+  if (
+    (trend1d === 'Bearish' && trend4h === 'Bearish') ||
+    (trend1d === 'Bearish' && btcTrend1d === 'Bearish')
+  ) {
+    return {
+      regime: 'MODE_BERTAHAN',
+      badgeLabel: 'MODE BERTAHAN · HINDARI PISAU JATUH',
+      headline: `Tren 1D (${trend1d}) & 4H (${trend4h}) masih turun — pangkas budget 40% & antre hanya di Support dalam.`,
+      recommendedProfile: 'CONSERVATIVE',
+      budgetMultiplier: 0.6,
+      demandPoiPrice,
+      demandPoiLabel,
+      trend1d,
+      trend4h,
+      btcTrend1d,
+      rsi1d,
+      distFromEma20Atr,
+      actionSteps: [
+        'Jangan masuk sekaligus; lebarkan antrean 3-Layer lebih dalam (-5% / -12% / -20%) dengan bobot 20/30/50.',
+        'Tunggu candle 4H tutup kembali di atas EMA20 sebelum menambah porsi penuh.',
+        'Wajib patuhi Batas Invalidasi 1D Close agar tidak nyangkut terlalu dalam.',
+      ],
+    };
+  }
+
+  // 3) Ideal Accumulation Gate -> 1D Bullish pullback OR early 4H reversal with healthy RSI
+  if (
+    (trend1d === 'Bullish' && rsi1d >= 36 && rsi1d <= 65) ||
+    (trend4h === 'Bullish' && rsi1d >= 35 && rsi1d <= 62 && btcTrend1d !== 'Bearish')
+  ) {
+    return {
+      regime: 'AKUMULASI_IDEAL',
+      badgeLabel: 'ZONA AKUMULASI IDEAL',
+      headline: `Struktur ${trend1d === 'Bullish' ? 'Uptrend 1D sehat' : 'Reversal awal 4H'} (RSI ${rsi1d}) — cocok cicil 3-Layer DCA di Demand POI.`,
+      recommendedProfile: trend1d === 'Bullish' && trend4h === 'Bullish' ? 'BALANCED' : 'CONSERVATIVE',
+      budgetMultiplier: 1.0,
+      demandPoiPrice,
+      demandPoiLabel,
+      trend1d,
+      trend4h,
+      btcTrend1d,
+      rsi1d,
+      distFromEma20Atr,
+      actionSteps: [
+        `Mulai cicil Layer 1 di dekat ${demandPoiLabel}, sisakan 65–80% dana di Layer 2 & 3 untuk average terbaik.`,
+        'Ambil profit 30% di TP1, lalu jual porsi balik modal di TP2 supaya sisa koin 100% bebas risiko.',
+        'Pertahankan minimal 20% kas USDT cadangan untuk peluang crash mendadak.',
+      ],
+    };
+  }
+
+  // 4) Sideways / Range-Bound Market
+  return {
+    regime: 'SIDEWAYS_RANGE',
+    badgeLabel: 'SIDEWAYS · BELI DI SUPPORT RANGE',
+    headline: `Market konsolidasi (1D ${trend1d} · 4H ${trend4h} · RSI ${rsi1d}) — beli disiplin di dekat Support bawah saja.`,
+    recommendedProfile: 'CONSERVATIVE',
+    budgetMultiplier: 0.85,
+    demandPoiPrice,
+    demandPoiLabel,
+    trend1d,
+    trend4h,
+    btcTrend1d,
+    rsi1d,
+    distFromEma20Atr,
+    actionSteps: [
+      `Hindari beli di tengah-tengah range; antre Layer 1 di ${demandPoiLabel} & Layer 2–3 di Support 1D.`,
+      'Pakai bobot 20/30/50 dan realisasikan profit parsial lebih cepat di TP1 saat menyentuh Resistance range.',
+      'Hentikan DCA tambahan jika candle 1D jebol tutup di bawah Batas Invalidasi.',
+    ],
+  };
+}
+
 export interface SpotDcaPlan {
   layers: DcaLayer[];
   projectedAvgEntry: number;
   totalEstimatedQty: number;
   invalidationPrice: number;
+  maxInvalidationLossUsdt: number;
+  maxInvalidationLossPct: number;
   tp1: number;
   tp2: number;
   tp3: number;
@@ -220,32 +379,53 @@ export interface SpotDcaPlan {
   moonbagValueAtTp3Usdt: number;
 }
 
+export interface SpotDcaPlanOptions {
+  regime?: SpotEntryRegimeId;
+  demandPoiPrice?: number;
+}
+
 export function generateSpotDcaPlan(
   currentPrice: number,
   budgetUsdt: number,
   supports: number[],
   resistances: number[] = [],
   weights: [number, number, number] = [20, 30, 50],
+  options?: SpotDcaPlanOptions,
 ): SpotDcaPlan {
   const safePrice = Math.max(currentPrice, 1e-8);
   const safeBudget = Math.max(10, budgetUsdt);
+  const regime = options?.regime;
+  const poiPrice = options?.demandPoiPrice;
 
-  // Derive 3 layered support entry prices (Layer 1 near spot/S1, Layer 2 deeper support, Layer 3 deep value)
-  const s1 =
-    supports[0] && supports[0] < safePrice * 0.995 && supports[0] > safePrice * 0.9
+  // Regime-aware fallback discounts so users never catch falling knives or buy parabolic tops
+  const d1 =
+    regime === 'MODE_BERTAHAN' ? 0.945 : regime === 'TUNGGU_KOREKSI' ? 0.955 : 0.975;
+  const d2 =
+    regime === 'MODE_BERTAHAN' ? 0.875 : regime === 'TUNGGU_KOREKSI' ? 0.895 : 0.91;
+  const d3 =
+    regime === 'MODE_BERTAHAN' ? 0.79 : regime === 'TUNGGU_KOREKSI' ? 0.815 : 0.83;
+
+  const maxL1Ratio = regime === 'MODE_BERTAHAN' ? 0.965 : regime === 'TUNGGU_KOREKSI' ? 0.97 : 0.995;
+
+  // Derive 3 layered support entry prices anchored to 1D Demand POI & structural supports
+  let s1 =
+    supports[0] && supports[0] < safePrice * maxL1Ratio && supports[0] > safePrice * 0.88
       ? supports[0]
-      : safePrice * 0.975;
+      : safePrice * d1;
+  if (poiPrice && poiPrice < safePrice * maxL1Ratio && poiPrice > safePrice * 0.88) {
+    s1 = Math.min(s1, poiPrice);
+  }
   const s2 =
-    supports[1] && supports[1] < s1 * 0.97 && supports[1] > safePrice * 0.8
+    supports[1] && supports[1] < s1 * 0.965 && supports[1] > safePrice * 0.76
       ? supports[1]
-      : Math.min(s1 * 0.935, safePrice * 0.91);
+      : Math.min(s1 * 0.935, safePrice * d2);
   const s3 =
-    supports[2] && supports[2] < s2 * 0.96 && supports[2] > safePrice * 0.65
+    supports[2] && supports[2] < s2 * 0.955 && supports[2] > safePrice * 0.62
       ? supports[2]
-      : Math.min(s2 * 0.915, safePrice * 0.83);
+      : Math.min(s2 * 0.91, safePrice * d3);
 
   const specs: Array<{ layer: 1 | 2 | 3; label: string; pct: number; price: number }> = [
-    { layer: 1, label: 'Layer 1 (Entry Awal)', pct: weights[0], price: s1 },
+    { layer: 1, label: 'Layer 1 (Demand / Awal)', pct: weights[0], price: s1 },
     { layer: 2, label: 'Layer 2 (Support Utama)', pct: weights[1], price: s2 },
     { layer: 3, label: 'Layer 3 (Deep Value)', pct: weights[2], price: s3 },
   ];
@@ -301,6 +481,11 @@ export function computeSpotTargetsAndMoonbag(
   const invalidationPrice = Number(
     (Number.isFinite(lowestLayerPrice) ? lowestLayerPrice * 0.92 : projectedAvgEntry * 0.78).toPrecision(6),
   );
+  const valueAtInvalidation = totalEstimatedQty * invalidationPrice;
+  const maxInvalidationLossUsdt = Number(Math.max(0, budgetUsdt - valueAtInvalidation).toFixed(2));
+  const maxInvalidationLossPct = Number(
+    (budgetUsdt > 0 ? (maxInvalidationLossUsdt / budgetUsdt) * 100 : 0).toFixed(1),
+  );
 
   const roiTp1Percent = ((tp1 - projectedAvgEntry) / projectedAvgEntry) * 100;
   const roiTp2Percent = ((tp2 - projectedAvgEntry) / projectedAvgEntry) * 100;
@@ -323,6 +508,8 @@ export function computeSpotTargetsAndMoonbag(
     projectedAvgEntry,
     totalEstimatedQty,
     invalidationPrice,
+    maxInvalidationLossUsdt,
+    maxInvalidationLossPct,
     tp1,
     tp2,
     tp3,

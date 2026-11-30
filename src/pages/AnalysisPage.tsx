@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { Bell, ShieldCheck, Star } from 'lucide-react';
+import { Bell, Layers, ShieldCheck, Star } from 'lucide-react';
 import type { MtfTrendItem, Timeframe } from '../types';
 import { useBinanceKlinesQuery } from '../hooks/useMarketQueries';
 import { fetchBinanceKlines } from '../services/adapters/binanceAdapter';
@@ -9,6 +9,7 @@ import {
   fetchDerivativesSnapshot,
 } from '../services/adapters/derivativesAdapter';
 import { buildTechnicalSummary, evaluateSingleTimeframeTrend } from '../services/indicators';
+import { getHigherTimeframeForSetup } from '../services/setupAdvisor';
 import { useAppStore } from '../store/useAppStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { formatCompactUsd, formatPercent, formatPrice } from '../utils/format';
@@ -41,7 +42,7 @@ export function AnalysisPage() {
   const futuresSetups = useTradingStore((s) => s.futuresSetups);
   const spotSetups = useTradingStore((s) => s.spotSetups);
 
-  const [timeframe, setTimeframe] = useState<Timeframe>('1h');
+  const [timeframe, setTimeframe] = useState<Timeframe>('4h');
   const [detailTab, setDetailTab] = useState<'ORDERBOOK' | 'MTF_LIQ' | 'COMPARE' | 'NEWS'>('ORDERBOOK');
 
   const coin = coinsMap[selectedSymbol] ?? coins[0];
@@ -69,8 +70,18 @@ export function AnalysisPage() {
 
   const isStarred = watchlist.includes(coin.symbol);
 
+  const htfTf = getHigherTimeframeForSetup(timeframe);
   const klinesQuery = useBinanceKlinesQuery(coin.symbol, timeframe, 300, coin.price);
-  const candles = klinesQuery.data?.candles ?? [];
+  const btcHtfQuery = useBinanceKlinesQuery('BTCUSDT', htfTf, 120, btcCoin?.price);
+  const btc1dQuery = useBinanceKlinesQuery('BTCUSDT', '1d', 120, btcCoin?.price);
+  const candles = useMemo(() => klinesQuery.data?.candles ?? [], [klinesQuery.data?.candles]);
+  const btcHtfCandles = useMemo(() => btcHtfQuery.data?.candles ?? [], [btcHtfQuery.data?.candles]);
+  const btc1dCandles = useMemo(() => btc1dQuery.data?.candles ?? [], [btc1dQuery.data?.candles]);
+
+  const btcHtfTrend = useMemo(() => {
+    if (btcHtfCandles.length < 30) return 'Sideways' as const;
+    return evaluateSingleTimeframeTrend(btcHtfCandles.slice(0, -1), htfTf).trend;
+  }, [btcHtfCandles, htfTf]);
 
   const summary = useMemo(() => buildTechnicalSummary(candles), [candles]);
 
@@ -96,6 +107,9 @@ export function AnalysisPage() {
       return evaluateSingleTimeframeTrend(tfCandles, tf);
     });
   }, [mtfQueries]);
+
+  const candles4h = mtfQueries[2]?.data?.candles;
+  const candles1d = mtfQueries[3]?.data?.candles;
 
   const liqClusters = useMemo(
     () => computeLiquidationClusters(coin, derivativesQuery.data?.openInterestUsd),
@@ -165,7 +179,7 @@ export function AnalysisPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={() => {
@@ -193,13 +207,28 @@ export function AnalysisPage() {
             <span>Alert</span>
           </button>
 
+          {coin.hasFutures && (
+            <button
+              type="button"
+              onClick={() => openSetupForCoin(coin.symbol, 'FUTURES')}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#F0B90B] px-2.5 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 active:scale-95 sm:px-3.5"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <span className="truncate">Setup Futures</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => openSetupForCoin(coin.symbol, coin.hasFutures ? 'FUTURES' : 'SPOT')}
-            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#F0B90B] px-2.5 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 active:scale-95 sm:px-3.5"
+            onClick={() => openSetupForCoin(coin.symbol, 'SPOT')}
+            className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition active:scale-95 sm:px-3.5 ${
+              coin.hasFutures
+                ? 'border border-[#38BDF8]/45 bg-[#38BDF8]/12 text-[#38BDF8] hover:bg-[#38BDF8] hover:text-[#0B0E11]'
+                : 'col-span-2 bg-[#F0B90B] text-[#0B0E11] hover:bg-[#F0B90B]/90 sm:col-span-1'
+            }`}
           >
-            <ShieldCheck className="h-4 w-4 shrink-0" />
-            <span className="truncate">{coin.hasFutures ? 'Setup' : 'Spot'}</span>
+            <Layers className="h-4 w-4 shrink-0" />
+            <span className="truncate">Spot DCA</span>
           </button>
         </div>
       </div>
@@ -225,6 +254,16 @@ export function AnalysisPage() {
             candles={candles}
             mtfItems={mtfItems}
             baseAsset={coin.baseAsset}
+            symbol={coin.symbol}
+            timeframe={timeframe}
+            hasFutures={coin.hasFutures}
+            btcHtfTrend={btcHtfTrend}
+            candles1d={candles1d}
+            candles4h={candles4h}
+            btc1dCandles={btc1dCandles}
+            derivatives={derivativesQuery.data}
+            onOpenFuturesSetup={(draft) => openSetupForCoin(coin.symbol, 'FUTURES', draft)}
+            onOpenSpotSetup={(draft) => openSetupForCoin(coin.symbol, 'SPOT', draft)}
           />
           {derivativesQuery.data && <DerivativesSnapshotCard data={derivativesQuery.data} />}
         </div>

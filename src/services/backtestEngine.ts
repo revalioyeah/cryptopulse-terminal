@@ -34,6 +34,7 @@ function evaluateStrategyBarSignal(
   strategy: BacktestStrategyId,
   ema20Map: Map<number, number>,
   ema50Map: Map<number, number>,
+  ema200Map: Map<number, number>,
   rsiMap: Map<number, number>,
   atrMap: Map<number, number>,
   macdMap: Map<number, MacdPoint>,
@@ -44,11 +45,17 @@ function evaluateStrategyBarSignal(
 
   const ema20 = ema20Map.get(bar.time);
   const ema50 = ema50Map.get(bar.time);
+  const ema200 = ema200Map.get(bar.time);
   const rsi = rsiMap.get(bar.time);
   const atr = atrMap.get(bar.time);
   if (ema20 === undefined || ema50 === undefined || rsi === undefined || atr === undefined) {
     return null;
   }
+
+  // Chop / Dead-Market Filter: require meaningful EMA separation relative to ATR so sideways chop is skipped
+  const emaSpreadAtr = Math.abs(ema20 - ema50) / Math.max(atr, 1e-9);
+  const macroLongOk = ema200 === undefined || bar.close >= ema200 * 0.992;
+  const macroShortOk = ema200 === undefined || bar.close <= ema200 * 1.008;
 
   if (strategy === 'high_conviction') {
     const macdCur = macdMap.get(bar.time);
@@ -61,22 +68,26 @@ function evaluateStrategyBarSignal(
       macdCur && macdPrev && (macdCur.histogram < 0 || macdCur.histogram < macdPrev.histogram),
     );
     if (
+      emaSpreadAtr >= 0.25 &&
+      macroLongOk &&
       bar.close > ema20 &&
       ema20 > ema50 &&
       rsi >= 46 &&
-      rsi <= 69 &&
-      distAtr <= 2.0 &&
+      rsi <= 68 &&
+      distAtr <= 1.85 &&
       bullMacd &&
       bar.close >= bar.open
     ) {
       return 'LONG';
     }
     if (
+      emaSpreadAtr >= 0.25 &&
+      macroShortOk &&
       bar.close < ema20 &&
       ema20 < ema50 &&
-      rsi >= 31 &&
+      rsi >= 32 &&
       rsi <= 54 &&
-      distAtr <= 2.0 &&
+      distAtr <= 1.85 &&
       bearMacd &&
       bar.close <= bar.open
     ) {
@@ -120,15 +131,25 @@ function evaluateStrategyBarSignal(
   }
 
   if (strategy === 'ema_pullback') {
-    if (ema20 > ema50 && bar.low <= ema20 * 1.003 && bar.close > ema20 && rsi > 45 && rsi < 68) {
+    if (
+      emaSpreadAtr >= 0.22 &&
+      macroLongOk &&
+      ema20 > ema50 &&
+      bar.low <= ema20 * 1.004 &&
+      bar.close > ema20 &&
+      rsi > 45 &&
+      rsi < 66
+    ) {
       return 'LONG';
     }
     if (
+      emaSpreadAtr >= 0.22 &&
+      macroShortOk &&
       ema20 < ema50 &&
-      bar.high >= ema20 * 0.997 &&
+      bar.high >= ema20 * 0.996 &&
       bar.close < ema20 &&
       rsi < 55 &&
-      rsi > 32
+      rsi > 34
     ) {
       return 'SHORT';
     }
@@ -143,10 +164,10 @@ function evaluateStrategyBarSignal(
     const prevLow = Math.min(...lookbackBars.map((c) => c.low));
     const volSpike = bar.volume >= avgVol * 1.35;
 
-    if (volSpike && bar.close > prevHigh && bar.close > ema50) {
+    if (volSpike && macroLongOk && bar.close > prevHigh && bar.close > ema50) {
       return 'LONG';
     }
-    if (volSpike && bar.close < prevLow && bar.close < ema50) {
+    if (volSpike && macroShortOk && bar.close < prevLow && bar.close < ema50) {
       return 'SHORT';
     }
     return null;
@@ -167,13 +188,14 @@ function evaluateStrategyBarSignal(
  * Institutional Anti Look-Ahead Bias Backtest Engine:
  * - Sinyal dievaluasi ketat hanya pada bar tertutup `i` menggunakan data `<= i`.
  * - Eksekusi entry selalu dilakukan di harga `open` bar berikutnya `i + 1`.
- * - Mendukung mode Exit `PARTIAL_BE` (40% TP1 + Move SL to Breakeven) & `FIXED_RR` + Time-Stop 48 bar.
- * - Mendukung filter arah (`LONG` saja / `SHORT` saja) + fee + slippage realistis.
+ * - Mendukung mode Exit `PARTIAL_BE` (40% TP1 ≥ 1.35R + Move SL to Breakeven) & `FIXED_RR` + Time-Stop 48 bar.
+ * - Dilengkapi EMA200 Macro Filter + Chop Filter + Anti-Wick SL Floor.
  * - Menyertakan Walk-Forward Out-of-Sample Validation (70% In-Sample vs 30% Out-of-Sample terbaru).
  */
 export function runBacktest(candles: Candle[], params: BacktestParams): BacktestResult {
   const ema20Map = buildMapByTime(calculateEMA(candles, 20));
   const ema50Map = buildMapByTime(calculateEMA(candles, 50));
+  const ema200Map = buildMapByTime(calculateEMA(candles, 200));
   const rsiMap = buildMapByTime(calculateRSI(candles, 14));
   const atrArr = calculateATR(candles, 14);
   const atrMap = buildMapByTime(atrArr);
@@ -186,13 +208,15 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
   let peakEquity = 100;
   let maxDrawdownPercent = 0;
 
+  const isMajor = params.symbol === 'BTCUSDT' || params.symbol === 'ETHUSDT';
+  const minSlPct = isMajor ? 0.012 : 0.016;
   const riskPerTradePct = 1.0; // 1% account risk per backtest trade
   const feeRate = params.feeRate || 0.001; // 0.1%
   const slippageRate = params.slippageRate ?? 0.0004; // 0.04% realistic perp execution slippage per side
   const exitMode: BacktestExitMode = params.exitMode ?? 'PARTIAL_BE';
   const maxHoldBars = 48;
   const tp1Weight = 0.4;
-  const tp1R = Number(Math.min(1.2, Math.max(0.95, params.targetRR * 0.55)).toFixed(2));
+  const tp1R = Number(Math.min(1.6, Math.max(1.35, params.targetRR * 0.55)).toFixed(2));
 
   let openPosition: {
     direction: TradeDirection;
@@ -330,6 +354,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
       params.strategy,
       ema20Map,
       ema50Map,
+      ema200Map,
       rsiMap,
       atrMap,
       macdMap,
@@ -342,7 +367,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     if (signal) {
       const atr = atrMap.get(bar.time) ?? bar.close * 0.015;
       const entryPrice = nextBar.open;
-      const stopDistance = Math.max(atr * params.atrMultiplier, entryPrice * 0.004);
+      const stopDistance = Math.max(atr * params.atrMultiplier, entryPrice * minSlPct);
       const stopLoss = signal === 'LONG' ? entryPrice - stopDistance : entryPrice + stopDistance;
       const tp1Price =
         signal === 'LONG'
@@ -506,6 +531,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
           params.strategy,
           ema20Map,
           ema50Map,
+          ema200Map,
           rsiMap,
           atrMap,
           macdMap,
@@ -524,6 +550,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
         params.strategy,
         ema20Map,
         ema50Map,
+        ema200Map,
         rsiMap,
         atrMap,
         macdMap,
@@ -566,7 +593,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     liveSignalNote = `Trend EMA ${trendDir === 'LONG' ? 'Bullish (20>50)' : 'Bearish (20<50)'} — tunggu pullback ke zona POI.`;
   }
 
-  const slDist = Math.max(latestAtr * params.atrMultiplier, latestClose * 0.005);
+  const slDist = Math.max(latestAtr * params.atrMultiplier, latestClose * minSlPct);
   const suggestedStopLoss =
     suggestedDirection === 'LONG' ? latestClose - slDist : latestClose + slDist;
   const suggestedTp1 =
@@ -648,8 +675,8 @@ export function optimizeBacktestSetup(
     'breakout_volume',
     'rsi_reversal',
   ];
-  const rrGrid = [1.8, 2.2, 2.6, 3.0];
-  const atrGrid = [1.2, 1.5, 1.8, 2.2];
+  const rrGrid = [2.2, 2.5, 2.8, 3.2];
+  const atrGrid = [1.6, 1.85, 2.1, 2.5];
 
   let best: OptimizedBacktestPick | null = null;
 

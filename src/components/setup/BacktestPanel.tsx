@@ -80,20 +80,19 @@ export function BacktestPanel({ coin, onApplyToSetup }: BacktestPanelProps) {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [strategy, setStrategy] = useState<BacktestStrategyId>('high_conviction');
-  const [timeframe, setTimeframe] = useState<Timeframe>('1h');
+  const [timeframe, setTimeframe] = useState<Timeframe>('4h');
   const [dirFilter, setDirFilter] = useState<DirFilterUi>('ALL');
   const [exitMode, setExitMode] = useState<BacktestExitMode>('PARTIAL_BE');
-  const [targetRR, setTargetRR] = useState<number>(2.2);
-  const [atrMultiplier, setAtrMultiplier] = useState<number>(1.5);
+  const [targetRR, setTargetRR] = useState<number>(2.5);
+  const [atrMultiplier, setAtrMultiplier] = useState<number>(1.85);
   const [showTradeLog, setShowTradeLog] = useState<boolean>(false);
 
   const klinesQuery = useBinanceKlinesQuery(coin.symbol, timeframe, 500, coin.price);
-  const rawCandles = klinesQuery.data?.candles ?? [];
   // Strictly evaluate backtest on closed historical bars (anti-repaint)
-  const candles = useMemo(
-    () => (rawCandles.length > 60 ? rawCandles.slice(0, -1) : rawCandles),
-    [rawCandles],
-  );
+  const candles = useMemo(() => {
+    const raw = klinesQuery.data?.candles ?? [];
+    return raw.length > 60 ? raw.slice(0, -1) : raw;
+  }, [klinesQuery.data?.candles]);
 
   const activeDirFilter = dirFilter === 'ALL' ? undefined : dirFilter;
 

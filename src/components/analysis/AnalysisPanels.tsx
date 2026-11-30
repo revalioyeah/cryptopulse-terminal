@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, Compass, Crosshair, Layers, Zap } from 'lucide-react';
+import { Activity, Compass, Crosshair, Layers, ShieldCheck, Zap } from 'lucide-react';
 import type {
   Candle,
   DerivativesSnapshot,
   LiquidationCluster,
   MtfTrendItem,
+  SetupDraftPayload,
   TechnicalSummary,
+  Timeframe,
 } from '../../types';
 import {
   calculateADX,
@@ -15,6 +17,8 @@ import {
   detectPoiZones,
   detectRsiDivergence,
 } from '../../services/indicators';
+import { buildSmartFuturesLevels } from '../../services/setupAdvisor';
+import { evaluateSpotEntryRegime } from '../../services/spotScoring';
 import { formatCompactUsd, formatCountdown, formatPercent, formatPrice } from '../../utils/format';
 
 export function TechnicalSummaryCard({
@@ -22,11 +26,31 @@ export function TechnicalSummaryCard({
   candles,
   mtfItems,
   baseAsset,
+  symbol,
+  timeframe = '4h',
+  hasFutures = true,
+  btcHtfTrend,
+  candles1d,
+  candles4h,
+  btc1dCandles,
+  derivatives,
+  onOpenFuturesSetup,
+  onOpenSpotSetup,
 }: {
   summary: TechnicalSummary;
   candles?: Candle[];
   mtfItems?: MtfTrendItem[];
   baseAsset?: string;
+  symbol?: string;
+  timeframe?: Timeframe;
+  hasFutures?: boolean;
+  btcHtfTrend?: 'Bullish' | 'Bearish' | 'Sideways';
+  candles1d?: Candle[];
+  candles4h?: Candle[];
+  btc1dCandles?: Candle[];
+  derivatives?: DerivativesSnapshot;
+  onOpenFuturesSetup?: (draft: Omit<SetupDraftPayload, 'symbol' | 'mode'>) => void;
+  onOpenSpotSetup?: (draft: Omit<SetupDraftPayload, 'symbol' | 'mode'>) => void;
 }) {
   const biasStyles = {
     'Strong Buy': 'bg-[#00C087]/20 text-[#00C087] border-[#00C087]/40',
@@ -51,6 +75,8 @@ export function TechnicalSummaryCard({
     const divergence = detectRsiDivergence(closed, rsiSeries);
     const poi = detectPoiZones(closed, livePrice);
     const atrPct = (summary.atr14 / livePrice) * 100;
+    const distFromEma20Atr =
+      summary.atr14 > 0 ? Math.abs(livePrice - summary.ema20) / summary.atr14 : 0;
 
     const bullMtf = (mtfItems ?? []).filter((m) => m.trend === 'Bullish').length;
     const bearMtf = (mtfItems ?? []).filter((m) => m.trend === 'Bearish').length;
@@ -92,29 +118,94 @@ export function TechnicalSummaryCard({
     const volTone =
       volRatio >= 1.4 ? 'text-[#00C087]' : volRatio >= 0.8 ? 'text-[#EAECEF]' : 'text-[#848E9C]';
 
+    // Determine primary Futures direction & anti-drawdown risk flags
+    const leanDirection: 'LONG' | 'SHORT' = summary.score >= 0 ? 'LONG' : 'SHORT';
+    const isChop = adxRes.adx < 18 && !structure.bosBullish && !structure.bosBearish;
+    const isOverextended = distFromEma20Atr >= 1.85 || summary.rsi14 > 72 || summary.rsi14 < 28;
+    const btcMacro = btcHtfTrend ?? 'Sideways';
+    const counterBtc =
+      symbol !== 'BTCUSDT' &&
+      ((leanDirection === 'LONG' && btcMacro === 'Bearish') ||
+        (leanDirection === 'SHORT' && btcMacro === 'Bullish'));
+    const fundingPct = derivatives ? derivatives.fundingRate8h : 0;
+    const fundingCrowded =
+      (leanDirection === 'LONG' && fundingPct >= 0.04) ||
+      (leanDirection === 'SHORT' && fundingPct <= -0.03);
+
+    const riskFlags: string[] = [];
+    if (isChop) riskFlags.push(`ADX ${adxRes.adx} (<18) — market choppy, rawan kena SL bolak-balik`);
+    if (counterBtc) riskFlags.push(`Melawan tren HTF BTC (${btcMacro}) — rawan terseret balik`);
+    if (isOverextended)
+      riskFlags.push(`Harga jauh dari EMA20 (${distFromEma20Atr.toFixed(1)}× ATR) — jangan kejar Market`);
+    if (fundingCrowded)
+      riskFlags.push(`Funding ${fundingPct.toFixed(3)}% ekstrem — waspada squeeze`);
+
+    const smartFutures = buildSmartFuturesLevels(
+      closed,
+      livePrice,
+      leanDirection,
+      1.85,
+      'POI_LIMIT',
+      undefined,
+      symbol,
+    );
+    const futuresSlPct =
+      smartFutures.avgEntry > 0
+        ? Number(((Math.abs(smartFutures.avgEntry - smartFutures.stopLoss) / smartFutures.avgEntry) * 100).toFixed(2))
+        : 0;
+
+    // Decision Gate for Futures
+    let futuresGate: 'LAYAK_LIMIT' | 'TUNGGU_PULLBACK' | 'SKIP' = 'TUNGGU_PULLBACK';
+    let futuresGateLabel = 'TUNGGU LIMIT POI';
+    if (isChop || counterBtc) {
+      futuresGate = 'SKIP';
+      futuresGateLabel = isChop ? 'SKIP · MARKET SIDEWAYS' : 'SKIP · LAWAN TREN BTC';
+    } else if (
+      Math.abs(summary.score) >= 22 &&
+      ((leanDirection === 'LONG' && (bullMtf >= 3 || structure.structure === 'UPTREND_HH_HL')) ||
+        (leanDirection === 'SHORT' && (bearMtf >= 3 || structure.structure === 'DOWNTREND_LH_LL'))) &&
+      !isOverextended &&
+      !fundingCrowded
+    ) {
+      futuresGate = 'LAYAK_LIMIT';
+      futuresGateLabel = `LAYAK ${leanDirection} (LIMIT POI)`;
+    }
+
+    // Spot Regime Strategy (uses real 1D + 4H + BTC 1D candles when available, else falls back to active candles)
+    const spotRegime = evaluateSpotEntryRegime(
+      livePrice,
+      candles1d && candles1d.length > 35 ? candles1d : candles,
+      candles4h && candles4h.length > 35 ? candles4h : candles,
+      btc1dCandles ?? [],
+    );
+
     const assetLabel = baseAsset ?? 'koin ini';
     let verdictTone: 'bull' | 'bear' | 'warn' = 'warn';
     let verdictTitle = 'Tunggu Konfirmasi — Jangan Kejar Harga';
     let verdictBody = `Struktur ${assetLabel} masih sideways/transisi (ADX ${adxRes.adx}). Hindari FOMO breakout; tunggu harga menyentuh Support ${formatPrice(summary.supports[0] ?? livePrice)} atau Resistance ${formatPrice(summary.resistances[0] ?? livePrice)}.`;
 
-    if (adxRes.adx < 18 && !structure.bosBullish && !structure.bosBearish) {
+    if (isChop) {
       verdictTone = 'warn';
-      verdictTitle = 'Market Sideways / Choppy — Wait & See';
-      verdictBody = `ADX ${adxRes.adx} (<18) menandakan tren belum kuat. Risiko false breakout tinggi; lebih aman tunggu penembusan tegas atau pantulan di area Demand ${formatPrice(poi.bestLongPoi.entryPrice)}.`;
+      verdictTitle = 'SKIP Futures · Market Sideways (Rawan SL)';
+      verdictBody = `ADX ${adxRes.adx} (<18) menandakan tren belum kuat. Jangan paksakan entry Futures; tunggu breakout tegas atau antre Spot di Demand ${formatPrice(poi.bestLongPoi.entryPrice)}.`;
+    } else if (counterBtc) {
+      verdictTone = 'warn';
+      verdictTitle = `Hati-hati: Melawan Tren BTC (${btcMacro})`;
+      verdictBody = `Arah ${leanDirection} ${assetLabel} berlawanan dengan tren besar BTC (${btcMacro}). Untuk melindungi PnL, skip Futures atau pangkas risk 0.5% dan tunggu searah BTC.`;
     } else if (summary.score >= 22 && (bullMtf >= 3 || structure.structure === 'UPTREND_HH_HL')) {
       verdictTone = 'bull';
       verdictTitle =
-        divergence === 'BEARISH'
-          ? 'Bias Bullish (Waspada Bearish Div — Tunggu Pullback)'
-          : 'Arahan: Fokus Cari LONG / Akumulasi saat Pullback';
-      verdictBody = `Struktur naik searah momentum (ADX ${adxRes.adx}). Hindari beli di pucuk; pasang antrean Limit di Demand POI ${formatPrice(poi.bestLongPoi.entryPrice)} (${poi.bestLongPoi.label}), invalidasi di bawah ${formatPrice(poi.bestLongPoi.invalidationPrice)}.`;
+        divergence === 'BEARISH' || isOverextended
+          ? 'Bias Bullish — Wajib Tunggu Pullback (Jangan FOMO)'
+          : 'Arahan: Fokus LONG Limit POI / Cicil Spot';
+      verdictBody = `Struktur naik searah momentum (ADX ${adxRes.adx}). Pasang antrean Limit di ${smartFutures.poiLabel} (${formatPrice(smartFutures.entry1)}), SL Anti-Wick ${formatPrice(smartFutures.stopLoss)} (${futuresSlPct}%), ambil 40% di TP1 lalu geser SL ke BEP.`;
     } else if (summary.score <= -22 && (bearMtf >= 3 || structure.structure === 'DOWNTREND_LH_LL')) {
       verdictTone = 'bear';
       verdictTitle =
-        divergence === 'BULLISH'
-          ? 'Bias Bearish (Waspada Bullish Div — Jangan FOMO Short)'
-          : 'Arahan: Fokus Cari SHORT saat Pantulan (Retest)';
-      verdictBody = `Tekanan jual dominan (ADX ${adxRes.adx}). Tunggu harga retest ke Supply POI ${formatPrice(poi.bestShortPoi.entryPrice)} (${poi.bestShortPoi.label}) untuk R:R lebih sehat, invalidasi di atas ${formatPrice(poi.bestShortPoi.invalidationPrice)}.`;
+        divergence === 'BULLISH' || isOverextended
+          ? 'Bias Bearish — Tunggu Pantulan ke Supply POI'
+          : 'Arahan: Fokus SHORT saat Retest Supply POI';
+      verdictBody = `Tekanan jual dominan (ADX ${adxRes.adx}). Antre Limit SHORT di ${smartFutures.poiLabel} (${formatPrice(smartFutures.entry1)}), SL Anti-Wick ${formatPrice(smartFutures.stopLoss)} (${futuresSlPct}%), tunda beli Spot sampai tren 4H berbalik.`;
     }
 
     return {
@@ -129,15 +220,38 @@ export function TechnicalSummaryCard({
       verdictTone,
       verdictTitle,
       verdictBody,
+      leanDirection,
+      riskFlags,
+      smartFutures,
+      futuresSlPct,
+      futuresGate,
+      futuresGateLabel,
+      spotRegime,
     };
-  }, [candles, mtfItems, summary.atr14, summary.score, summary.supports, summary.resistances, baseAsset]);
+  }, [
+    candles,
+    candles1d,
+    candles4h,
+    btc1dCandles,
+    btcHtfTrend,
+    derivatives,
+    mtfItems,
+    summary.atr14,
+    summary.ema20,
+    summary.rsi14,
+    summary.score,
+    summary.supports,
+    summary.resistances,
+    baseAsset,
+    symbol,
+  ]);
 
   return (
     <div className="cp-card p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-[#F0B90B]" />
-          <h2 className="text-sm font-semibold text-[#EAECEF]">Automated Technical Summary</h2>
+          <h2 className="text-sm font-semibold text-[#EAECEF]">Analisa &amp; Keputusan Trade</h2>
         </div>
         <span className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${biasStyles}`}>
           {summary.bias}
@@ -161,13 +275,26 @@ export function TechnicalSummaryCard({
         </div>
       </div>
 
-      {/* Kualitas Tren & Arahan Eksekusi */}
+      {/* Kualitas Tren, Filter Anti-SL & Rencana Eksekusi Spot + Futures */}
       {deepInsight && (
         <div className="mt-4 space-y-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${deepInsight.structureTone}`}>
               {deepInsight.structureLabel}
             </span>
+            {btcHtfTrend && symbol !== 'BTCUSDT' && (
+              <span
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                  btcHtfTrend === 'Bullish'
+                    ? 'border-[#00C087]/30 bg-[#00C087]/10 text-[#00C087]'
+                    : btcHtfTrend === 'Bearish'
+                      ? 'border-[#F6465D]/30 bg-[#F6465D]/10 text-[#F6465D]'
+                      : 'border-white/10 bg-white/5 text-[#8B949E]'
+                }`}
+              >
+                BTC HTF: {btcHtfTrend}
+              </span>
+            )}
             {deepInsight.divergence !== 'NONE' && (
               <span
                 className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
@@ -202,6 +329,7 @@ export function TechnicalSummaryCard({
             </div>
           </div>
 
+          {/* Main Verdict Box */}
           <div
             className={`rounded-xl border p-2.5 text-xs ${
               deepInsight.verdictTone === 'bull'
@@ -226,6 +354,114 @@ export function TechnicalSummaryCard({
             <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
               {deepInsight.verdictBody}
             </p>
+            {deepInsight.riskFlags.length > 0 && (
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] text-[#F0B90B]">
+                {deepInsight.riskFlags.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Dual Actionable Strategy Cards: Futures Limit POI & Spot Regime DCA */}
+          <div className="space-y-2">
+            {hasFutures && (
+              <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-[#848E9C]">
+                    Strategi Futures ({timeframe.toUpperCase()} · Anti-Wick)
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                      deepInsight.futuresGate === 'LAYAK_LIMIT'
+                        ? deepInsight.leanDirection === 'LONG'
+                          ? 'bg-[#00C087]/18 text-[#00C087]'
+                          : 'bg-[#F6465D]/18 text-[#F6465D]'
+                        : deepInsight.futuresGate === 'SKIP'
+                          ? 'bg-[#F6465D]/15 text-[#F6465D]'
+                          : 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                    }`}
+                  >
+                    {deepInsight.futuresGateLabel}
+                  </span>
+                </div>
+                <div className="font-mono tabular-nums mt-1.5 grid grid-cols-3 gap-1.5 text-[10px]">
+                  <div className="rounded bg-[#161A1E] px-2 py-1">
+                    <span className="block text-[#848E9C]">Limit POI</span>
+                    <strong className="text-[#EAECEF]">{formatPrice(deepInsight.smartFutures.entry1)}</strong>
+                  </div>
+                  <div className="rounded bg-[#161A1E] px-2 py-1">
+                    <span className="block text-[#848E9C]">SL ({deepInsight.futuresSlPct}%)</span>
+                    <strong className="text-[#F6465D]">{formatPrice(deepInsight.smartFutures.stopLoss)}</strong>
+                  </div>
+                  <div className="rounded bg-[#161A1E] px-2 py-1">
+                    <span className="block text-[#848E9C]">TP1 (40%+BE)</span>
+                    <strong className="text-[#00C087]">{formatPrice(deepInsight.smartFutures.tp1)}</strong>
+                  </div>
+                </div>
+                {onOpenFuturesSetup && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenFuturesSetup({
+                        direction: deepInsight.leanDirection,
+                        timeframe: timeframe === '5m' || timeframe === '15m' ? '1h' : timeframe,
+                        entryMode: 'LAYERING',
+                        entryPrice: deepInsight.smartFutures.entry1,
+                        entry2: deepInsight.smartFutures.entry2,
+                        entry3: deepInsight.smartFutures.entry3,
+                        stopLoss: deepInsight.smartFutures.stopLoss,
+                        tp1: deepInsight.smartFutures.tp1,
+                        tp2: deepInsight.smartFutures.tp2,
+                        tp3: deepInsight.smartFutures.tp3,
+                        poiLabel: deepInsight.smartFutures.poiLabel,
+                        notes: `Analisa ${timeframe.toUpperCase()} (${deepInsight.futuresGateLabel}) · ${deepInsight.smartFutures.poiLabel} · SL ${deepInsight.smartFutures.slBasisLabel}`,
+                      })
+                    }
+                    className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#F0B90B] px-3 text-[11px] font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Kirim Rencana {deepInsight.leanDirection} ke Setup Futures</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#848E9C]">
+                  Strategi Spot (3-Layer DCA)
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                    deepInsight.spotRegime.regime === 'AKUMULASI_IDEAL'
+                      ? 'bg-[#00C087]/18 text-[#00C087]'
+                      : deepInsight.spotRegime.regime === 'MODE_BERTAHAN'
+                        ? 'bg-[#F6465D]/18 text-[#F6465D]'
+                        : 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                  }`}
+                >
+                  {deepInsight.spotRegime.badgeLabel}
+                </span>
+              </div>
+              <p className="mt-1 text-[10px] leading-relaxed text-[#8B949E]">
+                {deepInsight.spotRegime.headline}
+              </p>
+              {onOpenSpotSetup && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenSpotSetup({
+                      notes: `Analisa Spot (${deepInsight.spotRegime.badgeLabel}) · 1D ${deepInsight.spotRegime.trend1d} / 4H ${deepInsight.spotRegime.trend4h} · Demand ${deepInsight.spotRegime.demandPoiLabel}`,
+                    })
+                  }
+                  className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#38BDF8]/45 bg-[#38BDF8]/12 px-3 text-[11px] font-semibold text-[#38BDF8] transition hover:bg-[#38BDF8] hover:text-[#0B0E11]"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>Kirim ke Setup Spot DCA ({deepInsight.spotRegime.recommendedProfile === 'BALANCED' ? '30/35/35' : '20/30/50'})</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
