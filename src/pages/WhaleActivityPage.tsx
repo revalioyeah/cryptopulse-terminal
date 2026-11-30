@@ -120,7 +120,7 @@ export function WhaleActivityPage() {
             </span>
           </div>
           <p className="mt-0.5 text-[11px] text-[#8B949E] sm:text-xs">
-            Pantau arus akumulasi Spot &amp; posisi Futures pemain besar sebagai konfluensi trading Anda.
+            Lihat langsung apakah pemain bermodal besar (bandar/whale) sedang beli, simpan, pasang naik/turun, atau bersiap jual.
           </p>
         </div>
 
@@ -182,7 +182,7 @@ export function WhaleActivityPage() {
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
           <span className="truncate sm:hidden">Spot Bandar</span>
-          <span className="hidden sm:inline">1. Bandar Borong Spot</span>
+          <span className="hidden sm:inline">1. Spot Bandar (Beli/Jual)</span>
         </button>
 
         <button
@@ -196,8 +196,8 @@ export function WhaleActivityPage() {
           }`}
         >
           <Users className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-          <span className="truncate sm:hidden">Whale Futures</span>
-          <span className="hidden sm:inline">2. Posisi Whale Futures</span>
+          <span className="truncate sm:hidden">Futures Whale</span>
+          <span className="hidden sm:inline">2. Futures Whale (Naik/Turun)</span>
         </button>
 
         <button
@@ -211,7 +211,7 @@ export function WhaleActivityPage() {
           }`}
         >
           <Waves className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-          <span className="truncate sm:hidden">Tape Live</span>
+          <span className="truncate sm:hidden">Order Live</span>
           <span className="hidden sm:inline">3. Transaksi Besar Live ({MONITORED_WHALE_PAIRS.length})</span>
         </button>
       </div>
@@ -220,44 +220,44 @@ export function WhaleActivityPage() {
       {showSimpleGuide && (
         <div className="rounded-2xl border border-[#38BDF8]/35 bg-[#38BDF8]/5 p-3.5 text-xs text-[#EAECEF]">
           <p className="font-bold text-[#38BDF8]">
-            💡 Cara Baca Gampang ({subTab === 'SPOT_ONCHAIN' ? 'Tab 1: Bandar Borong Spot' : subTab === 'HYPERLIQUID' ? 'Tab 2: Posisi Whale Futures' : 'Tab 3: Transaksi Besar Live'}):
+            💡 Cara Baca Gampang ({subTab === 'SPOT_ONCHAIN' ? 'Tab 1: Spot Bandar' : subTab === 'HYPERLIQUID' ? 'Tab 2: Futures Whale' : 'Tab 3: Transaksi Besar Live'}):
           </p>
           {subTab === 'SPOT_ONCHAIN' && (
             <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-[#EAECEF]/90">
               <li>
-                <strong className="text-[#00C087]">Akumulasi (Keluar Bursa):</strong> Bandar baru saja menarik koin dalam jumlah besar dari bursa (Coinbase/Binance/OKX) ke dompet pribadinya untuk disimpan → <strong>sinyal positif untuk ikut cicil beli Spot (DCA)</strong>.
+                <strong className="text-[#00C087]">Indikasi Beli (Tarik dari Bursa):</strong> Bandar menarik koin besar dari bursa (Coinbase/Binance/OKX) ke dompet pribadinya untuk disimpan → <strong>tanda positif, cocok pantau untuk cicil beli Spot</strong>.
               </li>
               <li>
-                <strong className="text-[#F6465D]">Deposit ke Bursa (Waspada Jual):</strong> Bandar memasukkan koin ke bursa, biasanya bersiap untuk dijual → <strong>hati-hati harga rawan turun</strong>.
+                <strong className="text-[#F6465D]">Waspada Jual (Setor ke Bursa):</strong> Bandar memindahkan koin masuk ke bursa, biasanya bersiap untuk dijual → <strong>hati-hati harga rawan turun</strong>.
               </li>
               <li>
-                <strong className="text-[#F0B90B]">Estimasi Harga Beli vs Live:</strong> Kalau harga sekarang masih di bawah atau dekat (+0% s/d +3%) dari perkiraan modal bandar, artinya masih aman untuk masuk bertahap (belum ketinggalan).
+                <strong className="text-[#F0B90B]">Harga Beli Bandar vs Sekarang:</strong> Kalau harga sekarang masih di bawah atau dekat (+0% s/d +3%) dari modal bandar, artinya belum ketinggalan dan masih aman masuk bertahap.
               </li>
             </ul>
           )}
           {subTab === 'HYPERLIQUID' && (
             <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-[#EAECEF]/90">
               <li>
-                <strong className="text-[#F0B90B]">Konsensus LONG / SHORT:</strong> Arah taruhan mayoritas pemain besar (modal $10M–$90M) saat ini. Kalau mayoritas kompak <strong>SHORT</strong>, jangan asal melawan arus pasang Long.
+                <strong className="text-[#F0B90B]">Arah Mayoritas NAIK (Long) vs TURUN (Short):</strong> Arah taruhan mayoritas pemain bermodal besar saat ini. Kalau mayoritas kompak pasang <strong>TURUN (Short)</strong>, hindari asal pasang naik.
               </li>
               <li>
-                <strong>Entry</strong> = harga modal mereka masuk · <strong>Liq Price</strong> = batas harga kalau posisi mereka hangus · <strong>uPnL</strong> = untung/rugi berjalan mereka saat ini.
+                <strong>Harga Masuk</strong> = harga modal mereka buka posisi · <strong>Batas Hangus (Liq)</strong> = harga saat posisi mereka kena likuidasi · <strong>Untung/Rugi</strong> = hasil berjalan saat ini.
               </li>
               <li>
-                <strong>Limit Orders:</strong> Antrean beli/jual yang sudah mereka pasang dan tunggu tereksekusi (sering jadi area support/resistance kuat).
+                <strong>Antrean Order Menunggu:</strong> Harga beli/jual yang sudah mereka pasang dan tunggu kena (sering jadi batas pantulan kuat).
               </li>
             </ul>
           )}
           {subTab === 'BINANCE_TAPE' && (
             <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-[#EAECEF]/90">
               <li>
-                <strong className="text-[#00C087]">Pembeli Borong Langsung (Taker Buy):</strong> Pemain besar langsung membeli di harga pasar (mendorong harga naik).
+                <strong className="text-[#00C087]">BELI LANGSUNG:</strong> Pemain besar langsung borong di harga pasar saat itu juga (mendorong harga naik).
               </li>
               <li>
-                <strong className="text-[#F6465D]">Penjual Buang Langsung (Taker Sell):</strong> Pemain besar langsung menjual di harga pasar (menekan harga turun).
+                <strong className="text-[#F6465D]">JUAL LANGSUNG:</strong> Pemain besar langsung buang/jual di harga pasar saat itu juga (menekan harga turun).
               </li>
               <li>
-                <strong>Selisih Bersih (Net Whale Delta):</strong> Jika angka hijau (+), artinya pembeli besar lebih kuat saat ini. Jika merah (-), penjual besar lebih mendominasi.
+                <strong>Selisih Bersih (Beli - Jual):</strong> Jika hijau (+), pembeli besar sedang menang. Jika merah (-), penjual besar lebih mendominasi.
               </li>
             </ul>
           )}
@@ -278,13 +278,13 @@ export function WhaleActivityPage() {
       <section className="cp-card p-4">
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
-            <span className="text-[11px] text-[#848E9C]">Borong Langsung (Pembeli)</span>
+            <span className="text-[11px] text-[#848E9C]">Total Beli Langsung</span>
             <p className="font-mono tabular-nums mt-1 text-lg font-bold text-[#00C087]">
               +{formatCompactUsd(totalBuyUsd)}
             </p>
           </div>
           <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
-            <span className="text-[11px] text-[#848E9C]">Buang Langsung (Penjual)</span>
+            <span className="text-[11px] text-[#848E9C]">Total Jual Langsung</span>
             <p className="font-mono tabular-nums mt-1 text-lg font-bold text-[#F6465D]">
               -{formatCompactUsd(totalSellUsd)}
             </p>
@@ -312,11 +312,11 @@ export function WhaleActivityPage() {
         <div className="mt-3">
           <div className="mb-1 flex items-center justify-between text-[11px]">
             <span className="font-mono tabular-nums font-semibold text-[#00C087]">
-              Buy Pressure {buyPressurePct.toFixed(1)}%
+              Dominasi Pembeli {buyPressurePct.toFixed(1)}%
             </span>
-            <span className="text-[#848E9C]">Dominasi Tape Real-Time</span>
+            <span className="text-[#848E9C]">Perbandingan Beli vs Jual Live</span>
             <span className="font-mono tabular-nums font-semibold text-[#F6465D]">
-              Sell Pressure {(100 - buyPressurePct).toFixed(1)}%
+              Dominasi Penjual {(100 - buyPressurePct).toFixed(1)}%
             </span>
           </div>
           <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#1E2329]">
@@ -336,18 +336,18 @@ export function WhaleActivityPage() {
             <div className="flex items-center gap-2">
               <ArrowUpRight className="h-4 w-4 text-[#00C087]" />
               <h2 className="text-sm font-semibold text-[#EAECEF]">
-                Top 5 Akumulasi (Aggressive Taker Buy)
+                Top 5 Paling Banyak Diborong (Beli Langsung)
               </h2>
             </div>
             <span className="rounded bg-[#00C087]/15 px-2 py-0.5 text-[10px] font-bold text-[#00C087]">
-              BULLISH FLOW
+              BANYAK DIBELI
             </span>
           </div>
 
           <div className="space-y-2">
             {topAccumulation.length === 0 ? (
               <p className="py-5 text-center text-xs text-[#5E6673]">
-                {loading ? 'Memuat eksekusi block buy dari Binance...' : 'Belum ada block buy tertangkap.'}
+                {loading ? 'Memuat transaksi beli besar dari Binance...' : 'Belum ada transaksi beli besar tertangkap.'}
               </p>
             ) : (
               topAccumulation.map((row, idx) => (
@@ -380,18 +380,18 @@ export function WhaleActivityPage() {
             <div className="flex items-center gap-2">
               <ArrowDownLeft className="h-4 w-4 text-[#F6465D]" />
               <h2 className="text-sm font-semibold text-[#EAECEF]">
-                Top 5 Distribusi (Aggressive Taker Sell)
+                Top 5 Paling Banyak Dibuang (Jual Langsung)
               </h2>
             </div>
             <span className="rounded bg-[#F6465D]/15 px-2 py-0.5 text-[10px] font-bold text-[#F6465D]">
-              SELL PRESSURE
+              BANYAK DIJUAL
             </span>
           </div>
 
           <div className="space-y-2">
             {topDistribution.length === 0 ? (
               <p className="py-5 text-center text-xs text-[#5E6673]">
-                {loading ? 'Memuat eksekusi block sell dari Binance...' : 'Belum ada block sell tertangkap.'}
+                {loading ? 'Memuat transaksi jual besar dari Binance...' : 'Belum ada transaksi jual besar tertangkap.'}
               </p>
             ) : (
               topDistribution.map((row, idx) => (
@@ -465,7 +465,7 @@ export function WhaleActivityPage() {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Waves className="h-4 w-4 text-[#F0B90B]" />
-            <h2 className="text-sm font-semibold text-[#EAECEF]">Live Binance Institutional Tape</h2>
+            <h2 className="text-sm font-semibold text-[#EAECEF]">Daftar Transaksi Besar Live (Binance Spot)</h2>
             <span
               className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[10px] font-bold ${
                 paused
@@ -487,12 +487,12 @@ export function WhaleActivityPage() {
               {paused
                 ? 'DIJEDA'
                 : streamStatus === 'connected'
-                  ? 'WS STREAMING'
+                  ? 'LIVE STREAM'
                   : 'MENYAMBUNG...'}
             </span>
           </div>
           <span className="font-mono tabular-nums text-xs text-[#848E9C]">
-            {filteredTx.length} eksekusi real
+            {filteredTx.length} transaksi
           </span>
         </div>
 
@@ -508,7 +508,7 @@ export function WhaleActivityPage() {
             </div>
           ) : filteredTx.length === 0 ? (
             <p className="py-8 text-center text-xs text-[#5E6673]">
-              Belum ada block trade yang memenuhi filter nominal ≥{formatCompactUsd(minUsd)}. Coba turunkan filter ke ≥$25K atau tunggu order besar berikutnya masuk.
+              Belum ada transaksi besar di atas {formatCompactUsd(minUsd)}. Coba turunkan filter ke ≥$25K atau tunggu order besar berikutnya masuk.
             </p>
           ) : (
             filteredTx.map((tx) => {
@@ -533,12 +533,12 @@ export function WhaleActivityPage() {
                         }`}
                       >
                         <Icon className="h-3 w-3" />
-                        {isBuy ? 'Taker Buy (Akumulasi)' : 'Taker Sell (Distribusi)'}
+                        {isBuy ? 'BELI LANGSUNG' : 'JUAL LANGSUNG'}
                       </span>
                       {tx.isMegaBlock && (
                         <span className="inline-flex items-center gap-1 rounded bg-[#F0B90B]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
                           <Flame className="h-3 w-3" />
-                          MEGA BLOCK
+                          ORDER RAKSASA
                         </span>
                       )}
                       <span className="rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] text-[#848E9C]">
@@ -551,7 +551,7 @@ export function WhaleActivityPage() {
 
                     <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#848E9C]">
                       <span>
-                        Harga Eksekusi:{' '}
+                        Harga:{' '}
                         <strong className="font-mono tabular-nums text-[#EAECEF]">
                           {formatPrice(tx.price)}
                         </strong>

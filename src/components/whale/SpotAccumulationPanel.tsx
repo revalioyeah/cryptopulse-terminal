@@ -170,17 +170,17 @@ export function SpotAccumulationPanel() {
         key={ev.id}
         className={`rounded-2xl border p-3.5 transition ${
           isAcc
-            ? 'border-[#F0B90B]/35 bg-[#0B0E11] hover:border-[#F0B90B]/70'
+            ? 'border-[#00C087]/35 bg-[#0B0E11] hover:border-[#00C087]/70'
             : 'border-[#F6465D]/35 bg-[#0B0E11] hover:border-[#F6465D]/70'
         }`}
       >
-        {/* Top Banner like institutional alert */}
+        {/* Top Banner: Crystal-clear Buy vs Sell signal */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
                 isAcc
-                  ? 'bg-[#F0B90B]/20 text-[#F0B90B]'
+                  ? 'bg-[#00C087]/18 text-[#00C087]'
                   : 'bg-[#F6465D]/20 text-[#F6465D]'
               }`}
             >
@@ -189,10 +189,10 @@ export function SpotAccumulationPanel() {
               ) : (
                 <ArrowDownLeft className="h-3 w-3" />
               )}
-              {isAcc ? 'IMPORTANT · AKUMULASI SPOT' : 'EXCHANGE DEPOSIT · WASPADA JUAL'}
+              {isAcc ? 'INDIKASI BELI · TARIK DARI BURSA' : 'WASPADA JUAL · SETOR KE BURSA'}
             </span>
             <span className="rounded bg-[#1E2329] px-2 py-0.5 text-[10px] font-medium text-[#EAECEF]">
-              via {ev.exchangeLabel}
+              {isAcc ? `dari ${ev.exchangeLabel}` : `ke ${ev.exchangeLabel}`}
             </span>
           </div>
 
@@ -221,8 +221,8 @@ export function SpotAccumulationPanel() {
           </div>
           <p className="mt-1 text-xs text-[#EAECEF]">
             {isAcc
-              ? `Whale menarik & mengakumulasi ${formatCompactUsd(ev.amountUsd)} $${ev.baseAsset} keluar dari ${ev.exchangeLabel} ke dompet pribadi.`
-              : `Whale mengirim ${formatCompactUsd(ev.amountUsd)} $${ev.baseAsset} masuk ke ${ev.exchangeLabel} (potensi tekanan jual).`}
+              ? `Bandar menarik ${formatCompactUsd(ev.amountUsd)} $${ev.baseAsset} keluar dari ${ev.exchangeLabel} ke dompet pribadi (tanda beli & disimpan, tidak dijual di bursa).`
+              : `Bandar menyetor ${formatCompactUsd(ev.amountUsd)} $${ev.baseAsset} masuk ke ${ev.exchangeLabel} (tanda bersiap untuk dijual di bursa).`}
           </p>
         </div>
 
@@ -230,7 +230,7 @@ export function SpotAccumulationPanel() {
         <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-[#1E2329] bg-[#161A1E]/70 p-2.5 sm:grid-cols-2">
           <div className="min-w-0">
             <span className="text-[10px] uppercase tracking-wide text-[#848E9C]">
-              Alamat Dompet Whale
+              Alamat Dompet Bandar
             </span>
             <div className="mt-0.5 flex items-center gap-1.5">
               <code className="truncate font-mono text-[11px] text-[#EAECEF]">
@@ -249,7 +249,7 @@ export function SpotAccumulationPanel() {
 
           <div>
             <span className="text-[10px] uppercase tracking-wide text-[#848E9C]">
-              Perkiraan Modal Bandar vs Harga Sekarang
+              {isAcc ? 'Perkiraan Harga Beli Bandar vs Sekarang' : 'Harga Saat Disetor vs Sekarang'}
             </span>
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
               <span className="font-mono tabular-nums text-xs font-semibold text-[#EAECEF]">
@@ -262,16 +262,20 @@ export function SpotAccumulationPanel() {
                     : 'bg-[#F0B90B]/15 text-[#F0B90B]'
                 }`}
               >
-                Live {formatPrice(ev.livePrice)} ({ev.vsLivePercent >= 0 ? '+' : ''}
+                Sekarang {formatPrice(ev.livePrice)} ({ev.vsLivePercent >= 0 ? '+' : ''}
                 {ev.vsLivePercent}%)
               </span>
             </div>
-            <p className={`mt-1 text-[10px] ${isCheapNow ? 'text-[#00C087]' : 'text-[#F0B90B]'}`}>
+            <p
+              className={`mt-1 text-[10px] ${
+                !isAcc ? 'text-[#F6465D]' : isCheapNow ? 'text-[#00C087]' : 'text-[#F0B90B]'
+              }`}
+            >
               {isAcc
                 ? isCheapNow
-                  ? '✅ Harga sekarang masih murah / dekat modal bandar — layak pantau DCA.'
-                  : '⚠️ Harga sudah naik jauh dari modal bandar — tunggu koreksi, jangan FOMO.'
-                : '⚠️ Bandar setor ke bursa — hati-hati jika mau beli sekarang.'}
+                  ? '✅ Harga sekarang masih dekat modal bandar — cocok dipantau untuk cicil beli (DCA).'
+                  : '⚠️ Harga sudah naik jauh dari modal bandar — tunggu koreksi dulu, jangan FOMO.'
+                : '⚠️ Bandar baru setor koin ke bursa — hati-hati rawan turun kalau mau beli sekarang.'}
             </p>
           </div>
         </div>
@@ -355,10 +359,10 @@ export function SpotAccumulationPanel() {
             <Sparkles className="h-4 w-4 text-[#F0B90B]" />
             <div>
               <h2 className="text-sm font-semibold text-[#EAECEF]">
-                Radar Akumulasi Spot Bandar On-Chain (Coinbase Prime · Binance · OKX · Bybit · Kraken)
+                Koin yang Sedang Diborong Bandar Spot (Tarik dari Bursa)
               </h2>
               <p className="text-[11px] text-[#848E9C]">
-                100% live dari blockchain Ethereum (Blockscout v2) — otomatis menyaring token scam & transfer internal bursa.
+                Menampilkan koin yang ditarik bandar dari bursa (Coinbase, Binance, OKX, Bybit, Kraken) ke dompet pribadi — tanda sedang beli &amp; simpan.
               </p>
             </div>
           </div>
@@ -370,7 +374,7 @@ export function SpotAccumulationPanel() {
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${feedQuery.isFetching ? 'animate-spin text-[#F0B90B]' : ''}`} />
-            <span>Scan On-Chain</span>
+            <span>Cek Terbaru</span>
           </button>
         </div>
 
@@ -389,7 +393,7 @@ export function SpotAccumulationPanel() {
                         {c.tokenName} <span className="text-[#F0B90B]">(${c.baseAsset})</span>
                       </span>
                       <p className="text-[10px] text-[#848E9C]">
-                        {c.count}x penarikan · {Array.from(c.exchanges).join(', ')}
+                        {c.count}x tarik simpan (Indikasi Beli) · {Array.from(c.exchanges).join(', ')}
                       </p>
                     </div>
                     <span className="font-mono tabular-nums text-sm font-bold text-[#00C087]">
@@ -399,7 +403,7 @@ export function SpotAccumulationPanel() {
 
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#1E2329] pt-2">
                     <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
-                      Est. Bandar {formatPrice(c.avgEstPrice)} · Live{' '}
+                      Est. Modal {formatPrice(c.avgEstPrice)} · Kini{' '}
                       <strong className={diffPct <= 3 ? 'text-[#00C087]' : 'text-[#F0B90B]'}>
                         {diffPct >= 0 ? '+' : ''}
                         {diffPct.toFixed(1)}%
@@ -418,7 +422,7 @@ export function SpotAccumulationPanel() {
                         onClick={() => openSetupForCoin(c.symbol, 'SPOT')}
                         className="rounded-md bg-[#F0B90B] px-2 py-1 text-[10px] font-bold text-[#0B0E11]"
                       >
-                        Spot DCA
+                        Cicil Spot
                       </button>
                     </div>
                   </div>
@@ -429,8 +433,8 @@ export function SpotAccumulationPanel() {
         ) : (
           <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-5 text-center text-xs text-[#848E9C]">
             {feedQuery.isLoading
-              ? 'Memindai transaksi ERC-20 terbaru dari Coinbase Prime, Binance, OKX, Bybit, Kraken...'
-              : 'Belum ada penarikan token non-stablecoin besar di atas batas filter saat ini — coba turunkan batas nominal atau klik Scan On-Chain.'}
+              ? 'Sedang memindai transaksi koin besar terbaru dari Coinbase, Binance, OKX, Bybit, Kraken...'
+              : 'Belum ada penarikan koin besar di atas batas nominal saat ini — coba turunkan batas nominal atau klik Cek Terbaru.'}
           </div>
         )}
       </section>
@@ -440,10 +444,10 @@ export function SpotAccumulationPanel() {
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wide text-[#EAECEF]">
-              Inspeksi Dompet Whale Custom (ERC-20 Ethereum)
+              Cek Dompet Bandar Tertentu (Jaringan Ethereum)
             </h3>
             <p className="text-[11px] text-[#848E9C]">
-              Tempel alamat dompet bandar (mis. <code className="text-[#F0B90B]">0x3673656B198a56aD0e66712c5afBb17f44372377</code>) untuk cek token yang sedang diakumulasi.
+              Tempel alamat dompet bandar (mis. <code className="text-[#F0B90B]">0x3673656B198a56aD0e66712c5afBb17f44372377</code>) untuk lihat koin yang sedang dibeli/disimpan atau disetor ke bursa.
             </p>
           </div>
         </div>
@@ -462,7 +466,7 @@ export function SpotAccumulationPanel() {
             className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#F0B90B] px-4 text-xs font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90"
           >
             <Search className="h-3.5 w-3.5" />
-            <span>Cek Akumulasi Dompet</span>
+            <span>Cek Isi Transaksi</span>
           </button>
           {inspectedAddress && (
             <button
@@ -482,7 +486,7 @@ export function SpotAccumulationPanel() {
           <div className="mt-3 space-y-2.5 border-t border-[#2B3139] pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-[#38BDF8]">
-                Hasil Inspeksi: <code className="font-mono">{inspectedAddress}</code>
+                Hasil Pengecekan: <code className="font-mono">{inspectedAddress}</code>
               </span>
               <a
                 href={`https://intel.arkm.com/explorer/address/${inspectedAddress}`}
@@ -496,11 +500,11 @@ export function SpotAccumulationPanel() {
             </div>
             {inspectQuery.isLoading ? (
               <p className="py-4 text-center text-xs text-[#848E9C]">
-                Mengambil riwayat transfer ERC-20 on-chain...
+                Mengambil riwayat transaksi dompet ini...
               </p>
             ) : (inspectQuery.data ?? []).length === 0 ? (
               <p className="py-4 text-center text-xs text-[#848E9C]">
-                Tidak ditemukan akumulasi token Binance Spot ≥ $25K pada 50 transfer ERC-20 terbaru dompet ini.
+                Belum ditemukan transaksi koin Binance Spot ≥ $25K pada 50 transfer terbaru dompet ini.
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -517,9 +521,9 @@ export function SpotAccumulationPanel() {
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'ACCUMULATION', label: 'Akumulasi (Keluar Bursa)' },
-                { id: 'DISTRIBUTION', label: 'Deposit ke Bursa (Jual)' },
-                { id: 'ALL', label: 'Semua Arus' },
+                { id: 'ACCUMULATION', label: 'Indikasi Beli (Tarik Bursa)' },
+                { id: 'DISTRIBUTION', label: 'Waspada Jual (Setor Bursa)' },
+                { id: 'ALL', label: 'Semua (Beli & Jual)' },
               ] as Array<{ id: FlowFilter; label: string }>
             ).map((opt) => (
               <button
@@ -558,8 +562,8 @@ export function SpotAccumulationPanel() {
         {filteredEvents.length === 0 ? (
           <div className="cp-card p-8 text-center text-xs text-[#848E9C]">
             {feedQuery.isLoading
-              ? 'Memuat data transaksi whale on-chain...'
-              : 'Belum ada transaksi yang memenuhi filter nominal/arah ini. Coba pilih nominal ≥$50K atau klik Scan On-Chain.'}
+              ? 'Memuat data transaksi bandar Spot...'
+              : 'Belum ada transaksi yang sesuai filter ini. Coba pilih nominal ≥$50K atau klik Cek Terbaru.'}
           </div>
         ) : (
           <div className="space-y-3">{filteredEvents.map(renderEventCard)}</div>

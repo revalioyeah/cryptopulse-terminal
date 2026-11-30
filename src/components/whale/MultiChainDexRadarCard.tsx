@@ -41,10 +41,10 @@ export function MultiChainDexRadarCard() {
           <Layers className="h-4 w-4 text-[#38BDF8]" />
           <div>
             <h2 className="text-sm font-semibold text-[#EAECEF]">
-              Radar Arus DEX Multi-Chain (Arbitrum · Base · Solana · Optimism)
+              Pantauan Beli vs Jual di DEX (Arbitrum · Base · Solana · Optimism)
             </h2>
             <p className="text-[11px] text-[#848E9C]">
-              Pantau perbandingan order Beli vs Jual di DEX secara live — deteksi dini token ekosistem L2 &amp; Solana sebelum ramai di CEX.
+              Perbandingan jumlah transaksi Beli vs Jual langsung di pasar DEX — bantu lihat koin yang mulai ramai diborong sebelum ramai di bursa besar.
             </p>
           </div>
         </div>
@@ -83,7 +83,7 @@ export function MultiChainDexRadarCard() {
         </div>
       ) : rows.length === 0 ? (
         <p className="py-5 text-center text-xs text-[#5E6673]">
-          Data DEX Multi-Chain sedang dimuat atau kosong pada filter ini.
+          Data transaksi DEX sedang dimuat atau belum tersedia di jaringan ini.
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -95,6 +95,12 @@ export function MultiChainDexRadarCard() {
                 : item.verdict === 'DISTRIBUSI'
                   ? 'bg-[#F6465D]/15 text-[#F6465D]'
                   : 'bg-[#1E2329] text-[#848E9C]';
+            const verdictLabel =
+              item.verdict === 'AKUMULASI'
+                ? 'BANYAK DIBELI'
+                : item.verdict === 'DISTRIBUSI'
+                  ? 'BANYAK DIJUAL'
+                  : 'SEIMBANG';
 
             return (
               <div
@@ -109,11 +115,11 @@ export function MultiChainDexRadarCard() {
                         {item.chainLabel}
                       </span>
                       <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${verdictClass}`}>
-                        {item.verdict}
+                        {verdictLabel}
                       </span>
                     </div>
                     <p className="font-mono tabular-nums mt-0.5 text-[11px] text-[#848E9C]">
-                      Vol 24h {formatCompactUsd(item.volume24hUsd)} · Liq {formatCompactUsd(item.liquidityUsd)}
+                      Volume 24J {formatCompactUsd(item.volume24hUsd)} · Likuiditas {formatCompactUsd(item.liquidityUsd)}
                     </p>
                   </div>
 
@@ -135,10 +141,10 @@ export function MultiChainDexRadarCard() {
                 <div>
                   <div className="mb-1 flex items-center justify-between text-[10px]">
                     <span className="font-mono tabular-nums text-[#00C087]">
-                      Beli 24h: {item.buys24h} ({item.buyPressurePct}%)
+                      Beli 24J: {item.buys24h} ({item.buyPressurePct}%)
                     </span>
                     <span className="font-mono tabular-nums text-[#F6465D]">
-                      Jual: {item.sells24h}
+                      Jual 24J: {item.sells24h}
                     </span>
                   </div>
                   <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[#F6465D]/40">
@@ -151,7 +157,7 @@ export function MultiChainDexRadarCard() {
 
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <span className="text-[10px] text-[#5E6673]">
-                    1H: {item.buys1h}B / {item.sells1h}S · {item.dexId}
+                    1 Jam Terakhir: {item.buys1h} Beli / {item.sells1h} Jual · {item.dexId}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {hasBinance && (

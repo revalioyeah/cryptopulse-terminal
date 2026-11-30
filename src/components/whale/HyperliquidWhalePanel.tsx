@@ -21,6 +21,18 @@ import { useAppStore } from '../../store/useAppStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatCompactUsd, formatPrice, formatShortTime } from '../../utils/format';
 
+function formatFillDirectionId(dir: string | undefined, side: 'BUY' | 'SELL'): string {
+  const raw = (dir ?? '').trim().toLowerCase();
+  if (raw === 'open long') return 'Buka Long (Naik)';
+  if (raw === 'close long') return 'Tutup Long';
+  if (raw === 'open short') return 'Buka Short (Turun)';
+  if (raw === 'close short') return 'Tutup Short';
+  if (raw.includes('long > short')) return 'Balik Arah ke Short';
+  if (raw.includes('short > long')) return 'Balik Arah ke Long';
+  if (dir && dir.trim()) return dir;
+  return side === 'BUY' ? 'Beli' : 'Jual';
+}
+
 export function HyperliquidWhalePanel() {
   const coinsMap = useAppStore((s) => s.coinsMap);
   const openAnalysis = useAppStore((s) => s.openAnalysis);
@@ -54,7 +66,7 @@ export function HyperliquidWhalePanel() {
     staleTime: 25_000,
   });
 
-  const snapshots = snapshotsQuery.data ?? [];
+  const snapshots = useMemo(() => snapshotsQuery.data ?? [], [snapshotsQuery.data]);
   const consensus = useMemo(() => computeHyperliquidConsensus(snapshots), [snapshots]);
 
   const handleAddWallet = () => {
@@ -75,7 +87,7 @@ export function HyperliquidWhalePanel() {
     }
     setNewAddress('');
     setNewLabel('');
-    pushToast('Dompet Whale Ditambahkan', 'Posisi live dompet Hyperliquid ini akan dipantau & disinkron ke Cloud Gist.', 'success');
+    pushToast('Dompet Whale Ditambahkan', 'Posisi live dompet Hyperliquid ini akan dipantau & disinkron ke Cloud.', 'success');
   };
 
   return (
@@ -87,10 +99,10 @@ export function HyperliquidWhalePanel() {
             <Users className="h-4 w-4 text-[#F0B90B]" />
             <div>
               <h2 className="text-sm font-semibold text-[#EAECEF]">
-                Konsensus Posisi Smart-Money Hyperliquid ({snapshots.length} Dompet Aktif)
+                Arah Mayoritas Whale Futures ({snapshots.length} Dompet Aktif)
               </h2>
               <p className="text-[11px] text-[#848E9C]">
-                100% live on-chain dari Hyperliquid Mainnet — agregasi total posisi LONG vs SHORT ($) para whale berkapitalisasi besar.
+                Data live Hyperliquid — melihat apakah pemain bermodal besar sedang ramai pasang NAIK (Long) atau TURUN (Short).
               </p>
             </div>
           </div>
@@ -102,7 +114,7 @@ export function HyperliquidWhalePanel() {
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${snapshotsQuery.isFetching ? 'animate-spin text-[#F0B90B]' : ''}`} />
-            <span>Refresh Posisi</span>
+            <span>Perbarui Posisi</span>
           </button>
         </div>
 
@@ -128,7 +140,7 @@ export function HyperliquidWhalePanel() {
                       }`}
                     >
                       {isLong ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                      {row.dominantSide} {row.dominancePct}%
+                      {isLong ? 'NAIK' : 'TURUN'} {row.dominancePct}%
                     </span>
                   </div>
 
@@ -139,10 +151,10 @@ export function HyperliquidWhalePanel() {
 
                   <div className="mt-1.5 flex items-center justify-between font-mono tabular-nums text-[10px]">
                     <span className="text-[#00C087]">
-                      L {formatCompactUsd(row.longUsd)} ({row.longCount})
+                      Naik {formatCompactUsd(row.longUsd)} ({row.longCount})
                     </span>
                     <span className="text-[#F6465D]">
-                      S {formatCompactUsd(row.shortUsd)} ({row.shortCount})
+                      Turun {formatCompactUsd(row.shortUsd)} ({row.shortCount})
                     </span>
                   </div>
 
@@ -152,12 +164,12 @@ export function HyperliquidWhalePanel() {
                       onClick={() =>
                         openSetupForCoin(row.symbol, 'FUTURES', {
                           direction: row.dominantSide,
-                          notes: `Konsensus Hyperliquid Whale: ${row.dominantSide} ${row.dominancePct}% (${formatCompactUsd(isLong ? row.longUsd : row.shortUsd)})`,
+                          notes: `Arah Mayoritas Whale Hyperliquid: ${row.dominantSide} ${row.dominancePct}% (${formatCompactUsd(isLong ? row.longUsd : row.shortUsd)})`,
                         })
                       }
                       className="mt-2.5 w-full rounded-lg border border-[#2B3139] bg-[#161A1E] py-1.5 text-[10px] font-semibold text-[#F0B90B] hover:border-[#F0B90B]/60"
                     >
-                      Ikuti {row.dominantSide} ke Setup
+                      Ikuti {isLong ? 'Long (Naik)' : 'Short (Turun)'} ke Setup
                     </button>
                   )}
                 </div>
@@ -167,7 +179,7 @@ export function HyperliquidWhalePanel() {
         ) : (
           <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-5 text-center text-xs text-[#848E9C]">
             {snapshotsQuery.isLoading
-              ? 'Mengambil posisi live dompet Top Whale Hyperliquid...'
+              ? 'Mengambil posisi live dompet Whale Hyperliquid...'
               : 'Belum ada posisi terbuka yang terdeteksi.'}
           </div>
         )}
@@ -176,21 +188,21 @@ export function HyperliquidWhalePanel() {
       {/* Follow Custom Hyperliquid Whale Wallet */}
       <section className="cp-card p-4">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-[#EAECEF]">
-          Follow Dompet Whale Hyperliquid Custom (Sync Cloud HP ↔ Web)
+          Ikuti Dompet Whale Hyperliquid Pilihan (Otomatis Sync HP ↔ Web)
         </h3>
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-12">
           <input
             type="text"
             value={newAddress}
             onChange={(e) => setNewAddress(e.target.value)}
-            placeholder="Alamat dompet 0x..."
+            placeholder="Tempel alamat dompet 0x..."
             className="min-h-[42px] rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 font-mono text-xs text-[#EAECEF] placeholder:text-[#5E6673] focus:border-[#F0B90B] focus:outline-none sm:col-span-6"
           />
           <input
             type="text"
             value={newLabel}
             onChange={(e) => setNewLabel(e.target.value)}
-            placeholder="Label (mis. Smart Money #1)"
+            placeholder="Nama panggilan (mis. Bandar #1)"
             className="min-h-[42px] rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#EAECEF] placeholder:text-[#5E6673] focus:border-[#F0B90B] focus:outline-none sm:col-span-4"
           />
           <button
@@ -199,7 +211,7 @@ export function HyperliquidWhalePanel() {
             className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#F0B90B] px-3 text-xs font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90 sm:col-span-2"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Follow</span>
+            <span>Ikuti</span>
           </button>
         </div>
       </section>
@@ -217,7 +229,7 @@ export function HyperliquidWhalePanel() {
                     <h3 className="text-sm font-bold text-[#EAECEF]">{snap.label}</h3>
                     {snap.isCustom && (
                       <span className="rounded bg-[#38BDF8]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#38BDF8]">
-                        CUSTOM FOLLOW
+                        DIIKUTI
                       </span>
                     )}
                     <code className="font-mono text-[11px] text-[#848E9C]">
@@ -226,13 +238,13 @@ export function HyperliquidWhalePanel() {
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-3 font-mono tabular-nums text-[11px]">
                     <span className="text-[#848E9C]">
-                      Ekuitas: <strong className="text-[#EAECEF]">{formatCompactUsd(snap.accountValueUsd)}</strong>
+                      Saldo Akun: <strong className="text-[#EAECEF]">{formatCompactUsd(snap.accountValueUsd)}</strong>
                     </span>
                     <span className="text-[#848E9C]">
                       Total Posisi: <strong className="text-[#F0B90B]">{formatCompactUsd(snap.totalNotionalUsd)}</strong>
                     </span>
                     <span className="text-[#848E9C]">
-                      uPnL:{' '}
+                      Untung/Rugi:{' '}
                       <strong className={snap.totalUnrealizedPnl >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'}>
                         {snap.totalUnrealizedPnl >= 0 ? '+' : '-'}
                         {formatCompactUsd(Math.abs(snap.totalUnrealizedPnl))}
@@ -256,14 +268,14 @@ export function HyperliquidWhalePanel() {
                     onClick={() => setExpandedAddress(isExpanded ? null : snap.address)}
                     className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-[11px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60"
                   >
-                    <span>Limit Orders & Fills</span>
+                    <span>Antrean &amp; Riwayat</span>
                     {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </button>
                   {snap.isCustom && (
                     <button
                       type="button"
                       onClick={() => removeTrackedWhaleWallet(snap.address, 'HYPERLIQUID')}
-                      title="Berhenti follow"
+                      title="Berhenti ikuti"
                       className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-[#F6465D]/40 bg-[#F6465D]/10 px-2 text-[#F6465D] hover:bg-[#F6465D] hover:text-white"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -276,16 +288,16 @@ export function HyperliquidWhalePanel() {
               <div className="overflow-x-auto p-3">
                 {snap.positions.length === 0 ? (
                   <p className="py-3 text-center text-xs text-[#848E9C]">
-                    Dompet ini sedang tidak memiliki posisi Futures terbuka ≥ $10K.
+                    Dompet ini sedang tidak membuka posisi Futures ≥ $10K.
                   </p>
                 ) : (
                   <table className="w-full min-w-[660px] text-left text-xs">
                     <thead>
                       <tr className="border-b border-[#2B3139] text-[10px] uppercase text-[#848E9C]">
                         <th className="py-1.5 pr-2">Koin</th>
-                        <th className="py-1.5 pr-2">Arah</th>
+                        <th className="py-1.5 pr-2">Arah Taruhan</th>
                         <th className="py-1.5 pr-2 text-right">Nilai Posisi</th>
-                        <th className="py-1.5 pr-2 text-right">Harga Modal</th>
+                        <th className="py-1.5 pr-2 text-right">Harga Masuk</th>
                         <th className="py-1.5 pr-2 text-right">Batas Hangus (Liq)</th>
                         <th className="py-1.5 pr-2 text-right">Untung / Rugi</th>
                         <th className="py-1.5 text-right">Aksi</th>
@@ -311,7 +323,7 @@ export function HyperliquidWhalePanel() {
                                     : 'bg-[#F6465D]/15 text-[#F6465D]'
                                 }`}
                               >
-                                {pos.direction}
+                                {pos.direction === 'LONG' ? 'LONG (NAIK)' : 'SHORT (TURUN)'}
                               </span>
                             </td>
                             <td className="font-mono tabular-nums py-2 pr-2 text-right font-semibold">
@@ -350,7 +362,7 @@ export function HyperliquidWhalePanel() {
                                     onClick={() =>
                                       openSetupForCoin(pos.symbol, 'FUTURES', {
                                         direction: pos.direction,
-                                        notes: `Follow ${snap.label}: ${pos.direction} ${pos.coin} ${formatCompactUsd(pos.positionValueUsd)} @ ${formatPrice(pos.entryPx)} (${pos.leverage}x)`,
+                                        notes: `Ikuti ${snap.label}: ${pos.direction} ${pos.coin} ${formatCompactUsd(pos.positionValueUsd)} @ ${formatPrice(pos.entryPx)} (${pos.leverage}x)`,
                                       })
                                     }
                                     className="inline-flex items-center gap-1 rounded-md bg-[#F0B90B] px-2 py-1 text-[10px] font-bold text-[#0B0E11]"
@@ -374,12 +386,12 @@ export function HyperliquidWhalePanel() {
                 <div className="grid grid-cols-1 gap-3 border-t border-[#2B3139] bg-[#0B0E11]/60 p-3.5 lg:grid-cols-2">
                   <div>
                     <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#F0B90B]">
-                      Open Limit Orders ({detailQuery.data?.openOrders.length ?? 0})
+                      Antrean Order Menunggu ({detailQuery.data?.openOrders.length ?? 0})
                     </h4>
                     {detailQuery.isLoading ? (
-                      <p className="text-xs text-[#848E9C]">Memuat limit orders...</p>
+                      <p className="text-xs text-[#848E9C]">Memuat antrean order...</p>
                     ) : (detailQuery.data?.openOrders ?? []).length === 0 ? (
-                      <p className="text-xs text-[#5E6673]">Tidak ada pending limit order terbuka.</p>
+                      <p className="text-xs text-[#5E6673]">Tidak ada antrean order yang menunggu.</p>
                     ) : (
                       <div className="space-y-1.5">
                         {(detailQuery.data?.openOrders ?? []).map((o, idx) => (
@@ -395,7 +407,7 @@ export function HyperliquidWhalePanel() {
                                     : 'bg-[#F6465D]/15 text-[#F6465D]'
                                 }`}
                               >
-                                {o.side}
+                                {o.side === 'BUY' ? 'ANTRE BELI' : 'ANTRE JUAL'}
                               </span>
                               <span className="font-bold text-[#EAECEF]">{o.coin}</span>
                               <span className="font-mono tabular-nums text-[#848E9C]">
@@ -413,12 +425,12 @@ export function HyperliquidWhalePanel() {
 
                   <div>
                     <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#38BDF8]">
-                      Eksekusi Terbaru ({detailQuery.data?.recentFills.length ?? 0})
+                      Transaksi Terbaru ({detailQuery.data?.recentFills.length ?? 0})
                     </h4>
                     {detailQuery.isLoading ? (
-                      <p className="text-xs text-[#848E9C]">Memuat riwayat fills...</p>
+                      <p className="text-xs text-[#848E9C]">Memuat riwayat transaksi...</p>
                     ) : (detailQuery.data?.recentFills ?? []).length === 0 ? (
-                      <p className="text-xs text-[#5E6673]">Belum ada riwayat eksekusi terbaru.</p>
+                      <p className="text-xs text-[#5E6673]">Belum ada riwayat transaksi terbaru.</p>
                     ) : (
                       <div className="space-y-1.5">
                         {(detailQuery.data?.recentFills ?? []).map((f, idx) => (
@@ -434,7 +446,7 @@ export function HyperliquidWhalePanel() {
                                     : 'bg-[#F6465D]/15 text-[#F6465D]'
                                 }`}
                               >
-                                {f.dir || f.side}
+                                {formatFillDirectionId(f.dir, f.side)}
                               </span>
                               <span className="font-bold text-[#EAECEF]">{f.coin}</span>
                               <span className="font-mono tabular-nums text-[#848E9C]">
