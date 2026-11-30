@@ -6,6 +6,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { formatDateTime, formatPrice, formatRawPrice } from '../../utils/format';
 import { CoinSearchSelect } from '../ui/CoinSearchSelect';
 import { Modal } from '../ui/Modal';
+import { CoinLogo } from '../ui/CoinLogo';
 
 export function PriceAlertsModal() {
   const open = useAppStore((s) => s.priceAlertsModalOpen);
@@ -218,6 +219,7 @@ export function PriceAlertsModal() {
                         ) : (
                           <Bell className="h-3.5 w-3.5 text-[#848E9C]" />
                         )}
+                        <CoinLogo symbol={alert.baseAsset} size={18} />
                         <span className="text-xs font-bold text-[#EAECEF]">
                           {alert.baseAsset}/USDT
                         </span>

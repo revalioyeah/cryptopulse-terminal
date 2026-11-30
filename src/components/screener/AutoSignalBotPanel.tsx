@@ -26,6 +26,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatPrice, formatShortTime } from '../../utils/format';
 import { SpotFunnelPanel } from './SpotFunnelPanel';
+import { CoinLogo } from '../ui/CoinLogo';
 
 const COOLDOWN_OPTIONS = [
   { label: '2 Menit', value: 120 },
@@ -661,6 +662,7 @@ export function AutoSignalBotPanel() {
                       ) : (
                         <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F6465D]" />
                       )}
+                      <CoinLogo symbol={a.baseAsset} size={18} />
                       <span className="font-bold text-[#EAECEF]">{a.baseAsset}</span>
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
@@ -813,6 +815,7 @@ export function AutoSignalBotPanel() {
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <CoinLogo symbol={log.baseAsset} size={18} />
                     <span className="text-xs font-bold text-[#EAECEF]">{log.baseAsset}</span>
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${

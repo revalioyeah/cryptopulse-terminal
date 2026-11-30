@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Flame, TrendingDown, TrendingUp } from 'lucide-react';
 import type { Coin } from '../../types';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../utils/format';
+import { CoinLogo } from '../ui/CoinLogo';
 
 interface TopMoversProps {
   coins: Coin[];
@@ -32,6 +33,7 @@ function MoverRows({
               </span>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
+                  <CoinLogo symbol={coin.baseAsset} size={20} />
                   <span className="text-sm font-semibold text-[#EAECEF]">{coin.baseAsset}</span>
                   <span className="truncate rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-[#8B949E]">
                     {coin.sector}

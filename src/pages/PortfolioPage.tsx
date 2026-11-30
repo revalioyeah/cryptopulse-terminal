@@ -33,6 +33,7 @@ import { PartialSellModal } from '../components/portfolio/PartialSellModal';
 import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
 import { Modal } from '../components/ui/Modal';
 import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
+import { CoinLogo } from '../components/ui/CoinLogo';
 
 const ALLOC_COLORS = ['#F0B90B', '#00C087', '#38BDF8', '#FB923C', '#EC4899', '#94A3B8'];
 
@@ -533,6 +534,7 @@ export function PortfolioPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
+                            <CoinLogo symbol={item.baseAsset} size={26} />
                             <span className="text-base font-bold text-[#EAECEF]">{item.baseAsset}</span>
                             <span className="text-xs text-[#8B949E]">{item.name}</span>
                           </div>
@@ -862,7 +864,10 @@ export function PortfolioPage() {
                           {log.action.replaceAll('_', ' ')}
                         </span>
                         {log.baseAsset && (
-                          <span className="font-bold text-[#EAECEF]">{log.baseAsset}</span>
+                          <span className="inline-flex items-center gap-1 font-bold text-[#EAECEF]">
+                            <CoinLogo symbol={log.baseAsset} size={16} />
+                            {log.baseAsset}
+                          </span>
                         )}
                         <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
                           {formatDateTime(log.timestamp)}

@@ -18,6 +18,7 @@ import { useTradingStore } from '../store/useTradingStore';
 import { formatCompactUsd, formatPercent, formatPrice } from '../utils/format';
 import { AutoSignalBotPanel } from '../components/screener/AutoSignalBotPanel';
 import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
+import { CoinLogo } from '../components/ui/CoinLogo';
 
 type SortKey = 'price' | 'priceChangePercent24h' | 'quoteVolume24h' | 'rsi14' | 'oiChange24h' | 'volumeSpikeRatio';
 
@@ -444,6 +445,7 @@ export function ScreenerPage() {
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="flex items-center gap-1.5">
+                          <CoinLogo symbol={coin.baseAsset} size={20} />
                           <span className="font-semibold text-[#EAECEF]">{coin.baseAsset}</span>
                           <span
                             className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
@@ -563,6 +565,7 @@ export function ScreenerPage() {
                     </button>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <CoinLogo symbol={coin.baseAsset} size={22} />
                         <span className="text-sm font-bold text-[#EAECEF]">{coin.baseAsset}</span>
                         <span
                           className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${

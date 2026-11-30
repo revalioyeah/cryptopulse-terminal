@@ -16,6 +16,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { usePortfolioStore } from '../../store/usePortfolioStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatCompactUsd, formatPercent, formatPrice, formatUsd } from '../../utils/format';
+import { CoinLogo } from '../ui/CoinLogo';
 
 interface SpotFunnelPanelProps {
   report: SpotFunnelReport | null;
@@ -313,6 +314,7 @@ export function SpotFunnelPanel({
                       <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] text-[#848E9C]">
                         #{cand.marketCapRank}
                       </span>
+                      <CoinLogo symbol={cand.baseAsset} size={22} />
                       <span className="text-sm font-bold text-[#EAECEF]">{cand.baseAsset}</span>
                       <span className="rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] text-[#848E9C]">
                         {cand.sector}

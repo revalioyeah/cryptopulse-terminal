@@ -14,6 +14,7 @@ import type { NavTabId } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatPercent, formatPrice } from '../../utils/format';
+import { CoinLogo } from '../ui/CoinLogo';
 
 interface QuickSearchModalProps {
   open: boolean;
@@ -179,6 +180,7 @@ function QuickSearchModalDialog({ onClose }: { onClose: () => void }) {
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
+                            <CoinLogo symbol={c.baseAsset} size={22} />
                             <span className="text-sm font-bold text-[#EAECEF]">{c.baseAsset}</span>
                             <span
                               className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${

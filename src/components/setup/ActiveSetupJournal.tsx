@@ -18,6 +18,7 @@ import { exportTradingJournalCsv } from '../../utils/csvExport';
 import { formatDateTime, formatPercent, formatPrice, formatUsd } from '../../utils/format';
 import { formatFuturesSetupTelegram, formatSpotSetupTelegram } from '../../utils/telegramFormatters';
 import { ConfirmModal } from '../ui/ConfirmModal';
+import { CoinLogo } from '../ui/CoinLogo';
 
 const STATUS_OPTIONS: SetupStatus[] = ['Waiting', 'Running', 'Hit TP', 'Hit SL'];
 type JournalStatusFilter = 'ALL' | 'RUNNING' | 'WAITING' | 'CLOSED';
@@ -541,6 +542,7 @@ export function ActiveSetupJournal() {
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <CoinLogo symbol={item.baseAsset} size={22} />
                         <span className="text-sm font-bold text-[#EAECEF]">
                           {item.baseAsset}/USDT
                         </span>
@@ -814,6 +816,7 @@ export function ActiveSetupJournal() {
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <CoinLogo symbol={item.baseAsset} size={22} />
                       <span className="text-sm font-bold text-[#EAECEF]">
                         {item.baseAsset}/USDT
                       </span>

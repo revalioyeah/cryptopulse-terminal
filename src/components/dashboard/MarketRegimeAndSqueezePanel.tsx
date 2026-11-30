@@ -5,6 +5,7 @@ import type { Coin } from '../../types';
 import { fetchBulkPerpMetricsMap } from '../../services/adapters/derivativesAdapter';
 import { fetchStablecoinLiquidity } from '../../services/adapters/macroLiquidityAdapter';
 import { formatCompactUsd, formatPercent } from '../../utils/format';
+import { CoinLogo } from '../ui/CoinLogo';
 
 interface MarketRegimeAndSqueezePanelProps {
   coins: Coin[];
@@ -293,7 +294,10 @@ export function MarketRegimeAndSqueezePanel({
                       onClick={() => onSelectCoin(item.symbol)}
                       className="flex w-full items-center justify-between rounded-lg bg-[#0B0E11] px-2 py-1 text-[11px] hover:border-[#00C087]/50"
                     >
-                      <span className="font-bold text-[#EAECEF]">{item.baseAsset}</span>
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#EAECEF]">
+                        <CoinLogo symbol={item.baseAsset} size={16} />
+                        {item.baseAsset}
+                      </span>
                       <span className="font-mono tabular-nums font-semibold text-[#F6465D]">
                         {item.fundingRate8h.toFixed(3)}%
                       </span>
@@ -319,7 +323,10 @@ export function MarketRegimeAndSqueezePanel({
                       onClick={() => onSelectCoin(item.symbol)}
                       className="flex w-full items-center justify-between rounded-lg bg-[#0B0E11] px-2 py-1 text-[11px] hover:border-[#F6465D]/50"
                     >
-                      <span className="font-bold text-[#EAECEF]">{item.baseAsset}</span>
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#EAECEF]">
+                        <CoinLogo symbol={item.baseAsset} size={16} />
+                        {item.baseAsset}
+                      </span>
                       <span className="font-mono tabular-nums font-semibold text-[#00C087]">
                         +{item.fundingRate8h.toFixed(3)}%
                       </span>

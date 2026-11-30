@@ -7,6 +7,7 @@ import {
 } from '../../services/adapters/multiChainDexAdapter';
 import { useAppStore } from '../../store/useAppStore';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../utils/format';
+import { CoinLogo } from '../ui/CoinLogo';
 
 const CHAIN_TABS: Array<{ id: MultiChainId | 'ALL'; label: string }> = [
   { id: 'ALL', label: 'Semua L2 & SOL' },
@@ -110,6 +111,7 @@ export function MultiChainDexRadarCard() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <CoinLogo symbol={item.baseAsset} size={22} />
                       <span className="text-sm font-bold text-[#EAECEF]">{item.baseAsset}</span>
                       <span className="rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] font-semibold text-[#38BDF8]">
                         {item.chainLabel}

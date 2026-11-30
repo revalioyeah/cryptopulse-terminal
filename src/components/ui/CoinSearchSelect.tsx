@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 import type { Coin } from '../../types';
 import { formatPercent, formatPrice } from '../../utils/format';
+import { CoinLogo } from './CoinLogo';
 
 interface CoinSearchSelectProps {
   coins: Coin[];
@@ -77,11 +78,14 @@ export function CoinSearchSelect({
         }}
         className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-left text-xs font-bold text-[#EAECEF] transition hover:border-[#F0B90B]/60"
       >
-        <span className="truncate">
+        <span className="flex min-w-0 items-center gap-2 truncate">
+          {selected && <CoinLogo symbol={selected.baseAsset} size={22} />}
+          <span className="truncate">
           {selected ? `${selected.baseAsset}/USDT` : 'Pilih Coin'}
           {selected && selected.name !== selected.baseAsset && (
             <span className="ml-1.5 font-normal text-[#848E9C]">— {selected.name}</span>
           )}
+          </span>
         </span>
         <ChevronDown className={`h-4 w-4 shrink-0 text-[#848E9C] transition ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -124,6 +128,7 @@ export function CoinSearchSelect({
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
+                      <CoinLogo symbol={c.baseAsset} size={20} />
                       <span className="font-bold">{c.baseAsset}</span>
                       <span className="text-[10px] text-[#5E6673]">/USDT</span>
                       {showMarketBadge && (

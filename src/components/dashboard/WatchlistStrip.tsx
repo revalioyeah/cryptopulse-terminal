@@ -1,6 +1,7 @@
 import { Bell, CandlestickChart, Star } from 'lucide-react';
 import type { Coin } from '../../types';
 import { formatPercent, formatPrice } from '../../utils/format';
+import { CoinLogo } from '../ui/CoinLogo';
 
 interface WatchlistStripProps {
   watchlistSymbols: string[];
@@ -50,6 +51,7 @@ export function WatchlistStrip({
                 <div className="flex items-start justify-between gap-1">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
+                      <CoinLogo symbol={coin.baseAsset} size={20} />
                       <span className="truncate text-sm font-bold text-[#EAECEF]">
                         {coin.baseAsset}
                       </span>
