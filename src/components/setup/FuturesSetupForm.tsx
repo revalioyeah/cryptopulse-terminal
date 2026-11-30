@@ -84,7 +84,7 @@ export function FuturesSetupForm({
   const clearPendingSetupDraft = useAppStore((s) => s.clearPendingSetupDraft);
 
   const [direction, setDirection] = useState<TradeDirection>('LONG');
-  const [timeframe, setTimeframe] = useState<Timeframe>('1h');
+  const [timeframe, setTimeframe] = useState<Timeframe>('4h');
   const [entryStyle, setEntryStyle] = useState<EntryExecutionStyle>('POI_LIMIT');
   const [entryMode, setEntryMode] = useState<EntryMode>('LAYERING');
   const [activePoiLabel, setActivePoiLabel] = useState<string>('Menunggu kalkulasi POI...');
@@ -124,6 +124,15 @@ export function FuturesSetupForm({
         .filter((s) => s.status === 'Waiting' || s.status === 'Running')
         .reduce((acc, s) => acc + s.riskAmountUsdt, 0),
     [futuresSetups],
+  );
+
+  // Same-direction correlation guard: avoid stacking >=3 simultaneous LONG or SHORT positions
+  const sameDirectionActiveSetups = useMemo(
+    () =>
+      futuresSetups.filter(
+        (s) => (s.status === 'Waiting' || s.status === 'Running') && s.direction === direction,
+      ),
+    [futuresSetups, direction],
   );
 
   // Daily Drawdown Guardrail: count Hit SL closed today (local calendar day)
@@ -221,7 +230,15 @@ export function FuturesSetupForm({
   ) => {
     const useStyle = styleOverride ?? entryStyle;
     const closed = primaryCandles.length > 60 ? primaryCandles.slice(0, -1) : primaryCandles;
-    const smart = buildSmartFuturesLevels(closed, coin.price, targetDir, 1.5, useStyle, customPoi);
+    const smart = buildSmartFuturesLevels(
+      closed,
+      coin.price,
+      targetDir,
+      1.85,
+      useStyle,
+      customPoi,
+      coin.symbol,
+    );
 
     setDirection(targetDir);
     setEntryStyle(useStyle);
@@ -339,10 +356,23 @@ export function FuturesSetupForm({
     const dir = appliedBacktest.suggestedDirection;
     const isLong = dir === 'LONG';
     const btRR = appliedBacktest.params.targetRR;
-    const tp1Mult = Math.min(1.2, Math.max(0.95, btRR * 0.55));
+    const tp1Mult = Math.min(1.65, Math.max(1.4, btRR * 0.55));
     const tp3Mult = Number((btRR * 1.45).toFixed(2));
     const exitTag =
       appliedBacktest.params.exitMode === 'PARTIAL_BE' ? 'TP1 40%+BE' : 'Fixed R:R';
+
+    const weakEdge =
+      appliedBacktest.grade === 'B' ||
+      appliedBacktest.grade === 'C' ||
+      appliedBacktest.profitFactor < 1.35 ||
+      appliedBacktest.oos.verdict === 'OVERFIT';
+    if (weakEdge) {
+      pushToast(
+        `Waspada Edge Lemah (Grade ${appliedBacktest.grade} · PF ${appliedBacktest.profitFactor})`,
+        'Hasil backtest ini tipis setelah fee. Prioritaskan Grade A/A+, PF ≥ 1.40, OOS ROBUST pada TF 4H.',
+        'warning',
+      );
+    }
 
     if (entryStyle === 'POI_LIMIT' && primaryCandles.length > 40) {
       const closed = primaryCandles.slice(0, -1);
@@ -350,8 +380,10 @@ export function FuturesSetupForm({
         closed,
         coin.price,
         dir,
-        appliedBacktest.params.atrMultiplier,
+        Math.max(1.85, appliedBacktest.params.atrMultiplier),
         'POI_LIMIT',
+        undefined,
+        coin.symbol,
       );
       const slDist = Math.abs(smart.avgEntry - smart.stopLoss);
       const scaledTp1 = isLong ? smart.avgEntry + slDist * tp1Mult : smart.avgEntry - slDist * tp1Mult;
@@ -390,7 +422,7 @@ export function FuturesSetupForm({
       );
     }
     onClearApplied();
-  }, [appliedBacktest, onClearApplied, entryStyle, primaryCandles, coin.price]);
+  }, [appliedBacktest, onClearApplied, entryStyle, primaryCandles, coin.price, coin.symbol, pushToast]);
 
   const handleDirectionSwitch = (nextDir: TradeDirection) => {
     setDirection(nextDir);
@@ -609,6 +641,62 @@ export function FuturesSetupForm({
           </button>
         </div>
       </div>
+
+      {/* Same-Direction Correlation & Tight-SL Strategy Guardrails */}
+      {(sameDirectionActiveSetups.length >= 2 ||
+        (metrics.avgEntry > 0 &&
+          (Math.abs(metrics.avgEntry - stopLoss) / metrics.avgEntry) * 100 <
+            (coin.symbol === 'BTCUSDT' || coin.symbol === 'ETHUSDT' ? 1.25 : 1.7)) ||
+        (metrics.rrTp1 > 0 && metrics.rrTp1 < 1.35)) && (
+        <div className="space-y-2">
+          {sameDirectionActiveSetups.length >= 2 && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#F0B90B]/45 bg-[#F0B90B]/10 p-3 text-xs text-[#EAECEF]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F0B90B]" />
+              <div>
+                <p className="font-semibold text-[#F0B90B]">
+                  Peringatan Korelasi Arah: Sudah ada {sameDirectionActiveSetups.length} posisi{' '}
+                  {direction} aktif ({sameDirectionActiveSetups.map((s) => s.baseAsset).join(', ')})
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
+                  Membuka ≥3 posisi {direction} bersamaan di kripto rawan kena SL serentak saat BTC mantul. Batasi maksimal 2 posisi searah, atau turunkan risiko ke 0.5%.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {metrics.avgEntry > 0 &&
+            (Math.abs(metrics.avgEntry - stopLoss) / metrics.avgEntry) * 100 <
+              (coin.symbol === 'BTCUSDT' || coin.symbol === 'ETHUSDT' ? 1.25 : 1.7) && (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-[#F6465D]/40 bg-[#F6465D]/10 p-3 text-xs text-[#EAECEF]">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#F6465D]" />
+                <div>
+                  <p className="font-semibold text-[#F6465D]">
+                    Stop Loss Terlalu Sempit (
+                    {((Math.abs(metrics.avgEntry - stopLoss) / metrics.avgEntry) * 100).toFixed(2)}
+                    %) — Rawan Kena Ekor Candle (Wick Hunt)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
+                    Untuk altcoin gunakan jarak SL minimal 1.9% (atau klik Limit Pullback 4H · Anti-Wick 1.85× ATR) agar posisi punya ruang napas.
+                  </p>
+                </div>
+              </div>
+            )}
+
+          {metrics.rrTp1 > 0 && metrics.rrTp1 < 1.35 && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#38BDF8]/40 bg-[#38BDF8]/10 p-3 text-xs text-[#EAECEF]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
+              <div>
+                <p className="font-semibold text-[#38BDF8]">
+                  TP1 Terlalu Dekat (1:{metrics.rrTp1.toFixed(2)}R) — Optimalkan TP1 ≥ 1:1.5R
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
+                  Agar skema ambil 40% di TP1 lalu geser SL ke Breakeven selalu cetak profit bersih minimal +0.6R, pasang TP1 minimal di 1:1.5R.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Dual-Bias LONG vs SHORT Audit + Institutional SMC POI Zones (OB / FVG / OTE) */}
       <section aria-label="Audit Kesiapan Setup Live" className="cp-card space-y-3.5 p-4">

@@ -696,8 +696,16 @@ export async function runFuturesProScan(
         }
       }
 
-      // Compute institutional Limit Pullback POI Levels (OB / FVG / OTE / S-R Flip) instead of market chasing
-      const smartPoi = buildSmartFuturesLevels(closed, coin.price, chosenDir, 1.5, 'POI_LIMIT');
+      // Compute institutional Limit Pullback POI Levels (OB / FVG / OTE / S-R Flip) with anti-wick 1.85x ATR SL
+      const smartPoi = buildSmartFuturesLevels(
+        closed,
+        coin.price,
+        chosenDir,
+        1.85,
+        'POI_LIMIT',
+        undefined,
+        coin.symbol,
+      );
 
       // Structural POI bonus/penalty (genuine OB/FVG/OTE > SR_FLIP > EMA_VWAP fallback)
       let adjustedScore = chosenEval.score;
@@ -714,8 +722,8 @@ export async function runFuturesProScan(
         symbol: coin.symbol,
         strategy,
         timeframe: config.timeframe,
-        targetRR: 2.2,
-        atrMultiplier: 1.5,
+        targetRR: 2.5,
+        atrMultiplier: 1.85,
         feeRate: 0.001,
         slippageRate: 0.0004,
         directionFilter: chosenDir,

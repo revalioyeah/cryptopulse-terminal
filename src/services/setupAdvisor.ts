@@ -112,23 +112,28 @@ export function buildSmartFuturesLevels(
   closedCandles: Candle[],
   livePrice: number,
   direction: TradeDirection,
-  atrMultiplier = 1.5,
+  atrMultiplier = 1.85,
   entryStyle: EntryExecutionStyle = 'POI_LIMIT',
   customPoi?: PoiZone,
+  symbol?: string,
 ): SmartFuturesLevels {
   const safePrice = Math.max(livePrice, 1e-8);
+  const isMajor = symbol === 'BTCUSDT' || symbol === 'ETHUSDT';
+  const minSlPct = isMajor ? 0.014 : 0.019;
+  const maxSlPct = 0.058;
+
   const atrArr = calculateATR(closedCandles, 14);
   const { supports, resistances } = detectSupportResistance(closedCandles);
   const poiAnalysis = detectPoiZones(closedCandles, safePrice);
 
-  const atr = atrArr[atrArr.length - 1]?.value ?? safePrice * 0.015;
+  const atr = atrArr[atrArr.length - 1]?.value ?? safePrice * 0.018;
   const isLong = direction === 'LONG';
   const targetPoi = customPoi ?? (isLong ? poiAnalysis.bestLongPoi : poiAnalysis.bestShortPoi);
 
   let entry1 = safePrice;
   let entry2 = isLong ? safePrice - atr * 0.55 : safePrice + atr * 0.55;
   let entry3 = isLong ? safePrice - atr * 1.1 : safePrice + atr * 1.1;
-  let slBasisLabel = `${atrMultiplier.toFixed(1)}× ATR`;
+  let slBasisLabel = `${atrMultiplier.toFixed(2)}× ATR (Anti-Wick)`;
   let poiLabel = 'Market Execution';
 
   if (entryStyle === 'POI_LIMIT') {
@@ -155,41 +160,42 @@ export function buildSmartFuturesLevels(
       ? entry1 * 0.4 + entry2 * 0.35 + entry3 * 0.25
       : entry1;
 
-  // Stop Loss: anchored cleanly beyond POI invalidation (OB/FVG/OTE edge + ATR buffer)
-  const rawAtrDist = Math.max(atr * atrMultiplier, avgEntry * 0.008);
+  // Stop Loss: anchored beyond POI invalidation with anti-wick ATR buffer & asset-aware floor
+  const rawAtrDist = Math.max(atr * atrMultiplier, avgEntry * minSlPct);
   let slDist = rawAtrDist;
 
   if (entryStyle === 'POI_LIMIT' && targetPoi.invalidationPrice > 0) {
-    const poiSlDist = isLong
+    const basePoiSlDist = isLong
       ? avgEntry - targetPoi.invalidationPrice
       : targetPoi.invalidationPrice - avgEntry;
-    if (poiSlDist >= avgEntry * 0.006 && poiSlDist <= avgEntry * 0.055) {
-      slDist = poiSlDist;
-      slBasisLabel = `Invalidasi ${targetPoi.kind} + Buffer ATR`;
+    const bufferedPoiSlDist = basePoiSlDist + atr * 0.4;
+    if (bufferedPoiSlDist >= avgEntry * minSlPct && bufferedPoiSlDist <= avgEntry * maxSlPct) {
+      slDist = Math.max(bufferedPoiSlDist, rawAtrDist * 0.92);
+      slBasisLabel = `Invalidasi ${targetPoi.kind} + Buffer Wick ATR`;
     }
   } else if (isLong && supports[0] && supports[0] < avgEntry) {
-    const structDist = avgEntry - supports[0] + atr * 0.35;
-    if (structDist >= avgEntry * 0.007 && structDist <= rawAtrDist * 1.5) {
+    const structDist = avgEntry - supports[0] + atr * 0.45;
+    if (structDist >= avgEntry * minSlPct && structDist <= rawAtrDist * 1.55) {
       slDist = structDist;
-      slBasisLabel = 'Swing Support + Buffer ATR';
+      slBasisLabel = 'Swing Support + Buffer Wick ATR';
     }
   } else if (!isLong && resistances[0] && resistances[0] > avgEntry) {
-    const structDist = resistances[0] - avgEntry + atr * 0.35;
-    if (structDist >= avgEntry * 0.007 && structDist <= rawAtrDist * 1.5) {
+    const structDist = resistances[0] - avgEntry + atr * 0.45;
+    if (structDist >= avgEntry * minSlPct && structDist <= rawAtrDist * 1.55) {
       slDist = structDist;
-      slBasisLabel = 'Swing Resistance + Buffer ATR';
+      slBasisLabel = 'Swing Resistance + Buffer Wick ATR';
     }
   }
 
-  // Ensure SL strictly clears entry3 for layering and stays capped at 5.5%
+  // Ensure SL strictly clears entry3 with wick buffer and respects asset-aware floor/cap
   const minClearanceFromLeg3 = isLong
-    ? Math.max(0, avgEntry - entry3) + atr * 0.25
-    : Math.max(0, entry3 - avgEntry) + atr * 0.25;
-  slDist = Math.min(Math.max(slDist, minClearanceFromLeg3, avgEntry * 0.007), avgEntry * 0.055);
+    ? Math.max(0, avgEntry - entry3) + atr * 0.45
+    : Math.max(0, entry3 - avgEntry) + atr * 0.45;
+  slDist = Math.min(Math.max(slDist, minClearanceFromLeg3, avgEntry * minSlPct), avgEntry * maxSlPct);
 
   const stopLoss = isLong ? Math.max(avgEntry - slDist, avgEntry * 0.5) : avgEntry + slDist;
 
-  // Smart TP1/TP2/TP3 targeting opposing POI / S-R liquidity clusters & strong R-multiples
+  // Smart TP1/TP2/TP3: guarantee TP1 >= 1.50R so 40% Partial + SL->BE always banks >= +0.60R profit
   let tp1 = isLong ? avgEntry + slDist * 1.6 : avgEntry - slDist * 1.6;
   let tp2 = isLong ? avgEntry + slDist * 2.6 : avgEntry - slDist * 2.6;
   let tp3 = isLong ? avgEntry + slDist * 3.9 : avgEntry - slDist * 3.9;
@@ -198,21 +204,21 @@ export function buildSmartFuturesLevels(
 
   if (isLong) {
     if (
-      opposingPoi.entryPrice >= avgEntry + slDist * 1.35 &&
+      opposingPoi.entryPrice >= avgEntry + slDist * 1.5 &&
       opposingPoi.entryPrice <= avgEntry + slDist * 2.2
     ) {
       tp1 = opposingPoi.entryPrice * 0.998;
     } else if (
       resistances[0] &&
-      resistances[0] >= avgEntry + slDist * 1.3 &&
+      resistances[0] >= avgEntry + slDist * 1.5 &&
       resistances[0] <= avgEntry + slDist * 2.2
     ) {
       tp1 = resistances[0] * 0.998;
     }
     if (
       resistances[1] &&
-      resistances[1] >= Math.max(tp1 + slDist * 0.7, avgEntry + slDist * 2.2) &&
-      resistances[1] <= avgEntry + slDist * 3.5
+      resistances[1] >= Math.max(tp1 + slDist * 0.85, avgEntry + slDist * 2.4) &&
+      resistances[1] <= avgEntry + slDist * 3.6
     ) {
       tp2 = resistances[1] * 0.998;
     }
@@ -220,21 +226,21 @@ export function buildSmartFuturesLevels(
     if (tp3 <= tp2) tp3 = tp2 + slDist * 1.25;
   } else {
     if (
-      opposingPoi.entryPrice <= avgEntry - slDist * 1.35 &&
+      opposingPoi.entryPrice <= avgEntry - slDist * 1.5 &&
       opposingPoi.entryPrice >= avgEntry - slDist * 2.2
     ) {
       tp1 = opposingPoi.entryPrice * 1.002;
     } else if (
       supports[0] &&
-      supports[0] <= avgEntry - slDist * 1.3 &&
+      supports[0] <= avgEntry - slDist * 1.5 &&
       supports[0] >= avgEntry - slDist * 2.2
     ) {
       tp1 = supports[0] * 1.002;
     }
     if (
       supports[1] &&
-      supports[1] <= Math.min(tp1 - slDist * 0.7, avgEntry - slDist * 2.2) &&
-      supports[1] >= avgEntry - slDist * 3.5
+      supports[1] <= Math.min(tp1 - slDist * 0.85, avgEntry - slDist * 2.4) &&
+      supports[1] >= avgEntry - slDist * 3.6
     ) {
       tp2 = supports[1] * 1.002;
     }
@@ -243,9 +249,10 @@ export function buildSmartFuturesLevels(
   }
 
   const slPct = slDist / avgEntry;
+  const maxSafeLev = isMajor ? 10 : 7;
   const recommendedLeverage = Math.max(
     2,
-    Math.min(15, Math.floor(1 / Math.max(slPct * 1.65 + 0.006, 0.04))),
+    Math.min(maxSafeLev, Math.floor(1 / Math.max(slPct * 2.1 + 0.01, 0.08))),
   );
 
   return {
@@ -489,8 +496,24 @@ export function analyzeFuturesSetupReadiness(params: {
   const btcHtfTrend = evaluateSingleTimeframeTrend(btcClosed, htfTf).trend;
   const poiAnalysis = detectPoiZones(closed, livePrice);
 
-  const smartLongLevels = buildSmartFuturesLevels(closed, livePrice, 'LONG', 1.5, 'POI_LIMIT');
-  const smartShortLevels = buildSmartFuturesLevels(closed, livePrice, 'SHORT', 1.5, 'POI_LIMIT');
+  const smartLongLevels = buildSmartFuturesLevels(
+    closed,
+    livePrice,
+    'LONG',
+    1.85,
+    'POI_LIMIT',
+    undefined,
+    symbol,
+  );
+  const smartShortLevels = buildSmartFuturesLevels(
+    closed,
+    livePrice,
+    'SHORT',
+    1.85,
+    'POI_LIMIT',
+    undefined,
+    symbol,
+  );
 
   if (closed.length < 35) {
     const emptySnap = (dir: TradeDirection): DirectionReadinessSnapshot => ({

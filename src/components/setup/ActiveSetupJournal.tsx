@@ -102,12 +102,15 @@ export function ActiveSetupJournal() {
       );
   }, [spotSetups, statusFilter]);
 
-  // Upgraded Summary Statistics + AI Journal Reviewer (Profit Factor, Expectancy R, Long vs Short)
+  // Upgraded Summary Statistics + Strategy Optimizer (True Win vs BEP vs Loss, Payoff Ratio, Avg SL%, Leak Detector)
   const stats = useMemo(() => {
     const closed = futuresSetups.filter((s) => s.status === 'Hit TP' || s.status === 'Hit SL');
     const wins = closed.filter((s) => (s.realizedPnlUsdt ?? 0) > 0);
+    const beps = closed.filter((s) => (s.realizedPnlUsdt ?? 0) === 0);
     const losses = closed.filter((s) => (s.realizedPnlUsdt ?? 0) < 0);
+
     const winRate = closed.length > 0 ? (wins.length / closed.length) * 100 : 0;
+    const nonLossRate = closed.length > 0 ? ((wins.length + beps.length) / closed.length) * 100 : 0;
     const activeRiskUsdt = futuresSetups
       .filter((s) => s.status === 'Waiting' || s.status === 'Running')
       .reduce((acc, s) => acc + s.riskAmountUsdt, 0);
@@ -116,6 +119,24 @@ export function ActiveSetupJournal() {
     const grossLoss = Math.abs(losses.reduce((acc, s) => acc + (s.realizedPnlUsdt ?? 0), 0));
     const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 3.5 : 0;
     const totalRealizedPnl = closed.reduce((acc, s) => acc + (s.realizedPnlUsdt ?? 0), 0);
+
+    const avgWinUsdt = wins.length > 0 ? grossProfit / wins.length : 0;
+    const avgLossUsdt = losses.length > 0 ? grossLoss / losses.length : 0;
+    const payoffRatio = avgLossUsdt > 0 ? avgWinUsdt / avgLossUsdt : avgWinUsdt > 0 ? 3.0 : 0;
+
+    const avgSlPct =
+      closed.length > 0
+        ? closed.reduce((acc, s) => {
+            const pct = s.avgEntry > 0 ? (Math.abs(s.avgEntry - s.stopLoss) / s.avgEntry) * 100 : 0;
+            return acc + pct;
+          }, 0) / closed.length
+        : 0;
+
+    const tightSlLosses = losses.filter((s) => {
+      const pct = s.avgEntry > 0 ? (Math.abs(s.avgEntry - s.stopLoss) / s.avgEntry) * 100 : 0;
+      const isMajor = s.symbol === 'BTCUSDT' || s.symbol === 'ETHUSDT';
+      return pct < (isMajor ? 1.3 : 1.7);
+    }).length;
 
     const totalR = closed.reduce((acc, s) => {
       const r = s.riskAmountUsdt > 0 ? (s.realizedPnlUsdt ?? 0) / s.riskAmountUsdt : 0;
@@ -139,26 +160,71 @@ export function ActiveSetupJournal() {
       (s) => !s.btcBetaAligned && (s.realizedPnlUsdt ?? 0) < 0,
     ).length;
 
-    let recommendation =
-      'Catat minimal 3–5 trade selesai agar AI Journal Reviewer menghitung Expectancy & pola edge Anda.';
+    // Detect correlated same-direction clustering (>=3 trades opened within 30 minutes in same direction)
+    let correlatedClusters = 0;
+    for (const dir of ['LONG', 'SHORT'] as const) {
+      const dirTimes = closed
+        .filter((s) => s.direction === dir)
+        .map((s) => s.createdAt)
+        .sort((a, b) => a - b);
+      for (let i = 0; i <= dirTimes.length - 3; i++) {
+        if (dirTimes[i + 2] - dirTimes[i] <= 30 * 60 * 1000) {
+          correlatedClusters += 1;
+          break;
+        }
+      }
+    }
+
+    const leaks: string[] = [];
     if (closed.length >= 2) {
+      if (tightSlLosses >= 2) {
+        leaks.push(
+          `${tightSlLosses}x kena SL sempit (<1.7% di altcoin) — pakai TF 4H & SL Anti-Wick 1.85× ATR agar tidak gampang tersapu ekor candle.`,
+        );
+      }
+      if (beps.length >= 2) {
+        leaks.push(
+          `${beps.length}x close Breakeven ($0) — ambil profit 40% dulu di TP1 (≥1.5R) sebelum geser SL ke BEP supaya tetap cetak +0.6R.`,
+        );
+      }
+      if (correlatedClusters > 0) {
+        leaks.push(
+          `Terdeteksi buka ≥3 posisi searah bersamaan — batasi maksimal 2 posisi searah agar tidak kena SL serentak saat BTC mantul.`,
+        );
+      }
       if (counterTrendLosses > 0) {
-        recommendation = `Terdeteksi ${counterTrendLosses} kerugian pada setup melawan HTF BTC. Aktifkan filter Wajib Searah BTC & disiplin pakai Smart Setup untuk mendongkrak Profit Factor (${profitFactor.toFixed(2)}).`;
+        leaks.push(
+          `${counterTrendLosses}x rugi pada setup melawan tren BTC — wajib searah tren HTF BTC.`,
+        );
+      }
+    }
+
+    let recommendation =
+      'Catat minimal 3–5 trade selesai agar Strategy Optimizer memetakan pola edge & kebocoran PnL Anda.';
+    if (closed.length >= 2) {
+      if (leaks.length > 0) {
+        recommendation = leaks[0];
       } else if (expectancyR < 0) {
-        recommendation = `Expectancy saat ini ${expectancyR.toFixed(2)}R (negatif). Perketat minimal Net R:R ≥ 1:1.8 dan hindari entry di area Overextended RSI.`;
+        recommendation = `Expectancy ${expectancyR.toFixed(2)}R (negatif). Seleksi ketat hanya Grade A / A+ (PF ≥ 1.40, OOS ROBUST) & minimal TP1 ≥ 1.5R.`;
       } else if (longWr > shortWr + 15) {
-        recommendation = `Edge LONG (${longWr.toFixed(0)}% WR, ${formatUsd(longPnl, true)}) unggul signifikan atas SHORT (${shortWr.toFixed(0)}% WR). Alokasikan ukuran risiko utama pada setup LONG searah HTF.`;
+        recommendation = `Edge LONG (${longWr.toFixed(0)}% WR, ${formatUsd(longPnl, true)}) unggul atas SHORT (${shortWr.toFixed(0)}% WR). Fokus risiko utama di LONG searah HTF.`;
       } else if (shortWr > longWr + 15) {
-        recommendation = `Eksekusi SHORT (${shortWr.toFixed(0)}% WR, ${formatUsd(shortPnl, true)}) lebih tajam. Perketat konfirmasi EMA/VWAP sebelum masuk LONG.`;
+        recommendation = `Eksekusi SHORT (${shortWr.toFixed(0)}% WR, ${formatUsd(shortPnl, true)}) lebih tajam. Perketat konfirmasi sebelum masuk LONG.`;
       } else {
-        recommendation = `Konsistensi solid (PF ${profitFactor.toFixed(2)} · Expectancy ${expectancyR >= 0 ? '+' : ''}${expectancyR.toFixed(2)}R). Pertahankan disiplin split TP1–TP3 dan Daily Drawdown Guardrail.`;
+        recommendation = `Konsistensi solid (PF ${profitFactor.toFixed(2)} · Payoff ${payoffRatio.toFixed(1)}x · Expectancy ${expectancyR >= 0 ? '+' : ''}${expectancyR.toFixed(2)}R). Pertahankan TP1 40%+BE & disiplin risiko.`;
       }
     }
 
     return {
       totalCount: futuresSetups.length + spotSetups.length,
+      winCount: wins.length,
+      bepCount: beps.length,
+      lossCount: losses.length,
       winRate,
+      nonLossRate,
       profitFactor,
+      payoffRatio,
+      avgSlPct,
       expectancyR,
       totalRealizedPnl,
       activeRiskUsdt,
@@ -166,6 +232,7 @@ export function ActiveSetupJournal() {
       shortWr,
       longPnl,
       shortPnl,
+      leaks,
       recommendation,
     };
   }, [futuresSetups, spotSetups]);
@@ -247,7 +314,7 @@ export function ActiveSetupJournal() {
 
   return (
     <section aria-label="Active Setup Tracker dan Mini Journal" className="space-y-4">
-      {/* KPI + AI Journal Reviewer */}
+      {/* KPI + AI Strategy Optimizer */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:col-span-6">
           <div className="cp-card p-3.5">
@@ -256,16 +323,16 @@ export function ActiveSetupJournal() {
               {stats.totalCount}
             </p>
             <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
-              {futuresSetups.length} Fut · {spotSetups.length} Spot
+              {stats.winCount}W · {stats.bepCount}BE · {stats.lossCount}L
             </span>
           </div>
           <div className="cp-card p-3.5">
-            <span className="text-[11px] text-[#848E9C]">Win Rate</span>
+            <span className="text-[11px] text-[#848E9C]">Win Rate Asli</span>
             <p className="font-mono tabular-nums mt-1 text-xl font-bold text-[#00C087]">
               {stats.winRate.toFixed(1)}%
             </p>
             <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
-              PF {stats.profitFactor.toFixed(2)}
+              PF {stats.profitFactor.toFixed(2)} · Payoff {stats.payoffRatio.toFixed(1)}x
             </span>
           </div>
           <div className="cp-card p-3.5">
@@ -279,7 +346,7 @@ export function ActiveSetupJournal() {
               {stats.expectancyR.toFixed(2)}R
             </p>
             <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
-              Net {formatUsd(stats.totalRealizedPnl, true)}
+              Net {formatUsd(stats.totalRealizedPnl, true)} · SL Ø{stats.avgSlPct.toFixed(1)}%
             </span>
           </div>
           <div className="cp-card p-3.5">
@@ -295,7 +362,7 @@ export function ActiveSetupJournal() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <BrainCircuit className="h-4 w-4 text-[#F0B90B]" />
-              <h3 className="text-sm font-semibold text-[#EAECEF]">AI Journal Reviewer</h3>
+              <h3 className="text-sm font-semibold text-[#EAECEF]">AI Strategy Optimizer</h3>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <span className="font-mono tabular-nums text-[#00C087]">
@@ -306,7 +373,15 @@ export function ActiveSetupJournal() {
               </span>
             </div>
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-[#848E9C]">{stats.recommendation}</p>
+          {stats.leaks.length > 0 ? (
+            <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-[#EAECEF]/90">
+              {stats.leaks.slice(0, 3).map((leak) => (
+                <li key={leak}>{leak}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-xs leading-relaxed text-[#848E9C]">{stats.recommendation}</p>
+          )}
         </div>
       </div>
 
@@ -589,6 +664,25 @@ export function ActiveSetupJournal() {
                             className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
                           >
                             TP3 (+{item.rrTp3.toFixed(1)}R)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const tp1AllocRatio = (item.takeProfits[0]?.allocationPercent ?? 40) / 100;
+                              const partialPnl = Number(
+                                (item.riskAmountUsdt * item.rrTp1 * tp1AllocRatio).toFixed(2),
+                              );
+                              closeFuturesWithOutcome(
+                                item,
+                                'Hit TP',
+                                partialPnl,
+                                `TP1 ${Math.round(tp1AllocRatio * 100)}%+BE`,
+                              );
+                            }}
+                            title="Ambil profit sebagian di TP1 lalu sisa posisi kena Stop Loss Breakeven"
+                            className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/12 px-2 text-[10px] font-semibold text-[#38BDF8] hover:bg-[#38BDF8] hover:text-[#0B0E11]"
+                          >
+                            TP1+BE (+{(item.rrTp1 * ((item.takeProfits[0]?.allocationPercent ?? 40) / 100)).toFixed(2)}R)
                           </button>
                           <button
                             type="button"
