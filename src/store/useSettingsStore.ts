@@ -9,12 +9,20 @@ export interface SettingsPersistedData {
   cloudSyncConfig?: CloudSyncConfig;
   beginnerMode?: boolean;
   privacyMode?: boolean;
+  watchedWallets?: WatchedWallet[];
+}
+
+export interface WatchedWallet {
+  address: string;
+  label: string;
+  addedAt: number;
 }
 
 interface SettingsState extends SettingsPersistedData {
   cloudSyncConfig: CloudSyncConfig;
   beginnerMode: boolean;
   privacyMode: boolean;
+  watchedWallets: WatchedWallet[];
   demoCleanedV2?: boolean;
   addPriceAlert: (input: {
     symbol: string;
@@ -31,6 +39,8 @@ interface SettingsState extends SettingsPersistedData {
   updateCloudSyncConfig: (partial: Partial<CloudSyncConfig>) => void;
   toggleBeginnerMode: () => void;
   togglePrivacyMode: () => void;
+  addWatchedWallet: (address: string, label: string) => void;
+  removeWatchedWallet: (address: string) => void;
   hydrateSettings: (data: Partial<SettingsPersistedData>) => void;
 }
 
@@ -62,6 +72,7 @@ export const useSettingsStore = create<SettingsState>()(
       cloudSyncConfig: DEFAULT_CLOUD_SYNC,
       beginnerMode: true,
       privacyMode: false,
+      watchedWallets: [],
       demoCleanedV2: true,
 
       addPriceAlert: (input) => {
@@ -138,8 +149,23 @@ export const useSettingsStore = create<SettingsState>()(
           privacyMode: !state.privacyMode,
         })),
 
+      addWatchedWallet: (address, label) =>
+        set((state) => {
+          const lower = address.toLowerCase();
+          const rest = state.watchedWallets.filter((w) => w.address.toLowerCase() !== lower);
+          return {
+            watchedWallets: [{ address, label: label.trim() || `${address.slice(0, 6)}…${address.slice(-4)}`, addedAt: Date.now() }, ...rest].slice(0, 30),
+          };
+        }),
+
+      removeWatchedWallet: (address) =>
+        set((state) => ({
+          watchedWallets: state.watchedWallets.filter((w) => w.address.toLowerCase() !== address.toLowerCase()),
+        })),
+
       hydrateSettings: (data) =>
         set((state) => ({
+          watchedWallets: Array.isArray(data.watchedWallets) ? data.watchedWallets : state.watchedWallets,
           priceAlerts: Array.isArray(data.priceAlerts)
             ? data.priceAlerts.filter((a) => !LEGACY_DEMO_ALERT_IDS.has(a.id))
             : state.priceAlerts,
@@ -182,6 +208,7 @@ export const useSettingsStore = create<SettingsState>()(
           ...currentState,
           ...persisted,
           priceAlerts: cleanedAlerts,
+          watchedWallets: Array.isArray(persisted.watchedWallets) ? persisted.watchedWallets : [],
           telegramConfig: {
             ...DEFAULT_TELEGRAM,
             ...(persisted.telegramConfig ?? {}),

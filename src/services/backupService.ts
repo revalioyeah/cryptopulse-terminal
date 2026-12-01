@@ -52,6 +52,7 @@ export function buildBackupPayload(includeTelegramSecrets = true): CryptoPulseBa
     },
     settings: {
       priceAlerts: s.priceAlerts,
+      watchedWallets: s.watchedWallets,
       telegramConfig: includeTelegramSecrets
         ? s.telegramConfig
         : { ...s.telegramConfig, botToken: '', chatId: '' },

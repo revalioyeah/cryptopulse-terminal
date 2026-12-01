@@ -8,21 +8,19 @@ import {
   ExternalLink,
   Layers,
   RefreshCw,
-  Search,
   Send,
   Sparkles,
   Wallet,
 } from 'lucide-react';
 import type { OnChainSpotWhaleEvent } from '../../types';
-import {
-  fetchOnChainSpotWhaleAccumulations,
-  inspectCustomSpotWhaleWallet,
-} from '../../services/adapters/onChainSpotWhaleAdapter';
+import { fetchOnChainSpotWhaleAccumulations } from '../../services/adapters/onChainSpotWhaleAdapter';
 import { sendTelegramHtmlMessage } from '../../services/adapters/telegramAdapter';
 import { useAppStore } from '../../store/useAppStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { formatCompactUsd, formatPrice, formatQty } from '../../utils/format';
 import { formatSpotWhaleAccumulationTelegram } from '../../utils/telegramFormatters';
+import { CoinLogo } from '../ui/CoinLogo';
+import { WhaleWalletInspectorCard } from './WhaleWalletInspectorCard';
 
 type FlowFilter = 'ALL' | 'ACCUMULATION' | 'DISTRIBUTION';
 
@@ -47,7 +45,6 @@ export function SpotAccumulationPanel() {
 
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('ACCUMULATION');
   const [minUsd, setMinUsd] = useState<number>(75_000);
-  const [walletInput, setWalletInput] = useState('');
   const [inspectedAddress, setInspectedAddress] = useState<string>('');
   const [sendingId, setSendingId] = useState<string | null>(null);
 
@@ -59,13 +56,6 @@ export function SpotAccumulationPanel() {
     enabled: hasCoins,
     staleTime: 90_000,
     refetchInterval: 180_000,
-  });
-
-  const inspectQuery = useQuery({
-    queryKey: ['onchain', 'spot-whale-inspect', inspectedAddress],
-    queryFn: () => inspectCustomSpotWhaleWallet(inspectedAddress, coinsMap, 25_000),
-    enabled: Boolean(inspectedAddress) && hasCoins,
-    staleTime: 60_000,
   });
 
   const allEvents = useMemo(() => feedQuery.data ?? [], [feedQuery.data]);
@@ -153,15 +143,6 @@ export function SpotAccumulationPanel() {
     }
   };
 
-  const handleInspectSubmit = () => {
-    const clean = walletInput.trim();
-    if (!/^0x[a-fA-F0-9]{40}$/.test(clean)) {
-      pushToast('Alamat Tidak Valid', 'Masukkan alamat Ethereum ERC-20 valid (diawali 0x, 42 karakter).', 'warning');
-      return;
-    }
-    setInspectedAddress(clean);
-  };
-
   const renderEventCard = (ev: OnChainSpotWhaleEvent) => {
     const isAcc = ev.flow === 'ACCUMULATION';
     const isCheapNow = ev.vsLivePercent <= 2.5;
@@ -203,7 +184,8 @@ export function SpotAccumulationPanel() {
 
         {/* Main Institutional Summary */}
         <div className="mt-2.5">
-          <div className="flex flex-wrap items-baseline gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <CoinLogo symbol={ev.baseAsset} size={22} />
             <h3 className="text-base font-bold text-[#EAECEF]">
               {ev.tokenName}{' '}
               <span className="text-[#F0B90B]">(${ev.baseAsset})</span>
@@ -304,7 +286,6 @@ export function SpotAccumulationPanel() {
             <button
               type="button"
               onClick={() => {
-                setWalletInput(ev.whaleAddress);
                 setInspectedAddress(ev.whaleAddress);
               }}
               className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-[11px] font-medium text-[#38BDF8] hover:border-[#38BDF8]/60"
@@ -388,13 +369,16 @@ export function SpotAccumulationPanel() {
                   className="flex flex-col justify-between rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-sm font-bold text-[#EAECEF]">
-                        {c.tokenName} <span className="text-[#F0B90B]">(${c.baseAsset})</span>
-                      </span>
-                      <p className="text-[10px] text-[#848E9C]">
-                        {c.count}x tarik simpan (Indikasi Beli) · {Array.from(c.exchanges).join(', ')}
-                      </p>
+                    <div className="flex items-start gap-2">
+                      <CoinLogo symbol={c.baseAsset} size={24} className="mt-0.5" />
+                      <div>
+                        <span className="text-sm font-bold text-[#EAECEF]">
+                          {c.tokenName} <span className="text-[#F0B90B]">(${c.baseAsset})</span>
+                        </span>
+                        <p className="text-[10px] text-[#848E9C]">
+                          {c.count}x tarik simpan (Indikasi Beli) · {Array.from(c.exchanges).join(', ')}
+                        </p>
+                      </div>
                     </div>
                     <span className="font-mono tabular-nums text-sm font-bold text-[#00C087]">
                       +{formatCompactUsd(c.totalUsd)}
@@ -439,81 +423,11 @@ export function SpotAccumulationPanel() {
         )}
       </section>
 
-      {/* Custom ERC-20 Whale Wallet Inspector */}
-      <section className="cp-card p-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-[#EAECEF]">
-              Cek Dompet Bandar Tertentu (Jaringan Ethereum)
-            </h3>
-            <p className="text-[11px] text-[#848E9C]">
-              Tempel alamat dompet bandar (mis. <code className="text-[#F0B90B]">0x3673656B198a56aD0e66712c5afBb17f44372377</code>) untuk lihat koin yang sedang dibeli/disimpan atau disetor ke bursa.
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            value={walletInput}
-            onChange={(e) => setWalletInput(e.target.value)}
-            placeholder="Tempel alamat dompet Ethereum 0x..."
-            className="min-h-[42px] flex-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 font-mono text-xs text-[#EAECEF] placeholder:text-[#5E6673] focus:border-[#F0B90B] focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={handleInspectSubmit}
-            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#F0B90B] px-4 text-xs font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90"
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span>Cek Isi Transaksi</span>
-          </button>
-          {inspectedAddress && (
-            <button
-              type="button"
-              onClick={() => {
-                setInspectedAddress('');
-                setWalletInput('');
-              }}
-              className="min-h-[42px] rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#848E9C] hover:text-[#EAECEF]"
-            >
-              Tutup
-            </button>
-          )}
-        </div>
-
-        {inspectedAddress && (
-          <div className="mt-3 space-y-2.5 border-t border-[#2B3139] pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[#38BDF8]">
-                Hasil Pengecekan: <code className="font-mono">{inspectedAddress}</code>
-              </span>
-              <a
-                href={`https://intel.arkm.com/explorer/address/${inspectedAddress}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F0B90B] hover:underline"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Buka Profil di Arkham
-              </a>
-            </div>
-            {inspectQuery.isLoading ? (
-              <p className="py-4 text-center text-xs text-[#848E9C]">
-                Mengambil riwayat transaksi dompet ini...
-              </p>
-            ) : (inspectQuery.data ?? []).length === 0 ? (
-              <p className="py-4 text-center text-xs text-[#848E9C]">
-                Belum ditemukan transaksi koin Binance Spot ≥ $25K pada 50 transfer terbaru dompet ini.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {(inspectQuery.data ?? []).map(renderEventCard)}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+      {/* Custom ERC-20 Whale Wallet Inspector + Saved Watchlist */}
+      <WhaleWalletInspectorCard
+        inspectedAddress={inspectedAddress}
+        onSelectAddress={setInspectedAddress}
+      />
 
       {/* Filter Bar & Live On-Chain Spot Whale Feed */}
       <section className="space-y-3">
