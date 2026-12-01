@@ -12,10 +12,18 @@ export interface SettingsPersistedData {
   watchedWallets?: WatchedWallet[];
 }
 
+export interface WatchedWalletSnapshot {
+  capturedAt: number;
+  totalUsd: number;
+  /** Total token quantity per baseAsset (across chains) for delta tracking. */
+  holdings: Record<string, number>;
+}
+
 export interface WatchedWallet {
   address: string;
   label: string;
   addedAt: number;
+  baselineSnapshot?: WatchedWalletSnapshot;
 }
 
 interface SettingsState extends SettingsPersistedData {
@@ -24,6 +32,7 @@ interface SettingsState extends SettingsPersistedData {
   privacyMode: boolean;
   watchedWallets: WatchedWallet[];
   demoCleanedV2?: boolean;
+  defaultWhalesSeededV1?: boolean;
   addPriceAlert: (input: {
     symbol: string;
     baseAsset: string;
@@ -39,10 +48,19 @@ interface SettingsState extends SettingsPersistedData {
   updateCloudSyncConfig: (partial: Partial<CloudSyncConfig>) => void;
   toggleBeginnerMode: () => void;
   togglePrivacyMode: () => void;
-  addWatchedWallet: (address: string, label: string) => void;
+  addWatchedWallet: (address: string, label: string, snapshot?: WatchedWalletSnapshot) => void;
+  saveWatchedWalletBaseline: (address: string, snapshot: WatchedWalletSnapshot) => void;
   removeWatchedWallet: (address: string) => void;
   hydrateSettings: (data: Partial<SettingsPersistedData>) => void;
 }
+
+const DEFAULT_WATCHED_WALLETS: WatchedWallet[] = [
+  {
+    address: '0xEf1Ca39Ed10254809E5E37C4c065FECf5f7c60E4',
+    label: 'Whale Multi-Chain (ONDO/AVAX/HYPE)',
+    addedAt: Date.now(),
+  },
+];
 
 const DEFAULT_TELEGRAM: TelegramConfig = {
   botToken: (import.meta.env.VITE_TELEGRAM_BOT_TOKEN as string | undefined)?.trim() || '',
@@ -72,8 +90,9 @@ export const useSettingsStore = create<SettingsState>()(
       cloudSyncConfig: DEFAULT_CLOUD_SYNC,
       beginnerMode: true,
       privacyMode: false,
-      watchedWallets: [],
+      watchedWallets: DEFAULT_WATCHED_WALLETS,
       demoCleanedV2: true,
+      defaultWhalesSeededV1: true,
 
       addPriceAlert: (input) => {
         const alert: PriceAlert = {
@@ -149,12 +168,31 @@ export const useSettingsStore = create<SettingsState>()(
           privacyMode: !state.privacyMode,
         })),
 
-      addWatchedWallet: (address, label) =>
+      addWatchedWallet: (address, label, snapshot) =>
         set((state) => {
           const lower = address.toLowerCase();
+          const existing = state.watchedWallets.find((w) => w.address.toLowerCase() === lower);
           const rest = state.watchedWallets.filter((w) => w.address.toLowerCase() !== lower);
           return {
-            watchedWallets: [{ address, label: label.trim() || `${address.slice(0, 6)}…${address.slice(-4)}`, addedAt: Date.now() }, ...rest].slice(0, 30),
+            watchedWallets: [
+              {
+                address,
+                label: label.trim() || existing?.label || `${address.slice(0, 6)}…${address.slice(-4)}`,
+                addedAt: existing?.addedAt ?? Date.now(),
+                baselineSnapshot: snapshot ?? existing?.baselineSnapshot,
+              },
+              ...rest,
+            ].slice(0, 30),
+          };
+        }),
+
+      saveWatchedWalletBaseline: (address, snapshot) =>
+        set((state) => {
+          const lower = address.toLowerCase();
+          return {
+            watchedWallets: state.watchedWallets.map((w) =>
+              w.address.toLowerCase() === lower ? { ...w, baselineSnapshot: snapshot } : w,
+            ),
           };
         }),
 
@@ -204,11 +242,26 @@ export const useSettingsStore = create<SettingsState>()(
           ? rawAlerts
           : rawAlerts.filter((a) => !LEGACY_DEMO_ALERT_IDS.has(a.id));
 
+        const existingWallets = Array.isArray(persisted.watchedWallets)
+          ? persisted.watchedWallets
+          : [];
+        const mergedWallets = persisted.defaultWhalesSeededV1
+          ? existingWallets
+          : [
+              ...existingWallets,
+              ...DEFAULT_WATCHED_WALLETS.filter(
+                (seed) =>
+                  !existingWallets.some(
+                    (w) => w.address.toLowerCase() === seed.address.toLowerCase(),
+                  ),
+              ),
+            ];
+
         return {
           ...currentState,
           ...persisted,
           priceAlerts: cleanedAlerts,
-          watchedWallets: Array.isArray(persisted.watchedWallets) ? persisted.watchedWallets : [],
+          watchedWallets: mergedWallets,
           telegramConfig: {
             ...DEFAULT_TELEGRAM,
             ...(persisted.telegramConfig ?? {}),
@@ -218,6 +271,7 @@ export const useSettingsStore = create<SettingsState>()(
             ...(persisted.cloudSyncConfig ?? {}),
           },
           demoCleanedV2: true,
+          defaultWhalesSeededV1: true,
         };
       },
     },

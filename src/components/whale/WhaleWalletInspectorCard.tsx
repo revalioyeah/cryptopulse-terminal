@@ -1,27 +1,38 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   Bookmark,
   BookmarkCheck,
   CandlestickChart,
+  Check,
   Copy,
   ExternalLink,
   Layers,
+  Radar,
   RefreshCw,
   Search,
   Trash2,
-  Wallet,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import {
+  CHAIN_LABELS,
   extractEvmAddress,
+  fetchWalletMultiChainSnapshot,
   inspectWhaleWallet,
+  type ChainId,
   type WalletCoinSummary,
+  type WalletHolding,
   type WalletTransfer,
+  type WhaleWalletSnapshot,
 } from '../../services/adapters/whaleWalletInspector';
 import { useAppStore } from '../../store/useAppStore';
-import { useSettingsStore } from '../../store/useSettingsStore';
+import {
+  useSettingsStore,
+  type WatchedWalletSnapshot,
+} from '../../store/useSettingsStore';
 import { formatCompactUsd, formatPrice, formatQty } from '../../utils/format';
 import { CoinLogo } from '../ui/CoinLogo';
 
@@ -29,6 +40,18 @@ interface WhaleWalletInspectorCardProps {
   inspectedAddress: string;
   onSelectAddress: (address: string) => void;
 }
+
+const CHAIN_BADGE_STYLE: Record<ChainId, string> = {
+  ETH: 'bg-[#627EEA]/18 text-[#93A8F8]',
+  AVAX: 'bg-[#E84142]/18 text-[#FF7B7C]',
+  HYPEREVM: 'bg-[#00C087]/18 text-[#5EEAD4]',
+  HYPERCORE: 'bg-[#14B8A6]/18 text-[#2DD4BF]',
+  OP: 'bg-[#FF0420]/18 text-[#FB7185]',
+  ARB: 'bg-[#28A0F0]/18 text-[#60A5FA]',
+  BASE: 'bg-[#0052FF]/18 text-[#60A5FA]',
+  BSC: 'bg-[#F0B90B]/18 text-[#F0B90B]',
+  POL: 'bg-[#8247E5]/18 text-[#C084FC]',
+};
 
 const VERDICT_META: Record<
   WalletCoinSummary['verdict'],
@@ -43,6 +66,11 @@ const VERDICT_META: Record<
     label: 'AKUMULASI',
     badgeClass: 'bg-[#00C087]/15 text-[#00C087]',
     borderClass: 'border-[#00C087]/25',
+  },
+  HOLDING_ONCHAIN: {
+    label: 'HOLDING ON-CHAIN',
+    badgeClass: 'bg-[#38BDF8]/18 text-[#38BDF8]',
+    borderClass: 'border-[#38BDF8]/30',
   },
   NETRAL: {
     label: 'NETRAL / CAMPURAN',
@@ -97,6 +125,57 @@ function formatDateId(ts: number): string {
   });
 }
 
+function buildBaselineFromSnapshot(snap: WhaleWalletSnapshot): WatchedWalletSnapshot {
+  const map: Record<string, number> = {};
+  for (const h of snap.holdings) {
+    map[h.baseAsset] = (map[h.baseAsset] ?? 0) + h.amount;
+  }
+  return {
+    capturedAt: snap.fetchedAt,
+    totalUsd: snap.holdingsTotalUsd,
+    holdings: map,
+  };
+}
+
+interface HoldingDelta {
+  baseAsset: string;
+  deltaQty: number;
+  deltaUsd: number;
+}
+
+function computeDeltas(
+  current: WhaleWalletSnapshot,
+  baseline: WatchedWalletSnapshot | undefined,
+): HoldingDelta[] {
+  if (!baseline) return [];
+  const curQty = new Map<string, number>();
+  const priceByAsset = new Map<string, number>();
+  for (const h of current.holdings) {
+    curQty.set(h.baseAsset, (curQty.get(h.baseAsset) ?? 0) + h.amount);
+    if (h.livePrice > 0) priceByAsset.set(h.baseAsset, h.livePrice);
+  }
+  const allAssets = new Set<string>([...curQty.keys(), ...Object.keys(baseline.holdings)]);
+  const deltas: HoldingDelta[] = [];
+  for (const asset of allAssets) {
+    const now = curQty.get(asset) ?? 0;
+    const prev = baseline.holdings[asset] ?? 0;
+    const diff = now - prev;
+    const refBase = Math.max(now, prev);
+    const pct = refBase > 0 ? Math.abs(diff) / refBase : 0;
+    const price = priceByAsset.get(asset) ?? 0;
+    const deltaUsd = diff * price;
+    // Hanya tandai perubahan signifikan (≥ 1% atau ≥ $500)
+    if (pct >= 0.01 || Math.abs(deltaUsd) >= 500) {
+      deltas.push({ baseAsset: asset, deltaQty: diff, deltaUsd });
+    }
+  }
+  return deltas.sort((a, b) => Math.abs(b.deltaUsd) - Math.abs(a.deltaUsd));
+}
+
+function aggregateHoldingCount(holdings: WalletHolding[]): number {
+  return new Set(holdings.map((h) => h.baseAsset)).size;
+}
+
 export function WhaleWalletInspectorCard({
   inspectedAddress,
   onSelectAddress,
@@ -108,6 +187,7 @@ export function WhaleWalletInspectorCard({
 
   const watchedWallets = useSettingsStore((s) => s.watchedWallets);
   const addWatchedWallet = useSettingsStore((s) => s.addWatchedWallet);
+  const saveWatchedWalletBaseline = useSettingsStore((s) => s.saveWatchedWalletBaseline);
   const removeWatchedWallet = useSettingsStore((s) => s.removeWatchedWallet);
 
   const [inputText, setInputText] = useState(inspectedAddress);
@@ -115,7 +195,6 @@ export function WhaleWalletInspectorCard({
   const [labelDraft, setLabelDraft] = useState('');
   const [showAllTransfers, setShowAllTransfers] = useState(false);
 
-  // Sinkronkan input saat user klik "Lacak Dompet Ini" dari kartu event di bawah
   if (inspectedAddress && inspectedAddress !== lastSyncedAddr) {
     setLastSyncedAddr(inspectedAddress);
     setInputText(inspectedAddress);
@@ -124,8 +203,31 @@ export function WhaleWalletInspectorCard({
 
   const hasCoins = Object.keys(coinsMap).length > 10;
 
+  // Live Multi-Chain Snapshot untuk SEMUA dompet pantauan secara paralel
+  const radarQueries = useQueries({
+    queries: watchedWallets.map((w) => ({
+      queryKey: ['onchain', 'whale-wallet-snapshot', w.address.toLowerCase()],
+      queryFn: () => fetchWalletMultiChainSnapshot(w.address, coinsMap),
+      enabled: hasCoins,
+      staleTime: 120_000,
+      refetchInterval: 240_000,
+      retry: 1,
+    })),
+  });
+
+  // Kunci patokan saldo awal otomatis untuk dompet pantauan yang baru pertama kali terpindai
+  useEffect(() => {
+    watchedWallets.forEach((w, idx) => {
+      const snap = radarQueries[idx]?.data;
+      if (snap && !w.baselineSnapshot && snap.holdings.length > 0) {
+        saveWatchedWalletBaseline(w.address, buildBaselineFromSnapshot(snap));
+      }
+    });
+  }, [watchedWallets, radarQueries, saveWatchedWalletBaseline]);
+
+  // Inspeksi mendalam saat 1 dompet dipilih / dicari
   const profileQuery = useQuery({
-    queryKey: ['onchain', 'whale-wallet-profile', inspectedAddress],
+    queryKey: ['onchain', 'whale-wallet-profile', inspectedAddress.toLowerCase()],
     queryFn: () => inspectWhaleWallet(inspectedAddress, coinsMap),
     enabled: Boolean(inspectedAddress) && hasCoins,
     staleTime: 60_000,
@@ -137,12 +239,18 @@ export function WhaleWalletInspectorCard({
       watchedWallets.some((w) => w.address.toLowerCase() === inspectedAddress.toLowerCase()),
   );
 
+  const isAnyRadarFetching = radarQueries.some((q) => q.isFetching);
+
+  const handleRefreshAllRadar = () => {
+    for (const q of radarQueries) void q.refetch();
+  };
+
   const handleSubmit = () => {
     const extracted = extractEvmAddress(inputText);
     if (!extracted) {
       pushToast(
         'Alamat Tidak Valid',
-        'Tempel alamat dompet Ethereum 0x… (42 karakter) atau langsung link Arkham / Etherscan.',
+        'Tempel alamat dompet EVM 0x… (42 karakter) atau langsung link Arkham / Etherscan / Snowtrace.',
         'warning',
       );
       return;
@@ -156,15 +264,22 @@ export function WhaleWalletInspectorCard({
   const handleSaveWallet = () => {
     if (!inspectedAddress) return;
     const profile = profileQuery.data;
-    const topCoin = profile?.coins[0]?.baseAsset ?? profile?.holdings[0]?.baseAsset;
+    const topAssets = (profile?.holdings ?? []).slice(0, 3).map((h) => h.baseAsset);
     const defaultLabel =
       labelDraft.trim() ||
       profile?.publicLabel ||
       profile?.ensName ||
-      (topCoin ? `Whale ${topCoin}` : `Whale ${inspectedAddress.slice(0, 6)}…${inspectedAddress.slice(-4)}`);
-    addWatchedWallet(inspectedAddress, defaultLabel);
+      (topAssets.length > 0
+        ? `Whale (${topAssets.join('/')})`
+        : `Whale ${inspectedAddress.slice(0, 6)}…${inspectedAddress.slice(-4)}`);
+    const baseline = profile ? buildBaselineFromSnapshot(profile) : undefined;
+    addWatchedWallet(inspectedAddress, defaultLabel, baseline);
     setLabelDraft('');
-    pushToast('Dompet Disimpan', `${defaultLabel} ditambahkan ke daftar pantauan dompet bandar.`, 'success');
+    pushToast(
+      'Dompet Masuk Radar Pantauan',
+      `${defaultLabel} sekarang dipantau otomatis multi-chain (ETH, AVAX, Hyperliquid, dll).`,
+      'success',
+    );
   };
 
   const handleCopy = async (addr: string) => {
@@ -180,39 +295,224 @@ export function WhaleWalletInspectorCard({
   const visibleTransfers = profile
     ? showAllTransfers
       ? profile.transfers
-      : profile.transfers.slice(0, 15)
+      : profile.transfers.slice(0, 16)
     : [];
 
   return (
-    <section className="cp-card p-4">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <Wallet className="h-4 w-4 text-[#F0B90B]" />
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-[#EAECEF]">
-            Cek &amp; Simpan Dompet Bandar (Jaringan Ethereum)
-          </h3>
+    <section className="cp-card space-y-4 p-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-start gap-2">
+          <Radar className="mt-0.5 h-4 w-4 shrink-0 text-[#F0B90B]" />
+          <div>
+            <h2 className="text-sm font-semibold text-[#EAECEF]">
+              Radar Dompet Bandar Multi-Chain (ETH · Avalanche · Hyperliquid · L2)
+            </h2>
+            <p className="text-[11px] text-[#848E9C]">
+              Lacak portofolio bandar lintas jaringan secara otomatis — termasuk aset di{' '}
+              <span className="text-[#EAECEF]">Ethereum, Avalanche C-Chain, HyperEVM, HyperCore, Optimism, Arbitrum, Base, BNB, Polygon</span>.
+              Deteksi otomatis jika bandar menambah beli atau mulai melepas aset.
+            </p>
+          </div>
         </div>
-        <p className="text-[11px] text-[#848E9C]">
-          Tempel alamat dompet <code className="text-[#F0B90B]">0x…</code> atau langsung link{' '}
-          <span className="text-[#EAECEF]">Arkham / Etherscan</span>. Sistem membaca saldo saat ini,
-          hingga 200 transaksi terakhir, asal transfer (bursa vs OTC/dompet lain), dan perkiraan modal
-          beli berdasarkan harga Binance saat transaksi terjadi.
-        </p>
+
+        {watchedWallets.length > 0 && (
+          <button
+            type="button"
+            onClick={handleRefreshAllRadar}
+            disabled={isAnyRadarFetching}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] font-medium text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isAnyRadarFetching ? 'animate-spin text-[#F0B90B]' : ''}`} />
+            Segarkan Radar
+          </button>
+        )}
       </div>
 
-      {/* Input Row */}
+      {/* Live Multi-Chain Watched Wallets Grid */}
+      {watchedWallets.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {watchedWallets.map((w, idx) => {
+            const q = radarQueries[idx];
+            const snap = q?.data;
+            const isSelected = inspectedAddress.toLowerCase() === w.address.toLowerCase();
+            const deltas = snap ? computeDeltas(snap, w.baselineSnapshot) : [];
+
+            return (
+              <div
+                key={w.address}
+                className={`rounded-xl border p-3 transition ${
+                  isSelected
+                    ? 'border-[#F0B90B] bg-[#F0B90B]/[0.05]'
+                    : 'border-[#2B3139] bg-[#0B0E11] hover:border-[#F0B90B]/45'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-[#F0B90B]" />
+                      <span className="truncate text-xs font-bold text-[#EAECEF]">{w.label}</span>
+                      <code className="font-mono text-[10px] text-[#848E9C]">
+                        {w.address.slice(0, 6)}…{w.address.slice(-4)}
+                      </code>
+                    </div>
+                    {snap && snap.activeChains.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {snap.activeChains.map((ch) => (
+                          <span
+                            key={ch}
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${CHAIN_BADGE_STYLE[ch]}`}
+                          >
+                            {CHAIN_LABELS[ch]}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="shrink-0 text-right">
+                    {q?.isLoading ? (
+                      <span className="text-[11px] text-[#848E9C]">Memindai…</span>
+                    ) : snap ? (
+                      <>
+                        <div className="font-mono tabular-nums text-sm font-bold text-[#00C087]">
+                          {formatCompactUsd(snap.holdingsTotalUsd + snap.perpAccountUsd)}
+                        </div>
+                        <div className="text-[10px] text-[#848E9C]">
+                          {aggregateHoldingCount(snap.holdings)} aset aktif
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-[10px] text-[#F6465D]">Gagal muat</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Top Multi-Chain Holdings */}
+                {snap && snap.holdings.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {snap.holdings.slice(0, 5).map((h) => (
+                      <button
+                        key={`${h.chain}-${h.baseAsset}-${h.detail ?? ''}`}
+                        type="button"
+                        onClick={() => openAnalysis(h.symbol)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 py-1 text-[11px] transition hover:border-[#F0B90B]/60"
+                      >
+                        <CoinLogo symbol={h.baseAsset} size={16} />
+                        <span className="font-bold text-[#EAECEF]">{h.baseAsset}</span>
+                        <span className="font-mono tabular-nums text-[#EAECEF]">
+                          {formatQty(h.amount)}
+                        </span>
+                        <span className="font-mono tabular-nums text-[10px] text-[#00C087]">
+                          {formatCompactUsd(h.valueUsd)}
+                        </span>
+                        <span className={`rounded px-1 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[h.chain]}`}>
+                          {h.chain === 'HYPEREVM' ? 'HL-EVM' : h.chain === 'HYPERCORE' ? 'HL' : h.chain}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Balance Delta Alert vs Saved Baseline */}
+                {deltas.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-[#F0B90B]/35 bg-[#F0B90B]/10 px-2.5 py-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                      {deltas.slice(0, 3).map((d) => {
+                        const isAdd = d.deltaQty > 0;
+                        return (
+                          <span
+                            key={d.baseAsset}
+                            className={`inline-flex items-center gap-0.5 ${
+                              isAdd ? 'text-[#00C087]' : 'text-[#F6465D]'
+                            }`}
+                          >
+                            {isAdd ? (
+                              <TrendingUp className="h-3 w-3" />
+                            ) : (
+                              <TrendingDown className="h-3 w-3" />
+                            )}
+                            {isAdd ? 'NAMBAH' : 'BERKURANG'} {isAdd ? '+' : ''}
+                            {formatQty(d.deltaQty)} {d.baseAsset}
+                          </span>
+                        );
+                      })}
+                    </div>
+                    {snap && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveWatchedWalletBaseline(w.address, buildBaselineFromSnapshot(snap));
+                          pushToast('Patokan Diperbarui', `Saldo terbaru ${w.label} disimpan sebagai patokan baru.`, 'info');
+                        }}
+                        className="inline-flex items-center gap-1 rounded bg-[#161A1E] px-1.5 py-0.5 text-[10px] text-[#EAECEF] hover:text-[#F0B90B]"
+                      >
+                        <Check className="h-2.5 w-2.5" />
+                        Tandai Dibaca
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Card Footer Actions */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-[#1E2329] pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputText(w.address);
+                      setLastSyncedAddr(w.address);
+                      onSelectAddress(isSelected ? '' : w.address);
+                    }}
+                    className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition ${
+                      isSelected
+                        ? 'bg-[#F0B90B] text-[#0B0E11]'
+                        : 'border border-[#2B3139] bg-[#161A1E] text-[#38BDF8] hover:border-[#38BDF8]/60'
+                    }`}
+                  >
+                    <Search className="h-3 w-3" />
+                    {isSelected ? 'Tutup Detail' : 'Detail Modal & Riwayat'}
+                  </button>
+
+                  <div className="flex items-center gap-1">
+                    <a
+                      href={`https://intel.arkm.com/explorer/address/${w.address}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 text-[10px] font-medium text-[#F0B90B] hover:border-[#F0B90B]/60"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Arkham
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => removeWatchedWallet(w.address)}
+                      title="Hapus dari radar pantauan"
+                      aria-label={`Hapus ${w.label}`}
+                      className="inline-flex min-h-[30px] items-center rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 text-[#848E9C] hover:border-[#F6465D]/50 hover:text-[#F6465D]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Search / Add Any EVM Whale Wallet */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           handleSubmit();
         }}
-        className="mt-2.5 flex flex-col gap-2 sm:flex-row"
+        className="flex flex-col gap-2 sm:flex-row"
       >
         <input
           type="text"
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
-          placeholder="Tempel alamat 0x… atau link https://arkm.com/explorer/address/0x…"
+          placeholder="Tempel alamat 0x… atau link Arkham / Etherscan / Snowtrace untuk melacak dompet bandar baru…"
           className="min-h-[42px] flex-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 font-mono text-xs text-[#EAECEF] placeholder:text-[#5E6673] focus:border-[#F0B90B] focus:outline-none"
         />
         <button
@@ -220,7 +520,7 @@ export function WhaleWalletInspectorCard({
           className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#F0B90B] px-4 text-xs font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90"
         >
           <Search className="h-3.5 w-3.5" />
-          <span>Lacak Dompet</span>
+          <span>Lacak Multi-Chain</span>
         </button>
         {inspectedAddress && (
           <button
@@ -237,62 +537,13 @@ export function WhaleWalletInspectorCard({
         )}
       </form>
 
-      {/* Saved Watched Wallets Strip */}
-      {watchedWallets.length > 0 && (
-        <div className="mt-3">
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#848E9C]">
-            Dompet Bandar Pantauan Anda ({watchedWallets.length})
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {watchedWallets.map((w) => {
-              const active = inspectedAddress.toLowerCase() === w.address.toLowerCase();
-              return (
-                <div
-                  key={w.address}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
-                    active
-                      ? 'border-[#F0B90B] bg-[#F0B90B]/15 text-[#F0B90B]'
-                      : 'border-[#2B3139] bg-[#0B0E11] text-[#EAECEF] hover:border-[#F0B90B]/50'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInputText(w.address);
-                      setLastSyncedAddr(w.address);
-                      onSelectAddress(w.address);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-left"
-                  >
-                    <BookmarkCheck className="h-3 w-3 shrink-0 text-[#F0B90B]" />
-                    <span className="font-semibold">{w.label}</span>
-                    <span className="font-mono text-[10px] text-[#848E9C]">
-                      {w.address.slice(0, 6)}…{w.address.slice(-4)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeWatchedWallet(w.address)}
-                    title="Hapus dari pantauan"
-                    aria-label={`Hapus ${w.label}`}
-                    className="ml-0.5 rounded p-0.5 text-[#5E6673] hover:bg-[#1E2329] hover:text-[#F6465D]"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Inspection Result */}
+      {/* Deep Multi-Chain Inspection View */}
       {inspectedAddress && (
-        <div className="mt-3.5 space-y-3 border-t border-[#2B3139] pt-3.5">
-          {/* Wallet Header & Actions */}
+        <div className="space-y-3 border-t border-[#2B3139] pt-3.5">
+          {/* Address Header */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-[#38BDF8]">Profil Dompet:</span>
+              <span className="text-xs font-semibold text-[#38BDF8]">Detail Multi-Chain:</span>
               <code className="truncate font-mono text-xs text-[#EAECEF]">{inspectedAddress}</code>
               <button
                 type="button"
@@ -342,10 +593,19 @@ export function WhaleWalletInspectorCard({
                 <ExternalLink className="h-3 w-3" />
                 Etherscan
               </a>
+              <a
+                href={`https://snowtrace.io/address/${inspectedAddress}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+              >
+                <ExternalLink className="h-3 w-3" />
+                Snowtrace
+              </a>
             </div>
           </div>
 
-          {/* Save Wallet Bar */}
+          {/* Save / Rename Watchlist Bar */}
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#1E2329] bg-[#0B0E11] px-3 py-2">
             <input
               type="text"
@@ -353,8 +613,8 @@ export function WhaleWalletInspectorCard({
               onChange={(e) => setLabelDraft(e.target.value)}
               placeholder={
                 isSaved
-                  ? 'Ubah nama label dompet ini (opsional)...'
-                  : 'Beri nama dompet ini (mis. Bandar ONDO)...'
+                  ? 'Ubah nama label dompet ini di radar (opsional)…'
+                  : 'Beri nama dompet ini (mis. Bandar ONDO/AVAX/HYPE)…'
               }
               className="min-h-[34px] min-w-[180px] flex-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-xs text-[#EAECEF] placeholder:text-[#5E6673] focus:border-[#F0B90B] focus:outline-none"
             />
@@ -364,14 +624,14 @@ export function WhaleWalletInspectorCard({
               className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#F0B90B]/50 bg-[#F0B90B]/15 px-3 text-xs font-semibold text-[#F0B90B] hover:bg-[#F0B90B]/25"
             >
               {isSaved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
-              {isSaved ? 'Perbarui Label Pantauan' : 'Simpan ke Pantauan'}
+              {isSaved ? 'Perbarui di Radar' : 'Simpan ke Radar Pantauan'}
             </button>
           </div>
 
-          {/* Loading / Error / Data */}
+          {/* Loading / Error / Profile Data */}
           {profileQuery.isLoading ? (
             <p className="py-6 text-center text-xs text-[#848E9C]">
-              Membaca saldo &amp; riwayat transfer ERC-20 dompet ini dari blockchain Ethereum...
+              Memindai saldo &amp; riwayat transaksi lintas jaringan (Ethereum, Avalanche, HyperEVM, HyperCore, Optimism, Arbitrum, Base, BSC, Polygon)…
             </p>
           ) : profileQuery.isError ? (
             <div className="rounded-xl border border-[#F6465D]/40 bg-[#F6465D]/10 p-3 text-xs text-[#F6465D]">
@@ -379,45 +639,61 @@ export function WhaleWalletInspectorCard({
             </div>
           ) : profile ? (
             <div className="space-y-3">
-              {/* Holdings Snapshot */}
+              {/* Multi-Chain Portfolio Overview */}
               <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#848E9C]">
-                    Saldo Koin Saat Ini di Dompet (Tradable Binance)
-                  </span>
-                  <span className="font-mono tabular-nums text-xs font-bold text-[#EAECEF]">
-                    Total {formatCompactUsd(profile.holdingsTotalUsd + profile.ethBalanceUsd)}
-                    {profile.ethBalance > 0.001 && (
-                      <span className="ml-2 font-normal text-[#848E9C]">
-                        (ETH: {formatQty(profile.ethBalance)})
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[#848E9C]">
+                      Total Aset Multi-Chain
+                    </span>
+                    {profile.activeChains.map((ch) => (
+                      <span
+                        key={ch}
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${CHAIN_BADGE_STYLE[ch]}`}
+                      >
+                        {CHAIN_LABELS[ch]}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="font-mono tabular-nums text-sm font-bold text-[#00C087]">
+                    {formatCompactUsd(profile.holdingsTotalUsd + profile.perpAccountUsd)}
+                    {profile.perpAccountUsd >= 100 && (
+                      <span className="ml-2 text-[11px] font-normal text-[#848E9C]">
+                        (termasuk Perps HL {formatCompactUsd(profile.perpAccountUsd)})
                       </span>
                     )}
-                  </span>
+                  </div>
                 </div>
 
                 {profile.holdings.length === 0 ? (
                   <p className="mt-2 text-xs text-[#848E9C]">
-                    Tidak ada saldo koin Binance Spot ≥ $100 saat ini di jaringan Ethereum (kemungkinan sudah dipindahkan atau berada di jaringan lain seperti Base/Arbitrum/Solana).
+                    Belum ditemukan saldo koin ≥ $100 pada 9 jaringan EVM/Hyperliquid yang dipindai.
                   </p>
                 ) : (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {profile.holdings.slice(0, 8).map((h) => (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {profile.holdings.slice(0, 10).map((h) => (
                       <button
-                        key={h.symbol}
+                        key={`${h.chain}-${h.baseAsset}-${h.detail ?? ''}`}
                         type="button"
                         onClick={() => openAnalysis(h.symbol)}
                         className="inline-flex items-center gap-2 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-1.5 text-left text-xs transition hover:border-[#F0B90B]/60"
                       >
-                        <CoinLogo symbol={h.baseAsset} size={20} />
+                        <CoinLogo symbol={h.baseAsset} size={22} />
                         <div>
-                          <div className="font-bold text-[#EAECEF]">
-                            {h.baseAsset}{' '}
-                            <span className="font-mono tabular-nums text-[#00C087]">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-[#EAECEF]">{h.baseAsset}</span>
+                            <span className="font-mono tabular-nums font-bold text-[#00C087]">
                               {formatCompactUsd(h.valueUsd)}
+                            </span>
+                            <span
+                              className={`rounded px-1 py-0.5 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[h.chain]}`}
+                            >
+                              {h.chainLabel}
                             </span>
                           </div>
                           <div className="font-mono tabular-nums text-[10px] text-[#848E9C]">
                             {formatQty(h.amount)} {h.baseAsset}
+                            {h.detail ? ` · ${h.detail}` : ''}
                           </div>
                         </div>
                       </button>
@@ -426,33 +702,28 @@ export function WhaleWalletInspectorCard({
                 )}
               </div>
 
-              {/* Per-Coin Accumulation Breakdown */}
-              {profile.coins.length === 0 ? (
-                <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-4 text-center text-xs text-[#848E9C]">
-                  Tidak ditemukan transaksi koin Binance Spot pada {profile.scannedTransfers} transfer ERC-20 terbaru dompet ini.
-                </div>
-              ) : (
+              {/* Per-Coin Accumulation & Cost Basis Breakdown */}
+              {profile.coins.length > 0 && (
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[#848E9C]">
-                      Ringkasan Akumulasi per Koin ({profile.scannedTransfers} transfer terakhir
-                      {profile.hasMoreHistory ? '+' : ''})
+                      Analisa Aset &amp; Perkiraan Modal Bandar ({profile.coins.length} koin)
                     </span>
                     {profile.oldestScannedAt && (
                       <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
-                        Sejak {formatDateId(profile.oldestScannedAt)}
+                        Riwayat on-chain sejak {formatDateId(profile.oldestScannedAt)}
                       </span>
                     )}
                   </div>
 
                   {profile.coins.map((c) => {
                     const meta = VERDICT_META[c.verdict];
-                    const netUsd = c.netAmount * c.livePrice;
                     const vsAvgPct =
                       c.avgInPrice && c.avgInPrice > 0
                         ? ((c.livePrice - c.avgInPrice) / c.avgInPrice) * 100
                         : null;
                     const isNearModal = vsAvgPct !== null && vsAvgPct <= 4;
+                    const hasTxHistory = c.inCount + c.outCount > 0;
 
                     return (
                       <div
@@ -460,22 +731,40 @@ export function WhaleWalletInspectorCard({
                         className={`rounded-xl border ${meta.borderClass} bg-[#0B0E11] p-3.5`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <CoinLogo symbol={c.baseAsset} size={26} />
+                          <div className="flex items-center gap-2.5">
+                            <CoinLogo symbol={c.baseAsset} size={28} />
                             <div>
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-sm font-bold text-[#EAECEF]">
-                                  {c.tokenName} <span className="text-[#F0B90B]">({c.baseAsset})</span>
+                                  {c.tokenName}{' '}
+                                  <span className="text-[#F0B90B]">({c.baseAsset})</span>
                                 </span>
                                 <span
                                   className={`rounded px-2 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
                                 >
                                   {meta.label}
                                 </span>
+                                {c.chains.map((ch) => (
+                                  <span
+                                    key={ch}
+                                    className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[ch]}`}
+                                  >
+                                    {CHAIN_LABELS[ch]}
+                                  </span>
+                                ))}
                               </div>
                               <div className="mt-0.5 text-[11px] text-[#848E9C]">
-                                {c.inCount}× masuk (dari {c.distinctSources} alamat pengirim) ·{' '}
-                                {c.outCount}× keluar · Terakhir {formatDateId(c.lastActivityAt)}
+                                {hasTxHistory ? (
+                                  <>
+                                    {c.inCount}× masuk ({c.distinctSources} alamat pengirim) ·{' '}
+                                    {c.outCount}× keluar
+                                    {c.lastActivityAt ? ` · Terakhir ${formatDateId(c.lastActivityAt)}` : ''}
+                                  </>
+                                ) : (
+                                  <>
+                                    Terdeteksi langsung dari saldo RPC {c.chains.map((ch) => CHAIN_LABELS[ch]).join(' + ')} (perubahan saldo dipantau otomatis lewat Radar)
+                                  </>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -493,7 +782,7 @@ export function WhaleWalletInspectorCard({
                               type="button"
                               onClick={() =>
                                 openSetupForCoin(c.symbol, 'SPOT', {
-                                  notes: `Dompet Pantauan ${inspectedAddress.slice(0, 10)}… · Net ${formatQty(c.netAmount)} ${c.baseAsset} (${formatCompactUsd(Math.abs(netUsd))})${c.avgInPrice ? ` · Est modal ${formatPrice(c.avgInPrice)}` : ''}`,
+                                  notes: `Radar Dompet ${inspectedAddress.slice(0, 10)}… (${c.chains.join('/')}) · Saldo ${formatQty(c.balanceNow ?? c.netAmount)} ${c.baseAsset} (${formatCompactUsd(c.balanceUsdNow ?? Math.abs(c.netAmount * c.livePrice))})${c.avgInPrice ? ` · Est modal ${formatPrice(c.avgInPrice)}` : ''}`,
                                 })
                               }
                               className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#F0B90B] px-3 text-[11px] font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90"
@@ -506,41 +795,40 @@ export function WhaleWalletInspectorCard({
 
                         <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-[#1E2329] bg-[#161A1E]/70 p-2.5 sm:grid-cols-4">
                           <div>
+                            <div className="text-[10px] text-[#848E9C]">Saldo di Dompet</div>
+                            <div className="font-mono tabular-nums text-xs font-bold text-[#EAECEF]">
+                              {c.balanceNow !== null
+                                ? `${formatQty(c.balanceNow)} ${c.baseAsset}`
+                                : '0'}
+                            </div>
+                            <div className="font-mono tabular-nums text-[10px] text-[#00C087]">
+                              {c.balanceUsdNow !== null ? formatCompactUsd(c.balanceUsdNow) : '—'}
+                            </div>
+                          </div>
+
+                          <div>
                             <div className="text-[10px] text-[#848E9C]">Total Masuk</div>
                             <div className="font-mono tabular-nums text-xs font-bold text-[#00C087]">
-                              +{formatQty(c.totalIn)} {c.baseAsset}
+                              {hasTxHistory ? `+${formatQty(c.totalIn)} ${c.baseAsset}` : 'Saldo RPC'}
                             </div>
                             <div className="font-mono tabular-nums text-[10px] text-[#848E9C]">
-                              ≈ {formatCompactUsd(c.totalIn * c.livePrice)}
+                              {hasTxHistory
+                                ? `≈ ${formatCompactUsd(c.totalIn * c.livePrice)}`
+                                : 'Riwayat tx tidak publik'}
                             </div>
                           </div>
 
                           <div>
                             <div className="text-[10px] text-[#848E9C]">Total Keluar</div>
                             <div className="font-mono tabular-nums text-xs font-bold text-[#F6465D]">
-                              -{formatQty(c.totalOut)} {c.baseAsset}
+                              {hasTxHistory ? `-${formatQty(c.totalOut)} ${c.baseAsset}` : '—'}
                             </div>
                             <div className="font-mono tabular-nums text-[10px] text-[#848E9C]">
                               {c.outToExchange > 0
                                 ? `${formatQty(c.outToExchange)} ke bursa`
-                                : 'Belum ada setor bursa'}
-                            </div>
-                          </div>
-
-                          <div>
-                            <div className="text-[10px] text-[#848E9C]">Net Akumulasi</div>
-                            <div
-                              className={`font-mono tabular-nums text-xs font-bold ${
-                                c.netAmount >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
-                              }`}
-                            >
-                              {c.netAmount >= 0 ? '+' : ''}
-                              {formatQty(c.netAmount)} {c.baseAsset}
-                            </div>
-                            <div className="font-mono tabular-nums text-[10px] text-[#848E9C]">
-                              {c.balanceNow !== null
-                                ? `Sisa di dompet: ${formatQty(c.balanceNow)}`
-                                : 'Saldo 0 di dompet'}
+                                : hasTxHistory
+                                  ? 'Belum ada setor bursa'
+                                  : 'Pantau delta saldo'}
                             </div>
                           </div>
 
@@ -562,7 +850,7 @@ export function WhaleWalletInspectorCard({
                                 </div>
                               </>
                             ) : (
-                              <div className="font-mono tabular-nums text-xs text-[#848E9C]">
+                              <div className="font-mono tabular-nums text-xs font-semibold text-[#EAECEF]">
                                 Live {formatPrice(c.livePrice)}
                               </div>
                             )}
@@ -574,21 +862,21 @@ export function WhaleWalletInspectorCard({
                 </div>
               )}
 
-              {/* Transfer History List */}
+              {/* Multi-Chain Transfer History */}
               {profile.transfers.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[#848E9C]">
-                      Riwayat Transfer Koin ({profile.transfers.length})
+                      Riwayat Transfer Multi-Chain ({profile.transfers.length})
                     </span>
-                    {profile.transfers.length > 15 && (
+                    {profile.transfers.length > 16 && (
                       <button
                         type="button"
                         onClick={() => setShowAllTransfers((v) => !v)}
                         className="text-[11px] font-medium text-[#F0B90B] hover:underline"
                       >
                         {showAllTransfers
-                          ? 'Ringkas (15 terbaru)'
+                          ? 'Ringkas (16 terbaru)'
                           : `Lihat semua (${profile.transfers.length})`}
                       </button>
                     )}
@@ -606,6 +894,11 @@ export function WhaleWalletInspectorCard({
                             <CoinLogo symbol={t.baseAsset} size={20} />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${CHAIN_BADGE_STYLE[t.chain]}`}
+                                >
+                                  {t.chainLabel}
+                                </span>
                                 <span
                                   className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
                                 >
@@ -627,7 +920,9 @@ export function WhaleWalletInspectorCard({
                               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-[#848E9C]">
                                 <span>
                                   {meta.isIn ? 'Dari' : 'Ke'}{' '}
-                                  <span className="font-mono text-[#EAECEF]">{t.counterpartyLabel}</span>
+                                  <span className="font-mono text-[#EAECEF]">
+                                    {t.counterpartyLabel}
+                                  </span>
                                 </span>
                                 {t.priceAtTime && (
                                   <span className="font-mono tabular-nums">
@@ -642,12 +937,12 @@ export function WhaleWalletInspectorCard({
                             <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
                               {formatDateId(t.timestamp)}
                             </span>
-                            {t.txHash && (
+                            {t.explorerTxUrl && (
                               <a
-                                href={`https://etherscan.io/tx/${t.txHash}`}
+                                href={t.explorerTxUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                title="Lihat transaksi di Etherscan"
+                                title={`Lihat transaksi di explorer ${t.chainLabel}`}
                                 className="rounded p-1 text-[#848E9C] hover:bg-[#1E2329] hover:text-[#F0B90B]"
                               >
                                 <ExternalLink className="h-3 w-3" />

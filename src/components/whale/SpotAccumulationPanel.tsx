@@ -333,6 +333,12 @@ export function SpotAccumulationPanel() {
 
   return (
     <div className="space-y-4">
+      {/* Multi-Chain Whale Wallet Radar & Inspector (ETH, AVAX, Hyperliquid, L2) */}
+      <WhaleWalletInspectorCard
+        inspectedAddress={inspectedAddress}
+        onSelectAddress={setInspectedAddress}
+      />
+
       {/* Top Spot Coins Being Accumulated On-Chain */}
       <section className="cp-card p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -422,12 +428,6 @@ export function SpotAccumulationPanel() {
           </div>
         )}
       </section>
-
-      {/* Custom ERC-20 Whale Wallet Inspector + Saved Watchlist */}
-      <WhaleWalletInspectorCard
-        inspectedAddress={inspectedAddress}
-        onSelectAddress={setInspectedAddress}
-      />
 
       {/* Filter Bar & Live On-Chain Spot Whale Feed */}
       <section className="space-y-3">
