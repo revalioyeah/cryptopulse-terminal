@@ -51,7 +51,38 @@ const CHAIN_BADGE_STYLE: Record<ChainId, string> = {
   BASE: 'bg-[#0052FF]/18 text-[#60A5FA]',
   BSC: 'bg-[#F0B90B]/18 text-[#F0B90B]',
   POL: 'bg-[#8247E5]/18 text-[#C084FC]',
+  MNT: 'bg-[#EAECEF]/12 text-[#EAECEF]',
+  SONIC: 'bg-[#F97316]/18 text-[#FDBA74]',
+  LINEA: 'bg-[#38BDF8]/18 text-[#7DD3FC]',
+  ZKSYNC: 'bg-[#6366F1]/18 text-[#A5B4FC]',
+  OTHER: 'bg-[#2B3139] text-[#EAECEF]',
 };
+
+function TokenIcon({ symbol, logoUrl, size }: { symbol: string; logoUrl?: string; size: number }) {
+  const [failed, setFailed] = useState(false);
+  if (logoUrl && !failed) {
+    return (
+      <img
+        src={logoUrl}
+        alt=""
+        aria-hidden="true"
+        width={size}
+        height={size}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="inline-block shrink-0 rounded-full bg-[#1E2329] object-cover"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+  return <CoinLogo symbol={symbol} size={size} />;
+}
+
+function dexScreenerUrl(contractAddress?: string, baseAsset?: string): string {
+  const q = encodeURIComponent(contractAddress || baseAsset || '');
+  return `https://dexscreener.com/search?q=${q}`;
+}
 
 const VERDICT_META: Record<
   WalletCoinSummary['verdict'],
@@ -535,26 +566,45 @@ export function WhaleWalletInspectorCard({
                 {/* Top Multi-Chain Holdings */}
                 {snap && snap.holdings.length > 0 && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {snap.holdings.slice(0, 5).map((h) => (
-                      <button
-                        key={`${h.chain}-${h.baseAsset}-${h.detail ?? ''}`}
-                        type="button"
-                        onClick={() => openAnalysis(h.symbol)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 py-1 text-[11px] transition hover:border-[#F0B90B]/60"
-                      >
-                        <CoinLogo symbol={h.baseAsset} size={16} />
-                        <span className="font-bold text-[#EAECEF]">{h.baseAsset}</span>
-                        <span className="font-mono tabular-nums text-[#EAECEF]">
-                          {formatQty(h.amount)}
-                        </span>
-                        <span className="font-mono tabular-nums text-[10px] text-[#00C087]">
-                          {formatCompactUsd(h.valueUsd)}
-                        </span>
-                        <span className={`rounded px-1 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[h.chain]}`}>
-                          {h.chain === 'HYPEREVM' ? 'HL-EVM' : h.chain === 'HYPERCORE' ? 'HL' : h.chain}
-                        </span>
-                      </button>
-                    ))}
+                    {snap.holdings.slice(0, 5).map((h) => {
+                      const pillBody = (
+                        <>
+                          <TokenIcon symbol={h.baseAsset} logoUrl={h.logoUrl} size={16} />
+                          <span className="font-bold text-[#EAECEF]">{h.baseAsset}</span>
+                          <span className="font-mono tabular-nums text-[#EAECEF]">
+                            {formatQty(h.amount)}
+                          </span>
+                          <span className="font-mono tabular-nums text-[10px] text-[#00C087]">
+                            {formatCompactUsd(h.valueUsd)}
+                          </span>
+                          <span className={`rounded px-1 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[h.chain]}`}>
+                            {h.chain === 'HYPEREVM' ? 'HL-EVM' : h.chain === 'HYPERCORE' ? 'HL' : h.chain}
+                          </span>
+                        </>
+                      );
+                      const key = `${h.chain}-${h.baseAsset}-${h.detail ?? ''}-${h.contractAddress ?? ''}`;
+                      return h.isBinanceTradable ? (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => openAnalysis(h.symbol)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 py-1 text-[11px] transition hover:border-[#F0B90B]/60"
+                        >
+                          {pillBody}
+                        </button>
+                      ) : (
+                        <a
+                          key={key}
+                          href={dexScreenerUrl(h.contractAddress, h.baseAsset)}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Token DEX / On-Chain — buka di DexScreener"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 py-1 text-[11px] transition hover:border-[#38BDF8]/60"
+                        >
+                          {pillBody}
+                        </a>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -738,6 +788,15 @@ export function WhaleWalletInspectorCard({
                 Etherscan
               </a>
               <a
+                href={`https://bscscan.com/address/${inspectedAddress}#tokentxns`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+              >
+                <ExternalLink className="h-3 w-3" />
+                BscScan
+              </a>
+              <a
                 href={`https://snowtrace.io/address/${inspectedAddress}`}
                 target="_blank"
                 rel="noreferrer"
@@ -745,6 +804,15 @@ export function WhaleWalletInspectorCard({
               >
                 <ExternalLink className="h-3 w-3" />
                 Snowtrace
+              </a>
+              <a
+                href={`https://debank.com/profile/${inspectedAddress}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+              >
+                <ExternalLink className="h-3 w-3" />
+                DeBank
               </a>
             </div>
           </div>
@@ -775,7 +843,7 @@ export function WhaleWalletInspectorCard({
           {/* Loading / Error / Profile Data */}
           {profileQuery.isLoading ? (
             <p className="py-6 text-center text-xs text-[#848E9C]">
-              Memindai saldo &amp; riwayat transaksi lintas jaringan (Ethereum, Avalanche, HyperEVM, HyperCore, Optimism, Arbitrum, Base, BSC, Polygon)…
+              Memindai saldo &amp; riwayat transaksi lintas jaringan (Ethereum, BNB Chain/BSC, Avalanche, Hyperliquid, Arbitrum, Base, Optimism, Polygon, dll.)…
             </p>
           ) : profileQuery.isError ? (
             <div className="rounded-xl border border-[#F6465D]/40 bg-[#F6465D]/10 p-3 text-xs text-[#F6465D]">
@@ -811,37 +879,60 @@ export function WhaleWalletInspectorCard({
 
                 {profile.holdings.length === 0 ? (
                   <p className="mt-2 text-xs text-[#848E9C]">
-                    Belum ditemukan saldo koin ≥ $100 pada 9 jaringan EVM/Hyperliquid yang dipindai.
+                    Belum ditemukan saldo token terverifikasi ≥ $100 lintas jaringan EVM/Hyperliquid (atau aset sedang di-stake di protokol DeFi — cek via link DeBank / Arkham di atas).
                   </p>
                 ) : (
                   <div className="mt-2.5 flex flex-wrap gap-2">
-                    {profile.holdings.slice(0, 10).map((h) => (
-                      <button
-                        key={`${h.chain}-${h.baseAsset}-${h.detail ?? ''}`}
-                        type="button"
-                        onClick={() => openAnalysis(h.symbol)}
-                        className="inline-flex items-center gap-2 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-1.5 text-left text-xs transition hover:border-[#F0B90B]/60"
-                      >
-                        <CoinLogo symbol={h.baseAsset} size={22} />
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-[#EAECEF]">{h.baseAsset}</span>
-                            <span className="font-mono tabular-nums font-bold text-[#00C087]">
-                              {formatCompactUsd(h.valueUsd)}
-                            </span>
-                            <span
-                              className={`rounded px-1 py-0.5 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[h.chain]}`}
-                            >
-                              {h.chainLabel}
-                            </span>
+                    {profile.holdings.slice(0, 10).map((h) => {
+                      const key = `${h.chain}-${h.baseAsset}-${h.detail ?? ''}-${h.contractAddress ?? ''}`;
+                      const content = (
+                        <>
+                          <TokenIcon symbol={h.baseAsset} logoUrl={h.logoUrl} size={22} />
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-[#EAECEF]">{h.baseAsset}</span>
+                              <span className="font-mono tabular-nums font-bold text-[#00C087]">
+                                {formatCompactUsd(h.valueUsd)}
+                              </span>
+                              <span
+                                className={`rounded px-1 py-0.5 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[h.chain]}`}
+                              >
+                                {h.chainLabel}
+                              </span>
+                              {!h.isBinanceTradable && !h.isStable && (
+                                <span className="rounded bg-[#38BDF8]/15 px-1 py-0.5 text-[9px] font-semibold text-[#38BDF8]">
+                                  DEX
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono tabular-nums text-[10px] text-[#848E9C]">
+                              {formatQty(h.amount)} {h.baseAsset}
+                              {h.detail ? ` · ${h.detail}` : ''}
+                            </div>
                           </div>
-                          <div className="font-mono tabular-nums text-[10px] text-[#848E9C]">
-                            {formatQty(h.amount)} {h.baseAsset}
-                            {h.detail ? ` · ${h.detail}` : ''}
-                          </div>
-                        </div>
-                      </button>
-                    ))}
+                        </>
+                      );
+                      return h.isBinanceTradable ? (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => openAnalysis(h.symbol)}
+                          className="inline-flex items-center gap-2 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-1.5 text-left text-xs transition hover:border-[#F0B90B]/60"
+                        >
+                          {content}
+                        </button>
+                      ) : (
+                        <a
+                          key={key}
+                          href={dexScreenerUrl(h.contractAddress, h.baseAsset)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-1.5 text-left text-xs transition hover:border-[#38BDF8]/60"
+                        >
+                          {content}
+                        </a>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -871,12 +962,12 @@ export function WhaleWalletInspectorCard({
 
                     return (
                       <div
-                        key={c.symbol}
+                        key={`${c.symbol}-${c.contractAddress ?? c.chains.join('-')}`}
                         className={`rounded-xl border ${meta.borderClass} bg-[#0B0E11] p-3.5`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
-                            <CoinLogo symbol={c.baseAsset} size={28} />
+                            <TokenIcon symbol={c.baseAsset} logoUrl={c.logoUrl} size={28} />
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-sm font-bold text-[#EAECEF]">
@@ -888,6 +979,11 @@ export function WhaleWalletInspectorCard({
                                 >
                                   {meta.label}
                                 </span>
+                                {!c.isBinanceTradable && !c.isStable && (
+                                  <span className="rounded bg-[#38BDF8]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#38BDF8]">
+                                    DEX / ON-CHAIN
+                                  </span>
+                                )}
                                 {c.chains.map((ch) => (
                                   <span
                                     key={ch}
@@ -906,7 +1002,7 @@ export function WhaleWalletInspectorCard({
                                   </>
                                 ) : (
                                   <>
-                                    Terdeteksi langsung dari saldo RPC {c.chains.map((ch) => CHAIN_LABELS[ch]).join(' + ')} (perubahan saldo dipantau otomatis lewat Radar)
+                                    Terdeteksi langsung on-chain di {c.chains.map((ch) => CHAIN_LABELS[ch]).join(' + ')} (perubahan saldo dipantau otomatis lewat Radar)
                                   </>
                                 )}
                               </div>
@@ -914,26 +1010,40 @@ export function WhaleWalletInspectorCard({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openAnalysis(c.symbol)}
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-[11px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60"
-                            >
-                              <CandlestickChart className="h-3.5 w-3.5 text-[#F0B90B]" />
-                              Analisa
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openSetupForCoin(c.symbol, 'SPOT', {
-                                  notes: `Radar Dompet ${inspectedAddress.slice(0, 10)}… (${c.chains.join('/')}) · Saldo ${formatQty(c.balanceNow ?? c.netAmount)} ${c.baseAsset} (${formatCompactUsd(c.balanceUsdNow ?? Math.abs(c.netAmount * c.livePrice))})${c.avgInPrice ? ` · Est modal ${formatPrice(c.avgInPrice)}` : ''}`,
-                                })
-                              }
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#F0B90B] px-3 text-[11px] font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90"
-                            >
-                              <Layers className="h-3.5 w-3.5" />
-                              Setup Spot DCA
-                            </button>
+                            {c.isBinanceTradable ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openAnalysis(c.symbol)}
+                                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-[11px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60"
+                                >
+                                  <CandlestickChart className="h-3.5 w-3.5 text-[#F0B90B]" />
+                                  Analisa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openSetupForCoin(c.symbol, 'SPOT', {
+                                      notes: `Radar Dompet ${inspectedAddress.slice(0, 10)}… (${c.chains.join('/')}) · Saldo ${formatQty(c.balanceNow ?? c.netAmount)} ${c.baseAsset} (${formatCompactUsd(c.balanceUsdNow ?? Math.abs(c.netAmount * c.livePrice))})${c.avgInPrice ? ` · Est modal ${formatPrice(c.avgInPrice)}` : ''}`,
+                                    })
+                                  }
+                                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#F0B90B] px-3 text-[11px] font-semibold text-[#0B0E11] hover:bg-[#F0B90B]/90"
+                                >
+                                  <Layers className="h-3.5 w-3.5" />
+                                  Setup Spot DCA
+                                </button>
+                              </>
+                            ) : (
+                              <a
+                                href={dexScreenerUrl(c.contractAddress, c.baseAsset)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#38BDF8]/50 bg-[#38BDF8]/15 px-3 text-[11px] font-semibold text-[#38BDF8] hover:bg-[#38BDF8]/25"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                Chart DexScreener
+                              </a>
+                            )}
                           </div>
                         </div>
 

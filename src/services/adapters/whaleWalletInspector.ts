@@ -9,7 +9,9 @@ import type { Coin } from '../../types';
  * - Hyperliquid HyperEVM (RPC resmi): saldo native HYPE
  * - Hyperliquid HyperCore (API resmi): saldo Spot, Staking HYPE, & ekuitas Perps
  * - Optimism (Blockscout v2): saldo ETH + ERC-20 + transfer ERC-20
- * - Arbitrum, Base, BNB Chain, Polygon (RPC publik resmi): saldo aset native
+ * - BNB Chain (BSC), Arbitrum, Base, Polygon, Mantle, Sonic, Linea, zkSync, Blast, Gnosis
+ *   (RPC publik + Rabby Multi-Chain Token API dengan antrean sopan & cache 5 menit):
+ *   saldo native + seluruh token ERC-20/BEP-20 terverifikasi — termasuk token DEX / non-Binance!
  *
  * Estimasi harga modal dihitung dari candle 1 jam Binance pada saat tiap transfer masuk terjadi.
  */
@@ -18,6 +20,7 @@ const BLOCKSCOUT_ETH_API = 'https://eth.blockscout.com/api/v2';
 const BLOCKSCOUT_OP_API = 'https://explorer.optimism.io/api/v2';
 const ROUTESCAN_AVAX_API = 'https://api.routescan.io/v2/network/mainnet/evm/43114/etherscan/api';
 const HYPERLIQUID_INFO_API = 'https://api.hyperliquid.xyz/info';
+const RABBY_API = 'https://api.rabby.io/v1/user';
 
 const NATIVE_RPC_ENDPOINTS = {
   AVAX: { url: 'https://api.avax.network/ext/bc/C/rpc', asset: 'AVAX', name: 'Avalanche' },
@@ -44,7 +47,12 @@ export type ChainId =
   | 'ARB'
   | 'BASE'
   | 'BSC'
-  | 'POL';
+  | 'POL'
+  | 'MNT'
+  | 'SONIC'
+  | 'LINEA'
+  | 'ZKSYNC'
+  | 'OTHER';
 
 export const CHAIN_LABELS: Record<ChainId, string> = {
   ETH: 'Ethereum',
@@ -56,6 +64,26 @@ export const CHAIN_LABELS: Record<ChainId, string> = {
   BASE: 'Base',
   BSC: 'BNB Chain',
   POL: 'Polygon',
+  MNT: 'Mantle',
+  SONIC: 'Sonic',
+  LINEA: 'Linea',
+  ZKSYNC: 'zkSync',
+  OTHER: 'EVM Lain',
+};
+
+const RABBY_CHAIN_TO_ID: Record<string, ChainId> = {
+  eth: 'ETH',
+  bsc: 'BSC',
+  arb: 'ARB',
+  base: 'BASE',
+  op: 'OP',
+  matic: 'POL',
+  avax: 'AVAX',
+  hyper: 'HYPEREVM',
+  mnt: 'MNT',
+  sonic: 'SONIC',
+  linea: 'LINEA',
+  era: 'ZKSYNC',
 };
 
 const KNOWN_EXCHANGE_LABELS = new Map<string, string>([
@@ -103,10 +131,14 @@ const EXCHANGE_NAME_HINTS = [
   'bitfinex',
 ];
 
-const STABLE_OR_WRAPPED = new Set([
+const STABLECOINS = new Set([
   'USDT', 'USDC', 'DAI', 'USDE', 'SUSDE', 'FDUSD', 'TUSD', 'BUSD', 'RLUSD', 'PYUSD', 'USDS', 'USDP',
-  'FRAX', 'CRVUSD', 'GHO', 'LUSD', 'EURC', 'EURI', 'USD1', 'WETH', 'STETH', 'WSTETH', 'WBTC', 'CBETH',
-  'RETH', 'WEETH', 'PAXG', 'XAUT',
+  'FRAX', 'CRVUSD', 'GHO', 'LUSD', 'EURC', 'EURI', 'USD1', 'BSC-USD',
+]);
+
+const TRANSFER_SKIP_STABLES = new Set([
+  ...STABLECOINS,
+  'WETH', 'STETH', 'WSTETH', 'WBTC', 'CBETH', 'RETH', 'WEETH', 'PAXG', 'XAUT',
 ]);
 
 export type WalletTransferKind =
@@ -146,6 +178,10 @@ export interface WalletHolding {
   amount: number;
   valueUsd: number;
   livePrice: number;
+  isBinanceTradable: boolean;
+  isStable?: boolean;
+  contractAddress?: string;
+  logoUrl?: string;
 }
 
 export interface WalletCoinSummary {
@@ -154,6 +190,10 @@ export interface WalletCoinSummary {
   tokenName: string;
   chains: ChainId[];
   livePrice: number;
+  isBinanceTradable: boolean;
+  isStable?: boolean;
+  contractAddress?: string;
+  logoUrl?: string;
   totalIn: number;
   totalOut: number;
   netAmount: number;
@@ -204,10 +244,13 @@ interface BlockscoutAddressRef {
 }
 
 interface BlockscoutToken {
+  address_hash?: string;
+  address?: string;
   symbol?: string | null;
   name?: string | null;
   exchange_rate?: string | null;
   decimals?: string | null;
+  icon_url?: string | null;
 }
 
 interface BlockscoutTransferItem {
@@ -270,9 +313,29 @@ interface HyperliquidPerpState {
   marginSummary?: { accountValue?: string };
 }
 
+interface RabbyUsedChain {
+  id?: string;
+  name?: string;
+}
+
+interface RabbyTokenItem {
+  id?: string;
+  chain?: string;
+  name?: string;
+  symbol?: string;
+  optimized_symbol?: string | null;
+  display_symbol?: string | null;
+  decimals?: number;
+  amount?: number;
+  price?: number;
+  is_verified?: boolean | null;
+  is_core?: boolean | null;
+  logo_url?: string | null;
+}
+
 export class WalletInspectError extends Error {}
 
-/** Ambil alamat 0x dari input bebas: alamat polos, link Arkham, Etherscan, Snowtrace, DeBank, dsb. */
+/** Ambil alamat 0x dari input bebas: alamat polos, link Arkham, Etherscan, BscScan, Snowtrace, DeBank, dsb. */
 export function extractEvmAddress(input: string): string | null {
   const match = input.match(/0x[a-fA-F0-9]{40}(?![a-fA-F0-9])/);
   return match ? match[0] : null;
@@ -335,6 +398,418 @@ async function postJson<T>(url: string, body: unknown, timeoutMs = 7000): Promis
   }
 }
 
+const NODEREAL_BSC_API = 'https://bsc-mainnet.nodereal.io/v1/64a9df0874fb4a93b9d0a3849de012d3';
+const DEXSCREENER_TOKENS_API = 'https://api.dexscreener.com/tokens/v1';
+
+interface NodeRealTokenHolding {
+  tokenAddress?: string;
+  tokenBalance?: string;
+  tokenName?: string;
+  tokenSymbol?: string;
+  tokenDecimals?: string;
+}
+
+interface NodeRealAssetTransfer {
+  from?: string;
+  to?: string;
+  value?: string;
+  asset?: string;
+  name?: string;
+  hash?: string;
+  contractAddress?: string;
+  decimal?: string;
+  blockTimeStamp?: number;
+  logIndex?: number;
+}
+
+interface DexScreenerPair {
+  baseToken?: { address?: string; symbol?: string; name?: string };
+  priceUsd?: string;
+  liquidity?: { usd?: number };
+  info?: { imageUrl?: string };
+}
+
+function hexWeiToFloat(hexOrDec: string | undefined, decimals: number): number {
+  if (!hexOrDec) return 0;
+  try {
+    const raw = hexOrDec.startsWith('0x') ? BigInt(hexOrDec) : BigInt(hexOrDec);
+    const d = Math.min(Math.max(decimals, 0), 30);
+    if (d <= 6) return Number(raw) / 10 ** d;
+    const base = 10n ** BigInt(d);
+    const scale = 10n ** BigInt(d - 6);
+    const whole = raw / base;
+    const frac = (raw % base) / scale;
+    return Number(whole) + Number(frac) / 1e6;
+  } catch {
+    return 0;
+  }
+}
+
+function parseHexOrDecInt(raw: string | undefined, fallback = 18): number {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  const n = trimmed.startsWith('0x') || trimmed.startsWith('0X')
+    ? Number.parseInt(trimmed, 16)
+    : Number.parseInt(trimmed, 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Mengambil seluruh saldo BEP-20 di BNB Chain (BSC) via NodeReal Enhanced API + harga live
+ * Binance/DexScreener (100% gratis, CORS *, tanpa API key, tahan spam lewat filter likuiditas ≥ $5K).
+ */
+async function fetchBscTokenHoldings(
+  address: string,
+  coinsMap: Record<string, Coin>,
+): Promise<WalletHolding[]> {
+  const payload = await postJson<{
+    result?: { details?: NodeRealTokenHolding[] };
+  }>(
+    NODEREAL_BSC_API,
+    {
+      jsonrpc: '2.0',
+      method: 'nr_getTokenHoldings',
+      params: [address, '0x1', '0x28'],
+      id: 1,
+    },
+    7000,
+  );
+  const details = payload?.result?.details;
+  if (!Array.isArray(details) || details.length === 0) return [];
+
+  // Kumpulkan alamat kontrak untuk cek harga & likuiditas serentak di DexScreener (maks 30 kontrak/call)
+  const validRows = details
+    .map((d) => {
+      const addr = (d.tokenAddress ?? '').trim();
+      const dec = parseHexOrDecInt(d.tokenDecimals, 18);
+      const amount = hexWeiToFloat(d.tokenBalance, dec);
+      return { d, addr, lowerAddr: addr.toLowerCase(), amount };
+    })
+    .filter((r) => /^0x[a-fA-F0-9]{40}$/.test(r.addr) && r.amount > 0);
+
+  if (validRows.length === 0) return [];
+
+  const priceByAddr = new Map<string, { px: number; liq: number; logo?: string }>();
+  const addrsParam = validRows
+    .slice(0, 28)
+    .map((r) => r.addr)
+    .join(',');
+  try {
+    const pairs = await fetchJson<DexScreenerPair[]>(
+      `${DEXSCREENER_TOKENS_API}/bsc/${addrsParam}`,
+      7000,
+    );
+    if (Array.isArray(pairs)) {
+      for (const p of pairs) {
+        const a = p.baseToken?.address?.toLowerCase();
+        const liq = Number(p.liquidity?.usd ?? 0);
+        const px = Number.parseFloat(p.priceUsd ?? '0');
+        if (!a || !Number.isFinite(px) || px <= 0 || liq < 5_000) continue;
+        const prev = priceByAddr.get(a);
+        if (!prev || liq > prev.liq) {
+          priceByAddr.set(a, { px, liq, logo: p.info?.imageUrl });
+        }
+      }
+    }
+  } catch {
+    // fallback tetap cek stablecoin USDT/USDC/BNB terkenal di bawah
+  }
+
+  const BSC_KNOWN_STABLES: Record<string, string> = {
+    '0x55d398326f99059ff775485246999027b3197955': 'USDT',
+    '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d': 'USDC',
+    '0xc5f0f7b66764f6ec8c8dff7ba683102295e16409': 'FDUSD',
+  };
+
+  const out: WalletHolding[] = [];
+  for (const row of validRows) {
+    const knownStable = BSC_KNOWN_STABLES[row.lowerAddr];
+    const rawSym = (knownStable || row.d.tokenSymbol || '').trim();
+    if (!rawSym || rawSym.length > 24) continue;
+    const upper = rawSym.toUpperCase();
+    const ds = priceByAddr.get(row.lowerAddr);
+
+    let livePrice = ds?.px ?? (knownStable ? 1 : 0);
+    let isBinanceTradable = false;
+
+    const binanceCoin = coinsMap[`${upper}USDT`];
+    if (
+      binanceCoin &&
+      binanceCoin.price > 0 &&
+      ds &&
+      ds.px / binanceCoin.price >= 0.45 &&
+      ds.px / binanceCoin.price <= 2.2
+    ) {
+      livePrice = binanceCoin.price;
+      isBinanceTradable = true;
+    }
+
+    if (livePrice <= 0) continue;
+    const valueUsd = row.amount * livePrice;
+    if (!Number.isFinite(valueUsd) || valueUsd < 100 || valueUsd > 2_000_000_000) continue;
+
+    out.push({
+      baseAsset: isBinanceTradable || knownStable ? upper : rawSym,
+      symbol: isBinanceTradable ? binanceCoin.symbol : `${upper}USDT`,
+      tokenName: row.d.tokenName?.trim() || rawSym,
+      chain: 'BSC',
+      chainLabel: CHAIN_LABELS.BSC,
+      detail: 'BEP-20',
+      amount: row.amount,
+      valueUsd,
+      livePrice,
+      isBinanceTradable,
+      isStable: STABLECOINS.has(upper),
+      contractAddress: row.addr,
+      logoUrl: ds?.logo,
+    });
+  }
+
+  return out;
+}
+
+/** Mengambil riwayat transfer BEP-20 terbaru di BNB Chain (untuk token bernilai yang dimiliki dompet). */
+async function fetchBscTokenTransfers(
+  address: string,
+  bscHoldings: WalletHolding[],
+): Promise<WalletTransfer[]> {
+  if (bscHoldings.length === 0) return [];
+  const lower = address.toLowerCase();
+  const holdingByContract = new Map<string, WalletHolding>();
+  for (const h of bscHoldings) {
+    if (h.contractAddress && !h.isStable) {
+      holdingByContract.set(h.contractAddress.toLowerCase(), h);
+    }
+  }
+  if (holdingByContract.size === 0) return [];
+
+  const [inRes, outRes] = await Promise.all([
+    postJson<{ result?: { transfers?: NodeRealAssetTransfer[] } }>(
+      NODEREAL_BSC_API,
+      {
+        jsonrpc: '2.0',
+        method: 'nr_getAssetTransfers',
+        params: [{ toAddress: address, category: ['20'], maxCount: '0x28', order: 'desc' }],
+        id: 2,
+      },
+      7000,
+    ),
+    postJson<{ result?: { transfers?: NodeRealAssetTransfer[] } }>(
+      NODEREAL_BSC_API,
+      {
+        jsonrpc: '2.0',
+        method: 'nr_getAssetTransfers',
+        params: [{ fromAddress: address, category: ['20'], maxCount: '0x28', order: 'desc' }],
+        id: 3,
+      },
+      7000,
+    ),
+  ]);
+
+  const rawList = [
+    ...(inRes?.result?.transfers ?? []),
+    ...(outRes?.result?.transfers ?? []),
+  ];
+  const seen = new Set<string>();
+  const out: WalletTransfer[] = [];
+
+  for (const tx of rawList) {
+    const cAddr = (tx.contractAddress ?? '').toLowerCase();
+    const held = holdingByContract.get(cAddr);
+    if (!held) continue;
+    const from = (tx.from ?? '').toLowerCase();
+    const to = (tx.to ?? '').toLowerCase();
+    const isIn = to === lower;
+    const isOut = from === lower;
+    if (isIn === isOut) continue;
+
+    const dec = parseHexOrDecInt(tx.decimal, 18);
+    const amount = hexWeiToFloat(tx.value, dec);
+    if (amount <= 0) continue;
+    const valueNowUsd = amount * held.livePrice;
+    if (valueNowUsd < 50) continue;
+
+    const txHash = tx.hash ?? '';
+    const id = `BSC-${txHash}-${tx.logIndex ?? 0}-${cAddr}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const cpAddr = isIn ? (tx.from ?? '') : (tx.to ?? '');
+    const cp = labelFor({ hash: cpAddr });
+    const ts = tx.blockTimeStamp ? tx.blockTimeStamp * 1000 : Date.now();
+    const kind: WalletTransferKind = isIn
+      ? cp.isExchange
+        ? 'TARIK_DARI_BURSA'
+        : 'TERIMA_DARI_DOMPET'
+      : cp.isExchange
+        ? 'SETOR_KE_BURSA'
+        : 'KIRIM_KE_DOMPET';
+
+    out.push({
+      id,
+      chain: 'BSC',
+      chainLabel: CHAIN_LABELS.BSC,
+      kind,
+      direction: isIn ? 'IN' : 'OUT',
+      baseAsset: held.baseAsset,
+      symbol: held.symbol,
+      tokenName: held.tokenName,
+      amount,
+      valueNowUsd,
+      priceAtTime: null,
+      valueAtTimeUsd: null,
+      counterparty: cpAddr,
+      counterpartyLabel: cp.label,
+      counterpartyIsExchange: cp.isExchange,
+      timestamp: ts,
+      txHash,
+      explorerTxUrl: txExplorerUrl('BSC', txHash),
+    });
+  }
+
+  return out;
+}
+
+// --- Polite global serialized queue & cache for Rabby Multi-Chain Token API (for Arb/Base/Pol/Mantle/Sonic/etc.) ---
+let rabbyQueue: Promise<unknown> = Promise.resolve();
+let rabbyLastCallAt = 0;
+let rabbyBlockedUntil = 0;
+const rabbyTokensCache = new Map<string, { fetchedAt: number; holdings: WalletHolding[] }>();
+const RABBY_CACHE_TTL_MS = 5 * 60 * 1000;
+const NATIVELY_COVERED_RABBY_CHAINS = new Set(['eth', 'bsc', 'op', 'avax', 'hyper']);
+
+function enqueueRabby<T>(fn: () => Promise<T>): Promise<T> {
+  const run = rabbyQueue.then(async () => {
+    const wait = Math.max(0, 600 - (Date.now() - rabbyLastCallAt));
+    if (wait > 0) await new Promise((r) => globalThis.setTimeout(r, wait));
+    rabbyLastCallAt = Date.now();
+    return fn();
+  });
+  rabbyQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function fetchRabbyJson<T>(pathAndQuery: string): Promise<{ data: T | null; rateLimited: boolean }> {
+  if (Date.now() < rabbyBlockedUntil) return { data: null, rateLimited: true };
+  return enqueueRabby(async () => {
+    if (Date.now() < rabbyBlockedUntil) return { data: null, rateLimited: true };
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(`${RABBY_API}${pathAndQuery}`, { signal: controller.signal });
+      if (res.status === 429) {
+        rabbyBlockedUntil = Date.now() + 60_000;
+        return { data: null, rateLimited: true };
+      }
+      if (!res.ok) return { data: null, rateLimited: false };
+      return { data: (await res.json()) as T, rateLimited: false };
+    } catch {
+      return { data: null, rateLimited: false };
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  });
+}
+
+/**
+ * Menemukan saldo token ERC-20 terverifikasi di jaringan L2 tambahan (Arbitrum, Base, Polygon,
+ * Mantle, Sonic, Linea, zkSync, dll.) melalui Rabby API. Jaringan ETH/BSC/OP/AVAX/Hyper sudah
+ * ditangani langsung oleh Blockscout/NodeReal/RPC sehingga kuota Rabby sangat hemat.
+ */
+async function fetchRabbyExtraL2Tokens(
+  address: string,
+  coinsMap: Record<string, Coin>,
+): Promise<WalletHolding[]> {
+  const key = address.toLowerCase();
+  const cached = rabbyTokensCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < RABBY_CACHE_TTL_MS) {
+    return cached.holdings;
+  }
+
+  const usedRes = await fetchRabbyJson<RabbyUsedChain[]>(`/used_chain_list?id=${address}`);
+  if (usedRes.rateLimited) return [];
+  const usedChains = usedRes.data;
+  if (!Array.isArray(usedChains) || usedChains.length === 0) {
+    rabbyTokensCache.set(key, { fetchedAt: Date.now(), holdings: [] });
+    return [];
+  }
+
+  const extraChains = usedChains
+    .map((c) => (c.id ?? '').toLowerCase())
+    .filter((id) => Boolean(id) && !NATIVELY_COVERED_RABBY_CHAINS.has(id))
+    .slice(0, 3);
+
+  if (extraChains.length === 0) {
+    rabbyTokensCache.set(key, { fetchedAt: Date.now(), holdings: [] });
+    return [];
+  }
+
+  const holdings: WalletHolding[] = [];
+  let hitRateLimit = false;
+
+  for (const rabbyChain of extraChains) {
+    const tokRes = await fetchRabbyJson<RabbyTokenItem[]>(
+      `/token_list?id=${address}&chain_id=${encodeURIComponent(rabbyChain)}&is_all=false`,
+    );
+    if (tokRes.rateLimited) {
+      hitRateLimit = true;
+      break;
+    }
+    const tokens = tokRes.data;
+    if (!Array.isArray(tokens)) continue;
+
+    const mappedChain: ChainId = RABBY_CHAIN_TO_ID[rabbyChain] ?? 'OTHER';
+    const fallbackLabel =
+      usedChains.find((c) => c.id?.toLowerCase() === rabbyChain)?.name || CHAIN_LABELS[mappedChain];
+
+    for (const t of tokens) {
+      if (!t.is_verified && !t.is_core) continue;
+      const rawSym = (t.optimized_symbol || t.display_symbol || t.symbol || '').trim();
+      if (!rawSym || rawSym.length > 20) continue;
+      const upper = rawSym.toUpperCase();
+      const amount = Number(t.amount ?? 0);
+      const rabbyPrice = Number(t.price ?? 0);
+      if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(rabbyPrice) || rabbyPrice <= 0) {
+        continue;
+      }
+
+      const binanceCoin = coinsMap[`${upper}USDT`];
+      const priceMatch =
+        binanceCoin &&
+        binanceCoin.price > 0 &&
+        rabbyPrice / binanceCoin.price >= 0.45 &&
+        rabbyPrice / binanceCoin.price <= 2.2;
+
+      const livePrice = priceMatch ? binanceCoin.price : rabbyPrice;
+      const valueUsd = amount * livePrice;
+      if (!Number.isFinite(valueUsd) || valueUsd < 100 || valueUsd > 2_000_000_000) continue;
+
+      const isContract = Boolean(t.id && /^0x[a-fA-F0-9]{40}$/.test(t.id));
+
+      holdings.push({
+        baseAsset: priceMatch ? upper : rawSym,
+        symbol: priceMatch ? binanceCoin.symbol : `${upper}USDT`,
+        tokenName: t.name?.trim() || rawSym,
+        chain: mappedChain,
+        chainLabel: mappedChain === 'OTHER' ? fallbackLabel : CHAIN_LABELS[mappedChain],
+        detail: isContract ? 'ERC-20' : 'Native',
+        amount,
+        valueUsd,
+        livePrice,
+        isBinanceTradable: Boolean(priceMatch),
+        isStable: STABLECOINS.has(upper),
+        contractAddress: isContract ? t.id : undefined,
+        logoUrl: t.logo_url ?? undefined,
+      });
+    }
+  }
+
+  if (!hitRateLimit) {
+    rabbyTokensCache.set(key, { fetchedAt: Date.now(), holdings });
+  }
+  return holdings;
+}
+
 async function fetchNativeRpcBalance(rpcUrl: string, address: string): Promise<number> {
   const payload = await postJson<{ result?: string }>(rpcUrl, {
     jsonrpc: '2.0',
@@ -346,7 +821,6 @@ async function fetchNativeRpcBalance(rpcUrl: string, address: string): Promise<n
   if (!hex || !hex.startsWith('0x')) return 0;
   try {
     const wei = BigInt(hex);
-    // Presisi aman sampai 6 desimal
     const whole = wei / 10n ** 18n;
     const frac = (wei % 10n ** 18n) / 10n ** 12n;
     return Number(whole) + Number(frac) / 1e6;
@@ -376,15 +850,15 @@ function getAssetPrice(
   baseAsset: string,
   coinsMap: Record<string, Coin>,
   hlMids: Record<string, number>,
-): { price: number; symbol: string; name: string } | null {
+): { price: number; symbol: string; name: string; isBinanceTradable: boolean } | null {
   const upper = baseAsset.trim().toUpperCase();
   const coin = coinsMap[`${upper}USDT`];
   if (coin && coin.price > 0) {
-    return { price: coin.price, symbol: coin.symbol, name: coin.name };
+    return { price: coin.price, symbol: coin.symbol, name: coin.name, isBinanceTradable: true };
   }
   const hlPrice = hlMids[upper];
   if (hlPrice && hlPrice > 0) {
-    return { price: hlPrice, symbol: `${upper}USDT`, name: upper };
+    return { price: hlPrice, symbol: `${upper}USDT`, name: upper, isBinanceTradable: false };
   }
   return null;
 }
@@ -415,12 +889,55 @@ function labelFor(ref: BlockscoutAddressRef | undefined): { label: string; isExc
   };
 }
 
-function resolveErc20Coin(
+/** Resolve ERC-20 token for holdings (accepts Binance coins, blue-chip wrapped/stables, and priced DEX tokens). */
+function resolveHoldingToken(
+  token: BlockscoutToken | undefined,
+  coinsMap: Record<string, Coin>,
+): {
+  base: string;
+  symbol: string;
+  name: string;
+  price: number;
+  isBinanceTradable: boolean;
+  isStable: boolean;
+} | null {
+  const rawSym = (token?.symbol ?? '').trim();
+  if (!rawSym || rawSym.length > 20 || !/^[A-Za-z0-9._-]+$/.test(rawSym)) return null;
+  const upper = rawSym.toUpperCase();
+  const rate = Number.parseFloat(token?.exchange_rate ?? '0');
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+
+  const coin = coinsMap[`${upper}USDT`];
+  if (coin && coin.price > 0) {
+    const ratio = rate / coin.price;
+    if (ratio < 0.45 || ratio > 2.2) return null; // blokir token palsu/spoof
+    return {
+      base: upper,
+      symbol: coin.symbol,
+      name: token?.name?.trim() || coin.name,
+      price: coin.price,
+      isBinanceTradable: true,
+      isStable: STABLECOINS.has(upper),
+    };
+  }
+
+  return {
+    base: rawSym,
+    symbol: `${upper}USDT`,
+    name: token?.name?.trim() || rawSym,
+    price: rate,
+    isBinanceTradable: false,
+    isStable: STABLECOINS.has(upper),
+  };
+}
+
+/** Strict Binance Spot ERC-20 filter for transfer history & cost-basis VWAP. */
+function resolveTransferErc20Coin(
   token: BlockscoutToken | undefined,
   coinsMap: Record<string, Coin>,
 ): { coin: Coin; base: string } | null {
   const base = (token?.symbol ?? '').trim().toUpperCase();
-  if (!base || !/^[A-Z0-9]{2,12}$/.test(base) || STABLE_OR_WRAPPED.has(base)) return null;
+  if (!base || !/^[A-Z0-9]{2,12}$/.test(base) || TRANSFER_SKIP_STABLES.has(base)) return null;
   const coin = coinsMap[`${base}USDT`];
   if (!coin || coin.price <= 0) return null;
   const rate = Number.parseFloat(token?.exchange_rate ?? '0');
@@ -489,8 +1006,9 @@ function decideVerdict(s: Omit<WalletCoinSummary, 'verdict'>): WalletCoinSummary
 }
 
 /**
- * Snapshot multi-chain cepat (tanpa paginasi riwayat transfer) untuk Radar Dompet Bandar Pantauan.
- * Memindai Ethereum, Avalanche, HyperEVM, HyperCore, Optimism, Arbitrum, Base, BNB Chain, Polygon.
+ * Snapshot multi-chain cepat untuk Radar Dompet Bandar Pantauan.
+ * Memindai Ethereum, Avalanche, HyperEVM, HyperCore, Optimism, BNB Chain (BSC), Arbitrum,
+ * Base, Polygon, Mantle, Sonic, Linea, zkSync — termasuk token ERC-20/BEP-20 & DEX!
  */
 export async function fetchWalletMultiChainSnapshot(
   rawInput: string,
@@ -514,6 +1032,8 @@ export async function fetchWalletMultiChainSnapshot(
     opBal,
     bscBal,
     polBal,
+    bscHoldings,
+    rabbyHoldings,
   ] = await Promise.all([
     fetchHyperliquidMids(),
     fetchJson<BlockscoutAddressInfo>(`${BLOCKSCOUT_ETH_API}/addresses/${address}`, 7000).catch(
@@ -546,18 +1066,30 @@ export async function fetchWalletMultiChainSnapshot(
     fetchNativeRpcBalance(NATIVE_RPC_ENDPOINTS.OP.url, address),
     fetchNativeRpcBalance(NATIVE_RPC_ENDPOINTS.BSC.url, address),
     fetchNativeRpcBalance(NATIVE_RPC_ENDPOINTS.POL.url, address),
+    fetchBscTokenHoldings(address, coinsMap),
+    fetchRabbyExtraL2Tokens(address, coinsMap),
   ]);
 
-  const holdings: WalletHolding[] = [];
+  const holdingsByKey = new Map<string, WalletHolding>();
   const activeChains = new Set<ChainId>();
 
   const pushHolding = (h: WalletHolding) => {
-    if (!Number.isFinite(h.valueUsd) || h.valueUsd < 100) return;
-    holdings.push(h);
+    if (!Number.isFinite(h.valueUsd) || h.valueUsd < 100 || h.valueUsd > 2_000_000_000) return;
+    const dedupKey = `${h.chain}:${h.baseAsset.toUpperCase()}:${h.detail === 'Staking' ? 'STAKE' : 'BAL'}`;
+    const existing = holdingsByKey.get(dedupKey);
+    if (!existing) {
+      holdingsByKey.set(dedupKey, h);
+    } else if (h.logoUrl && !existing.logoUrl) {
+      holdingsByKey.set(dedupKey, {
+        ...existing,
+        logoUrl: h.logoUrl,
+        contractAddress: existing.contractAddress ?? h.contractAddress,
+      });
+    }
     activeChains.add(h.chain);
   };
 
-  // 1. Ethereum native ETH + ERC-20
+  // 1. Ethereum native ETH + ERC-20 (Blockscout)
   if (ethInfo?.coin_balance) {
     const ethAmt = toAmount(ethInfo.coin_balance, '18');
     const px = getAssetPrice('ETH', coinsMap, hlMids);
@@ -572,9 +1104,11 @@ export async function fetchWalletMultiChainSnapshot(
         amount: ethAmt,
         valueUsd: ethAmt * px.price,
         livePrice: px.price,
+        isBinanceTradable: px.isBinanceTradable,
       });
     }
   }
+
   const collectBlockscoutTokens = (
     raw: BlockscoutTokenBalance[] | { items?: BlockscoutTokenBalance[] } | null,
     chain: ChainId,
@@ -582,19 +1116,23 @@ export async function fetchWalletMultiChainSnapshot(
     if (!raw) return;
     const list = Array.isArray(raw) ? raw : (raw.items ?? []);
     for (const b of list) {
-      const resolved = resolveErc20Coin(b.token, coinsMap);
+      const resolved = resolveHoldingToken(b.token, coinsMap);
       if (!resolved) continue;
       const amt = toAmount(b.value, b.token?.decimals);
       pushHolding({
         baseAsset: resolved.base,
-        symbol: resolved.coin.symbol,
-        tokenName: b.token?.name?.trim() || resolved.coin.name,
+        symbol: resolved.symbol,
+        tokenName: resolved.name,
         chain,
         chainLabel: CHAIN_LABELS[chain],
         detail: 'ERC-20',
         amount: amt,
-        valueUsd: amt * resolved.coin.price,
-        livePrice: resolved.coin.price,
+        valueUsd: amt * resolved.price,
+        livePrice: resolved.price,
+        isBinanceTradable: resolved.isBinanceTradable,
+        isStable: resolved.isStable,
+        contractAddress: b.token?.address_hash ?? b.token?.address,
+        logoUrl: b.token?.icon_url ?? undefined,
       });
     }
   };
@@ -626,6 +1164,7 @@ export async function fetchWalletMultiChainSnapshot(
       amount: entry.amount,
       valueUsd: entry.amount * px.price,
       livePrice: px.price,
+      isBinanceTradable: px.isBinanceTradable,
     });
   }
 
@@ -636,8 +1175,7 @@ export async function fetchWalletMultiChainSnapshot(
       const rawCoin = (b.coin ?? '').trim().toUpperCase();
       const amount = Number.parseFloat(b.total ?? '0');
       if (!rawCoin || !Number.isFinite(amount) || amount <= 0) continue;
-      if (STABLE_OR_WRAPPED.has(rawCoin)) continue;
-      // Normalisasi UBTC/UETH/USOL di HyperCore Spot
+      if (STABLECOINS.has(rawCoin)) continue;
       const norm =
         rawCoin === 'UBTC' ? 'BTC' : rawCoin === 'UETH' ? 'ETH' : rawCoin === 'USOL' ? 'SOL' : rawCoin;
       const px = getAssetPrice(norm, coinsMap, hlMids);
@@ -652,6 +1190,7 @@ export async function fetchWalletMultiChainSnapshot(
         amount,
         valueUsd: amount * px.price,
         livePrice: px.price,
+        isBinanceTradable: px.isBinanceTradable,
       });
     }
   }
@@ -668,13 +1207,22 @@ export async function fetchWalletMultiChainSnapshot(
       amount: stakedHype,
       valueUsd: stakedHype * hypePrice.price,
       livePrice: hypePrice.price,
+      isBinanceTradable: hypePrice.isBinanceTradable,
     });
+  }
+
+  // 4. NodeReal BSC BEP-20 + Rabby Extra L2 Verified Tokens
+  for (const h of bscHoldings) {
+    pushHolding(h);
+  }
+  for (const h of rabbyHoldings) {
+    pushHolding(h);
   }
 
   const perpAccountUsd = Number.parseFloat(hlPerp?.marginSummary?.accountValue ?? '0') || 0;
   if (perpAccountUsd >= 100) activeChains.add('HYPERCORE');
 
-  holdings.sort((a, b) => b.valueUsd - a.valueUsd);
+  const holdings = Array.from(holdingsByKey.values()).sort((a, b) => b.valueUsd - a.valueUsd);
   const holdingsTotalUsd = holdings.reduce((sum, h) => sum + h.valueUsd, 0);
 
   return {
@@ -689,7 +1237,7 @@ export async function fetchWalletMultiChainSnapshot(
 
 /**
  * Inspeksi mendalam Multi-Chain untuk 1 alamat dompet whale:
- * - Saldo multi-chain (Ethereum, Avalanche, HyperEVM, HyperCore, Optimism, Arbitrum, Base, BSC, Polygon)
+ * - Saldo multi-chain lintas seluruh jaringan EVM utama + Hyperliquid (termasuk token DEX/BEP-20)
  * - Riwayat transfer ERC-20 Ethereum (hingga 200 tx) + transfer native/ERC-20 Avalanche + ERC-20 Optimism
  * - Estimasi modal rata-rata per koin dari candle 1H Binance
  */
@@ -700,12 +1248,11 @@ export async function inspectWhaleWallet(
   const address = extractEvmAddress(rawInput);
   if (!address) {
     throw new WalletInspectError(
-      'Alamat tidak valid. Tempel alamat 0x… (42 karakter) atau link Arkham/Etherscan.',
+      'Alamat tidak valid. Tempel alamat 0x… (42 karakter) atau link Arkham/Etherscan/BscScan.',
     );
   }
   const lower = address.toLowerCase();
 
-  // Jalankan snapshot multi-chain, info metadata Ethereum, Avalanche txlist, dan Optimism transfers secara paralel
   const [snapshot, ethInfo, avaxNativeRes, avaxTokenRes, opTransfersRes] = await Promise.all([
     fetchWalletMultiChainSnapshot(address, coinsMap),
     fetchJson<BlockscoutAddressInfo>(`${BLOCKSCOUT_ETH_API}/addresses/${address}`, 8000).catch(
@@ -725,7 +1272,6 @@ export async function inspectWhaleWallet(
     ).catch(() => null),
   ]);
 
-  // Paginasi transfer ERC-20 Ethereum
   const rawEthTransfers: BlockscoutTransferItem[] = [];
   let nextParams: Record<string, string | number> | null | undefined = undefined;
   let hasMoreHistory = false;
@@ -750,10 +1296,9 @@ export async function inspectWhaleWallet(
   const transfers: WalletTransfer[] = [];
   const activeChains = new Set<ChainId>(snapshot.activeChains);
 
-  // 1. Proses transfer ERC-20 dari Blockscout (Ethereum & Optimism)
   const processBlockscoutTransfers = (items: BlockscoutTransferItem[], chain: ChainId) => {
     for (const item of items) {
-      const resolved = resolveErc20Coin(item.token, coinsMap);
+      const resolved = resolveTransferErc20Coin(item.token, coinsMap);
       if (!resolved) continue;
       const from = (item.from?.hash ?? '').toLowerCase();
       const to = (item.to?.hash ?? '').toLowerCase();
@@ -800,7 +1345,6 @@ export async function inspectWhaleWallet(
   processBlockscoutTransfers(rawEthTransfers, 'ETH');
   if (opTransfersRes?.items) processBlockscoutTransfers(opTransfersRes.items, 'OP');
 
-  // 2. Proses transfer native AVAX (Avalanche C-Chain via Routescan)
   const avaxCoin = coinsMap.AVAXUSDT;
   const avaxNativeItems = Array.isArray(avaxNativeRes?.result) ? avaxNativeRes.result : [];
   if (avaxCoin && avaxCoin.price > 0) {
@@ -812,7 +1356,7 @@ export async function inspectWhaleWallet(
       const isOut = from === lower;
       if (isIn === isOut) continue;
       const amount = toAmount(tx.value, '18');
-      if (amount * avaxCoin.price < 50) continue; // abaikan dust gas fee
+      if (amount * avaxCoin.price < 50) continue;
       const cpAddr = isIn ? (tx.from ?? '') : (tx.to ?? '');
       const cp = labelFor({ hash: cpAddr });
       const tsSec = Number.parseInt(tx.timeStamp ?? '0', 10);
@@ -849,11 +1393,10 @@ export async function inspectWhaleWallet(
     }
   }
 
-  // 3. Proses transfer ERC-20 Avalanche (jika ada)
   const avaxTokenItems = Array.isArray(avaxTokenRes?.result) ? avaxTokenRes.result : [];
   for (const tx of avaxTokenItems) {
     const base = (tx.tokenSymbol ?? '').trim().toUpperCase();
-    if (!base || STABLE_OR_WRAPPED.has(base)) continue;
+    if (!base || TRANSFER_SKIP_STABLES.has(base)) continue;
     const coin = coinsMap[`${base}USDT`];
     if (!coin || coin.price <= 0) continue;
     const from = (tx.from ?? '').toLowerCase();
@@ -897,9 +1440,18 @@ export async function inspectWhaleWallet(
     });
   }
 
-  // Harga historis per koin (maks 6 koin terbesar) dari candle 1H Binance
+  // 4. Proses riwayat transfer BEP-20 di BNB Chain (untuk token bernilai yang dimiliki dompet)
+  const bscHoldingsForTx = snapshot.holdings.filter((h) => h.chain === 'BSC');
+  const bscTransfers = await fetchBscTokenTransfers(address, bscHoldingsForTx);
+  for (const t of bscTransfers) {
+    activeChains.add('BSC');
+    transfers.push(t);
+  }
+
+  // Harga historis per koin (maks 6 koin Binance terbesar) dari candle 1H Binance
   const valueBySymbol = new Map<string, number>();
   for (const t of transfers) {
+    if (!coinsMap[t.symbol]) continue;
     valueBySymbol.set(t.symbol, (valueBySymbol.get(t.symbol) ?? 0) + t.valueNowUsd);
   }
   const topSymbols = [...valueBySymbol.entries()]
@@ -921,21 +1473,26 @@ export async function inspectWhaleWallet(
     }
   }
 
-  // Ringkasan per koin (gabungkan dari transfers + holdings agar koin seperti HyperEVM HYPE juga tampil!)
-  const allSymbols = new Set<string>([
-    ...transfers.map((t) => t.symbol),
-    ...snapshot.holdings.map((h) => h.symbol),
+  // Ringkasan per koin (gabungkan transfers + seluruh holdings termasuk token DEX/BEP-20/HyperEVM)
+  const keys = new Set<string>([
+    ...transfers.map((t) => t.symbol.toUpperCase()),
+    ...snapshot.holdings.map((h) => h.symbol.toUpperCase()),
   ]);
+
   const coins: WalletCoinSummary[] = [];
 
-  for (const symbol of allSymbols) {
-    const list = transfers.filter((t) => t.symbol === symbol);
-    const heldList = snapshot.holdings.filter((h) => h.symbol === symbol);
+  for (const key of keys) {
+    const list = transfers.filter((t) => t.symbol.toUpperCase() === key);
+    const heldList = snapshot.holdings.filter((h) => h.symbol.toUpperCase() === key);
     const refTransfer = list[0];
     const refHolding = heldList[0];
+    const symbol = refTransfer?.symbol ?? refHolding?.symbol ?? key;
     const baseAsset = refTransfer?.baseAsset ?? refHolding?.baseAsset ?? symbol.replace(/USDT$/, '');
     const tokenName = refTransfer?.tokenName ?? refHolding?.tokenName ?? baseAsset;
-    const livePrice = coinsMap[symbol]?.price ?? refHolding?.livePrice ?? 0;
+    const isBinanceTradable = refHolding
+      ? refHolding.isBinanceTradable
+      : Boolean(coinsMap[symbol]);
+    const livePrice = (isBinanceTradable ? coinsMap[symbol]?.price : undefined) ?? refHolding?.livePrice ?? 0;
 
     const ins = list.filter((t) => t.direction === 'IN');
     const outs = list.filter((t) => t.direction === 'OUT');
@@ -960,6 +1517,10 @@ export async function inspectWhaleWallet(
       tokenName,
       chains,
       livePrice,
+      isBinanceTradable,
+      isStable: refHolding?.isStable,
+      contractAddress: refHolding?.contractAddress,
+      logoUrl: refHolding?.logoUrl,
       totalIn,
       totalOut,
       netAmount: totalIn - totalOut,
