@@ -320,7 +320,7 @@ async function scanBscWhaleCandidates(
       const dec = parseHexOrDecInt(tx.decimal, 18);
       const amt = hexWeiToFloat(tx.value, dec);
       const usd = amt * coin.price;
-      if (!Number.isFinite(usd) || usd < 20_000 || usd > 80_000_000) continue;
+      if (!Number.isFinite(usd) || usd < 50_000 || usd > 80_000_000) continue;
       if (!tx.to) continue;
       upsert(
         tx.to,
@@ -339,7 +339,7 @@ async function scanBscWhaleCandidates(
     }
   }
 
-  // Pick top 4 unique liquid non-stable BSC DEX pools (combining trending + high volume)
+  // Pick top 4 unique deep-liquid non-stable BSC DEX pools (combining trending + high volume)
   const includedTokens = new Map<string, GeckoIncludedToken['attributes']>();
   for (const inc of [...(trendingRes?.included ?? []), ...(topVolRes?.included ?? [])]) {
     if (inc.id && inc.attributes) includedTokens.set(inc.id, inc.attributes);
@@ -362,7 +362,7 @@ async function scanBscWhaleCandidates(
     const sym = (tok?.symbol ?? '').trim();
     const upper = sym.toUpperCase();
     if (!poolAddr || !sym || sym.length > 18 || STABLE_OR_NATIVE_SKIP.has(upper)) continue;
-    if (seenBase.has(upper) || liq < 60_000 || vol < 150_000) continue;
+    if (seenBase.has(upper) || liq < 100_000 || vol < 250_000) continue;
     seenBase.add(upper);
     candidatePools.push({
       poolAddr,
@@ -373,12 +373,12 @@ async function scanBscWhaleCandidates(
     if (candidatePools.length >= 4) break;
   }
 
-  // Fetch large DEX trades (>= $5K) sequentially with polite 260ms spacing (avoids GeckoTerminal 429)
+  // Fetch large DEX trades (>= $10K) sequentially with polite 260ms spacing (avoids GeckoTerminal 429)
   for (let i = 0; i < candidatePools.length; i += 1) {
     if (i > 0) await new Promise((r) => globalThis.setTimeout(r, 260));
     const p = candidatePools[i];
     const tr = await fetchJsonSafe<GeckoTradesResponse>(
-      `${GECKOTERMINAL_API}/networks/bsc/pools/${p.poolAddr}/trades?trade_volume_in_usd_greater_than=5000`,
+      `${GECKOTERMINAL_API}/networks/bsc/pools/${p.poolAddr}/trades?trade_volume_in_usd_greater_than=10000`,
       5500,
     );
     const trades = tr?.data ?? [];
@@ -393,7 +393,7 @@ async function scanBscWhaleCandidates(
       const a = item.attributes;
       const w = a?.tx_from_address;
       const usd = Number(a?.volume_in_usd ?? 0);
-      if (!w || !/^0x[a-fA-F0-9]{40}$/.test(w) || !Number.isFinite(usd) || usd < 5_000) continue;
+      if (!w || !/^0x[a-fA-F0-9]{40}$/.test(w) || !Number.isFinite(usd) || usd < 10_000) continue;
       const key = w.toLowerCase();
       const ts = a?.block_timestamp ? Date.parse(a.block_timestamp) : Date.now();
       let rec = flowByWallet.get(key);
@@ -414,8 +414,8 @@ async function scanBscWhaleCandidates(
     const isBinanceTradable = Boolean(binanceCoin && binanceCoin.price > 0);
 
     for (const rec of flowByWallet.values()) {
-      // Strictly keep NET ACCUMULATORS (buy >= $8K & buy >= 2.5x sell)
-      if (rec.buyUsd < 8_000 || rec.buyUsd < rec.sellUsd * 2.5) continue;
+      // Strictly keep high-conviction NET ACCUMULATORS (buy >= $15K & buy >= 3x sell)
+      if (rec.buyUsd < 15_000 || rec.buyUsd < rec.sellUsd * 3) continue;
       upsert(
         rec.wallet,
         {
@@ -436,16 +436,17 @@ async function scanBscWhaleCandidates(
 
   return Array.from(byAddr.values())
     .sort((a, b) => b.totalUsd - a.totalUsd)
-    .slice(0, 10);
+    .slice(0, 8);
 }
 
 let cachedDiscovery: { fetchedAt: number; accounts: DiscoveredWhaleAccount[] } | null = null;
 const DISCOVERY_TTL_MS = 120_000;
 
 /**
- * Menggabungkan & memverifikasi dompet akumulator terbaik dari Ethereum, Avalanche, dan BNB Chain (BSC):
- * - Memfilter kontrak/bot (hanya EOA dompet pribadi, nonce ≤ 25.000)
- * - Mendeteksi otomatis Fresh Wallet (nonce ≤ 15), Multi-Chain Whale, Repeat Buyer, dan BSC DEX Alpha
+ * Menggabungkan & memverifikasi dompet akumulator BESAR terbaik dari Ethereum, Avalanche, dan BNB Chain (BSC):
+ * - Memfilter kontrak/bot (hanya EOA dompet pribadi, nonce ≤ 10.000)
+ * - Hanya meloloskan akumulasi besar: ETH/AVAX ≥ $150K (atau ≥ $100K Fresh/Repeat), BSC DEX ≥ $25K (atau ≥ $15K Ultra-Fresh), BSC Hot Wallet ≥ $50K
+ * - Mengembalikan maksimal 8 dompet paling meyakinkan agar tampilan rapi dan bebas noise
  */
 export async function discoverMultiChainWhales(
   ethAvaxEvents: OnChainSpotWhaleEvent[],
@@ -505,10 +506,10 @@ export async function discoverMultiChainWhales(
   }
 
   const topEthAvax = Array.from(ethAvaxMap.values())
-    .filter((w) => w.txCount >= 2 || w.totalUsd >= 75_000)
+    .filter((w) => w.totalUsd >= 100_000)
     .sort((a, b) => {
-      const as = (a.txCount >= 2 ? 750_000 : 0) + a.totalUsd;
-      const bs = (b.txCount >= 2 ? 750_000 : 0) + b.totalUsd;
+      const as = (a.txCount >= 2 ? 500_000 : 0) + a.totalUsd;
+      const bs = (b.txCount >= 2 ? 500_000 : 0) + b.totalUsd;
       return bs - as;
     })
     .slice(0, 10);
@@ -522,32 +523,44 @@ export async function discoverMultiChainWhales(
   const enriched = await Promise.all(
     combinedCandidates.map(async (cand): Promise<DiscoveredWhaleAccount | null> => {
       const rpc = await profileCandidateRpc(cand.address, cand.primaryChain);
-      // Exclude smart-contract routers/arb bots and mega exchange hot wallets (nonce > 25,000)
+      // Exclude smart-contract routers/arb bots and high-frequency bots/exchange hot wallets (nonce > 10,000)
       if (!rpc.isEoa) return null;
-      if (rpc.nonce !== null && rpc.nonce > 25_000) return null;
+      if (rpc.nonce !== null && rpc.nonce > 10_000) return null;
 
-      const isUltraFresh = rpc.nonce !== null && rpc.nonce <= 5;
+      const isUltraFresh = rpc.nonce !== null && rpc.nonce <= 10;
       const isFreshWallet = rpc.nonce !== null && rpc.nonce <= 20;
+
+      // Strict "Akumulasi Besar" size gate per chain
+      if (cand.primaryChain === 'BSC') {
+        const minBscUsd = cand.isDexAlpha ? (isUltraFresh ? 15_000 : 25_000) : 50_000;
+        if (cand.totalUsd < minBscUsd) return null;
+      } else {
+        const minMajorUsd = isFreshWallet || cand.txCount >= 2 ? 100_000 : 150_000;
+        if (cand.totalUsd < minMajorUsd) return null;
+      }
+
       const activeChains = Array.from(new Set<ChainId>([cand.primaryChain, ...rpc.extraChains]));
       const isMultiChain = activeChains.length >= 2;
 
       const coins = Array.from(cand.coins.values()).sort((a, b) => b.totalUsd - a.totalUsd);
-      const tags: string[] = [];
-      if (isUltraFresh) tags.push(`🆕 FRESH WALLET (Nonce ${rpc.nonce})`);
-      else if (isFreshWallet) tags.push(`🆕 DOMPET BARU (Nonce ${rpc.nonce})`);
-      if (isMultiChain) tags.push('🌐 MULTI-CHAIN');
-      if (cand.txCount >= 2) tags.push(`🔁 BELI BERULANG ${cand.txCount}×`);
-      if (cand.isDexAlpha) tags.push('🔥 BSC DEX ALPHA');
-      if (!isFreshWallet && cand.txCount < 2 && !cand.isDexAlpha) tags.push('💰 AKUMULASI BESAR');
+      const rawTags: string[] = [];
+      if (isUltraFresh) rawTags.push('🆕 Fresh Wallet');
+      else if (isFreshWallet) rawTags.push('🆕 Dompet Baru');
+      if (isMultiChain) rawTags.push('🌐 Multi-Chain');
+      if (cand.txCount >= 2) rawTags.push(`🔁 Akumulasi ${cand.txCount}×`);
+      if (cand.isDexAlpha) rawTags.push('🔥 BSC DEX');
+      if (rawTags.length === 0) rawTags.push('💰 Akumulasi Besar');
+      const tags = rawTags.slice(0, 2);
 
-      let alphaScore = 40;
-      if (isUltraFresh) alphaScore += 28;
-      else if (isFreshWallet) alphaScore += 16;
-      if (isMultiChain) alphaScore += 16;
-      if (cand.txCount >= 2) alphaScore += 14;
-      if (cand.totalUsd >= 500_000) alphaScore += 20;
-      else if (cand.totalUsd >= 150_000) alphaScore += 12;
-      else if (cand.totalUsd >= 40_000) alphaScore += 6;
+      let alphaScore = 45;
+      if (isUltraFresh) alphaScore += 22;
+      else if (isFreshWallet) alphaScore += 12;
+      if (isMultiChain) alphaScore += 14;
+      if (cand.txCount >= 2) alphaScore += 12;
+      if (cand.totalUsd >= 1_000_000) alphaScore += 25;
+      else if (cand.totalUsd >= 350_000) alphaScore += 18;
+      else if (cand.totalUsd >= 150_000) alphaScore += 10;
+      else if (cand.totalUsd >= 50_000) alphaScore += 5;
       alphaScore = Math.min(100, alphaScore);
 
       return {
@@ -576,12 +589,12 @@ export async function discoverMultiChainWhales(
     if (!item) continue;
     const key = item.address.toLowerCase();
     const prev = byAddr.get(key);
-    if (!prev || item.alphaScore > prev.alphaScore) byAddr.set(key, item);
+    if (!prev || item.totalUsd > prev.totalUsd) byAddr.set(key, item);
   }
 
   const accounts = Array.from(byAddr.values())
-    .sort((a, b) => b.alphaScore - a.alphaScore || b.totalUsd - a.totalUsd)
-    .slice(0, 15);
+    .sort((a, b) => b.totalUsd - a.totalUsd || b.alphaScore - a.alphaScore)
+    .slice(0, 8);
 
   cachedDiscovery = { fetchedAt: now, accounts };
   return accounts;
