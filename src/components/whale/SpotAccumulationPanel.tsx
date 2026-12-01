@@ -18,6 +18,8 @@ import {
 import type { OnChainSpotWhaleEvent } from '../../types';
 import { fetchOnChainSpotWhaleAccumulations } from '../../services/adapters/onChainSpotWhaleAdapter';
 import { sendTelegramHtmlMessage } from '../../services/adapters/telegramAdapter';
+import { discoverMultiChainWhales } from '../../services/adapters/whaleDiscoveryEngine';
+import { CHAIN_LABELS, type ChainId } from '../../services/adapters/whaleWalletInspector';
 import { useAppStore } from '../../store/useAppStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { formatCompactUsd, formatPrice, formatQty } from '../../utils/format';
@@ -26,6 +28,14 @@ import { CoinLogo } from '../ui/CoinLogo';
 import { WhaleWalletInspectorCard } from './WhaleWalletInspectorCard';
 
 type FlowFilter = 'ALL' | 'ACCUMULATION' | 'DISTRIBUTION';
+type DiscoveryFilter = 'ALL' | 'FRESH' | 'MULTICHAIN' | 'ETH' | 'AVAX' | 'BSC';
+
+const DISCOVERY_CHAIN_BADGE: Partial<Record<ChainId, string>> = {
+  ETH: 'bg-[#627EEA]/18 text-[#93A8F8]',
+  AVAX: 'bg-[#E84142]/18 text-[#FF7B7C]',
+  BSC: 'bg-[#F0B90B]/18 text-[#F0B90B]',
+  HYPEREVM: 'bg-[#00C087]/18 text-[#5EEAD4]',
+};
 
 function formatIdDateTime(ts: number): string {
   return new Date(ts).toLocaleString('id-ID', {
@@ -49,6 +59,7 @@ export function SpotAccumulationPanel() {
   const addWatchedWallet = useSettingsStore((s) => s.addWatchedWallet);
 
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('ACCUMULATION');
+  const [discoveryFilter, setDiscoveryFilter] = useState<DiscoveryFilter>('ALL');
   const [minUsd, setMinUsd] = useState<number>(75_000);
   const [inspectedAddress, setInspectedAddress] = useState<string>('');
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -64,6 +75,27 @@ export function SpotAccumulationPanel() {
   });
 
   const allEvents = useMemo(() => feedQuery.data ?? [], [feedQuery.data]);
+
+  const discoveryQuery = useQuery({
+    queryKey: ['onchain', 'multi-chain-whale-discovery', allEvents.length],
+    queryFn: () => discoverMultiChainWhales(allEvents, coinsMap, false),
+    enabled: hasCoins && !feedQuery.isLoading,
+    staleTime: 120_000,
+    refetchInterval: 240_000,
+  });
+
+  const discoveredWhales = useMemo(() => discoveryQuery.data ?? [], [discoveryQuery.data]);
+
+  const filteredDiscoveredWhales = useMemo(() => {
+    return discoveredWhales.filter((w) => {
+      if (discoveryFilter === 'FRESH') return w.isFreshWallet;
+      if (discoveryFilter === 'MULTICHAIN') return w.isMultiChain;
+      if (discoveryFilter === 'ETH' || discoveryFilter === 'AVAX' || discoveryFilter === 'BSC') {
+        return w.primaryChain === discoveryFilter || w.activeChains.includes(discoveryFilter);
+      }
+      return true;
+    });
+  }, [discoveredWhales, discoveryFilter]);
 
   const filteredEvents = useMemo(() => {
     return allEvents.filter((ev) => {
@@ -114,61 +146,6 @@ export function SpotAccumulationPanel() {
 
     return Array.from(map.values())
       .sort((a, b) => b.totalUsd - a.totalUsd)
-      .slice(0, 6);
-  }, [allEvents]);
-
-  // Auto-Discovery: Dompet Akumulator Baru / Berulang dari feed Ethereum + Avalanche
-  const discoveredWhales = useMemo(() => {
-    const distributing = new Set<string>();
-    for (const ev of allEvents) {
-      if (ev.flow === 'DISTRIBUTION' && ev.whaleAddress) {
-        distributing.add(ev.whaleAddress.toLowerCase());
-      }
-    }
-
-    const map = new Map<
-      string,
-      {
-        address: string;
-        totalUsd: number;
-        count: number;
-        coins: Set<string>;
-        sources: Set<string>;
-        latestAt: number;
-      }
-    >();
-
-    for (const ev of allEvents) {
-      if (ev.flow !== 'ACCUMULATION' || !/^0x[a-fA-F0-9]{40}$/.test(ev.whaleAddress)) continue;
-      const key = ev.whaleAddress.toLowerCase();
-      if (distributing.has(key)) continue;
-      const cur = map.get(key);
-      if (!cur) {
-        map.set(key, {
-          address: ev.whaleAddress,
-          totalUsd: ev.amountUsd,
-          count: 1,
-          coins: new Set([ev.baseAsset]),
-          sources: new Set([ev.exchangeLabel]),
-          latestAt: ev.timestamp,
-        });
-      } else {
-        cur.totalUsd += ev.amountUsd;
-        cur.count += 1;
-        cur.coins.add(ev.baseAsset);
-        cur.sources.add(ev.exchangeLabel);
-        cur.latestAt = Math.max(cur.latestAt, ev.timestamp);
-      }
-    }
-
-    return Array.from(map.values())
-      .filter((w) => w.count >= 2 || w.totalUsd >= 120_000)
-      .sort((a, b) => {
-        // Prioritaskan pembeli berulang / multi-koin, lalu nominal USD terbesar
-        const aScore = (a.count >= 2 ? 1_000_000 : 0) + (a.coins.size >= 2 ? 500_000 : 0) + a.totalUsd;
-        const bScore = (b.count >= 2 ? 1_000_000 : 0) + (b.coins.size >= 2 ? 500_000 : 0) + b.totalUsd;
-        return bScore - aScore;
-      })
       .slice(0, 6);
   }, [allEvents]);
 
@@ -427,62 +404,216 @@ export function SpotAccumulationPanel() {
         onSelectAddress={setInspectedAddress}
       />
 
-      {/* Auto-Discovery: Dompet Akumulator Baru / Berulang (Ethereum + Avalanche) */}
-      {discoveredWhales.length > 0 && (
-        <section className="cp-card p-4">
-          <div className="mb-3 flex items-center gap-2">
-            <Flame className="h-4 w-4 text-[#00C087]" />
+      {/* Auto-Discovery: Fresh Wallet, Multi-Chain & BSC DEX Whale Radar */}
+      <section className="cp-card p-4">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <Flame className="mt-0.5 h-4 w-4 shrink-0 text-[#00C087]" />
             <div>
               <h2 className="text-sm font-semibold text-[#EAECEF]">
-                Dompet Akumulator Baru Terdeteksi (Auto-Discovery ETH + AVAX)
+                Auto-Deteksi Dompet Bandar, Fresh Wallet &amp; BSC DEX (ETH · AVAX · BSC)
               </h2>
               <p className="text-[11px] text-[#848E9C]">
-                Dompet pribadi yang otomatis tertangkap sedang menarik koin besar / berulang tanpa setor balik ke bursa — klik <strong>+ Pantau</strong> untuk lacak multi-chain.
+                Menyaring otomatis <strong>dompet pribadi (EOA, anti bot arbitrase)</strong> yang sedang akumulasi besar, <strong>Fresh Wallet</strong> (dompet baru/cold storage), <strong>Multi-Chain</strong>, maupun pembeli besar di pool <strong>BSC DEX</strong>.
               </p>
             </div>
           </div>
 
+          <button
+            type="button"
+            disabled={discoveryQuery.isFetching}
+            onClick={() => void discoveryQuery.refetch()}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] font-semibold text-[#EAECEF] hover:border-[#00C087]/60 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${discoveryQuery.isFetching ? 'animate-spin text-[#00C087]' : ''}`} />
+            Pindai Ulang
+          </button>
+        </div>
+
+        {/* Filter Pills */}
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'ALL', label: `Semua (${discoveredWhales.length})` },
+              {
+                id: 'FRESH',
+                label: `🆕 Fresh Wallet (${discoveredWhales.filter((w) => w.isFreshWallet).length})`,
+              },
+              {
+                id: 'MULTICHAIN',
+                label: `🌐 Multi-Chain (${discoveredWhales.filter((w) => w.isMultiChain).length})`,
+              },
+              {
+                id: 'ETH',
+                label: `Ethereum (${discoveredWhales.filter((w) => w.primaryChain === 'ETH' || w.activeChains.includes('ETH')).length})`,
+              },
+              {
+                id: 'AVAX',
+                label: `Avalanche (${discoveredWhales.filter((w) => w.primaryChain === 'AVAX' || w.activeChains.includes('AVAX')).length})`,
+              },
+              {
+                id: 'BSC',
+                label: `BNB Chain / DEX (${discoveredWhales.filter((w) => w.primaryChain === 'BSC' || w.activeChains.includes('BSC')).length})`,
+              },
+            ] as Array<{ id: DiscoveryFilter; label: string }>
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setDiscoveryFilter(tab.id)}
+              className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold transition ${
+                discoveryFilter === tab.id
+                  ? 'bg-[#00C087] text-[#0B0E11]'
+                  : 'border border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:text-[#EAECEF]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {discoveryQuery.isLoading ? (
+          <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-5 text-center text-xs text-[#848E9C]">
+            Memindai &amp; memverifikasi dompet bandar pribadi (EOA, cek Fresh Wallet &amp; lintas jaringan) di Ethereum, Avalanche, dan BNB Chain…
+          </div>
+        ) : filteredDiscoveredWhales.length === 0 ? (
+          <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-5 text-center text-xs text-[#848E9C]">
+            Belum ada dompet yang cocok dengan filter ini pada siklus terbaru — coba pilih tab <strong>Semua</strong> atau klik <strong>Pindai Ulang</strong>.
+          </div>
+        ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {discoveredWhales.map((w) => {
-              const coinList = Array.from(w.coins);
+            {filteredDiscoveredWhales.map((w) => {
               const watched = isWalletWatched(w.address);
-              const labelHint = `Whale ${coinList.slice(0, 2).join('/')}`;
+              const topNames = w.coins.slice(0, 2).map((c) => c.baseAsset).join('/');
+              const labelHint = w.isUltraFresh
+                ? `Fresh Whale ${topNames}`
+                : w.isDexAlpha
+                  ? `BSC DEX ${topNames}`
+                  : `Whale ${topNames}`;
+
               return (
                 <div
                   key={w.address}
-                  className="flex flex-col justify-between rounded-xl border border-[#00C087]/25 bg-[#0B0E11] p-3"
+                  className={`flex flex-col justify-between rounded-xl border bg-[#0B0E11] p-3 ${
+                    w.isUltraFresh
+                      ? 'border-[#F0B90B]/55'
+                      : w.isMultiChain
+                        ? 'border-[#38BDF8]/40'
+                        : 'border-[#00C087]/25'
+                  }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1">
                           <code className="font-mono text-xs font-bold text-[#EAECEF]">
                             {w.address.slice(0, 8)}…{w.address.slice(-4)}
                           </code>
-                          <span className="rounded bg-[#00C087]/18 px-1.5 py-0.5 text-[9px] font-bold text-[#00C087]">
-                            {w.count >= 2 ? `BELI BERULANG ${w.count}×` : 'AKUMULASI BESAR'}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyAddress(w.address)}
+                            title="Salin Alamat"
+                            className="rounded p-0.5 text-[#848E9C] hover:bg-[#1E2329] hover:text-[#EAECEF]"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                          <a
+                            href={`https://intel.arkm.com/explorer/address/${w.address}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Cek di Arkham"
+                            className="rounded p-0.5 text-[#F0B90B] hover:bg-[#1E2329]"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
                         </div>
-                        <p className="mt-0.5 truncate text-[10px] text-[#848E9C]">
-                          via {Array.from(w.sources).join(', ')}
-                        </p>
+
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {w.activeChains.map((ch) => (
+                            <span
+                              key={ch}
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                DISCOVERY_CHAIN_BADGE[ch] ?? 'bg-[#1E2329] text-[#EAECEF]'
+                              }`}
+                            >
+                              {CHAIN_LABELS[ch]}
+                            </span>
+                          ))}
+                          <span className="font-mono tabular-nums rounded bg-[#161A1E] px-1.5 py-0.5 text-[9px] text-[#848E9C]">
+                            Skor {w.alphaScore}
+                          </span>
+                          {w.nonce !== null && (
+                            <span className="font-mono tabular-nums rounded bg-[#161A1E] px-1.5 py-0.5 text-[9px] text-[#848E9C]">
+                              Nonce {w.nonce}
+                            </span>
+                          )}
+                        </div>
                       </div>
+
                       <span className="font-mono tabular-nums shrink-0 text-sm font-bold text-[#00C087]">
                         +{formatCompactUsd(w.totalUsd)}
                       </span>
                     </div>
 
+                    {/* Alpha Signal Tags */}
                     <div className="mt-2 flex flex-wrap gap-1">
-                      {coinList.slice(0, 4).map((sym) => (
+                      {w.tags.map((tag) => (
                         <span
-                          key={sym}
-                          className="inline-flex items-center gap-1 rounded bg-[#161A1E] px-1.5 py-0.5 text-[10px] font-bold text-[#EAECEF]"
+                          key={tag}
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                            tag.includes('FRESH') || tag.includes('BARU')
+                              ? 'bg-[#F0B90B]/20 text-[#F0B90B]'
+                              : tag.includes('MULTI-CHAIN')
+                                ? 'bg-[#38BDF8]/18 text-[#38BDF8]'
+                                : tag.includes('DEX')
+                                  ? 'bg-[#F97316]/18 text-[#FDBA74]'
+                                  : 'bg-[#00C087]/18 text-[#00C087]'
+                          }`}
                         >
-                          <CoinLogo symbol={sym} size={14} />
-                          {sym}
+                          {tag}
                         </span>
                       ))}
                     </div>
+
+                    {/* Coins Bought */}
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {w.coins.slice(0, 4).map((c) =>
+                        c.isBinanceTradable ? (
+                          <button
+                            key={c.baseAsset}
+                            type="button"
+                            onClick={() => openAnalysis(c.symbol)}
+                            className="inline-flex items-center gap-1 rounded bg-[#161A1E] px-1.5 py-0.5 text-[10px] font-bold text-[#EAECEF] hover:border-[#F0B90B]/60"
+                          >
+                            <CoinLogo symbol={c.baseAsset} size={14} />
+                            <span>{c.baseAsset}</span>
+                            <span className="font-mono tabular-nums text-[9px] text-[#00C087]">
+                              {formatCompactUsd(c.totalUsd)}
+                            </span>
+                          </button>
+                        ) : (
+                          <a
+                            key={c.baseAsset}
+                            href={`https://dexscreener.com/search?q=${encodeURIComponent(c.contractAddress || c.baseAsset)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded bg-[#161A1E] px-1.5 py-0.5 text-[10px] font-bold text-[#EAECEF] hover:text-[#38BDF8]"
+                          >
+                            <CoinLogo symbol={c.baseAsset} size={14} />
+                            <span>{c.baseAsset}</span>
+                            <span className="rounded bg-[#38BDF8]/15 px-1 text-[8px] text-[#38BDF8]">
+                              DEX
+                            </span>
+                            <span className="font-mono tabular-nums text-[9px] text-[#00C087]">
+                              {formatCompactUsd(c.totalUsd)}
+                            </span>
+                          </a>
+                        ),
+                      )}
+                    </div>
+                    <p className="mt-1 truncate text-[10px] text-[#5E6673]">
+                      Sumber: {w.sources.join(', ')}
+                    </p>
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-[#1E2329] pt-2">
@@ -516,8 +647,8 @@ export function SpotAccumulationPanel() {
               );
             })}
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Top Spot Coins Being Accumulated On-Chain */}
       <section className="cp-card p-4">
