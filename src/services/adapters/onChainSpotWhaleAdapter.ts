@@ -223,13 +223,50 @@ const MONITORED_INSTITUTIONAL_ERC20_TOKENS: Array<{ symbol: string; contract: st
   { symbol: 'LDO', contract: '0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32' },
   { symbol: 'PENDLE', contract: '0x808507121B80c02388fAd14726482e061B8da827' },
   { symbol: 'FET', contract: '0xaea46A60368A7bD060eec7DF8CBa43b7EF41Ad85' },
+  { symbol: 'WLD', contract: '0x163f8C2467924be0ae7B5347228CABF260318753' },
+  { symbol: 'CRV', contract: '0xD533a949740bb3306d119CC777fa900bA034cd52' },
+  { symbol: 'ENS', contract: '0xC18360217D8F7Ab5e7c516566761Ea12Ce7F9D72' },
+  { symbol: 'EIGEN', contract: '0xec53bF9167f50cDEB3Ae105f56099aaaB9061F83' },
+  { symbol: 'ETHFI', contract: '0xFe0c30065B384F05761f15d0CC899D4F9F9Cc0eB' },
+  { symbol: 'MORPHO', contract: '0x58D97B57BB95320F9a05dC918Aef65434969c2B2' },
+  { symbol: 'SYRUP', contract: '0x643C4E15d7d62Ad0aBeC4a9BD4b001aA3Ef52d66' },
 ];
+
+const ROUTESCAN_AVAX_API = 'https://api.routescan.io/v2/network/mainnet/evm/43114/etherscan/api';
+
+const MONITORED_AVAX_EXCHANGE_WALLETS: Array<{ label: string; address: string }> = [
+  { label: 'Binance (AVAX)', address: '0x9f8c163cba728e99993abe7495f06c0a3c8ac8b9' },
+  { label: 'Bybit (AVAX)', address: '0xf89d7b9c864f589bbf53a82105107622b35eaa40' },
+  { label: 'Coinbase (AVAX)', address: '0xa9d1e08c7793af67e9d92fe308d5697fb81d3e43' },
+  { label: 'OTC/Bursa (AVAX)', address: '0x4e75e27e5aa74f0c7a9d4897dc10ef651f3a3995' },
+];
+
+const KNOWN_AVAX_EXCHANGE_ADDRS = new Set<string>([
+  ...KNOWN_EXCHANGE_ADDRESSES,
+  ...MONITORED_AVAX_EXCHANGE_WALLETS.map((w) => w.address),
+]);
+
+interface RoutescanAvaxTx {
+  hash?: string;
+  timeStamp?: string;
+  from?: string;
+  to?: string;
+  value?: string;
+  isError?: string;
+}
+
+interface RoutescanAvaxResponse {
+  status?: string;
+  result?: RoutescanAvaxTx[] | string | null;
+}
 
 let cachedSpotWhales: { fetchedAt: number; events: OnChainSpotWhaleEvent[] } | null = null;
 
 /**
- * Memindai akumulasi Spot On-Chain (penarikan token ERC-20 bernilai besar keluar dari Coinbase Prime,
- * Binance, OKX, Bybit, Kraken + kontrak 10 token altcoin institusi utama) 100% LIVE & GRATIS via Blockscout v2 API.
+ * Memindai akumulasi Spot On-Chain Multi-Chain:
+ * - Ethereum: 8 hot wallet bursa besar + 17 kontrak token altcoin institusi (Blockscout v2)
+ * - Avalanche C-Chain: 4 hot wallet bursa/OTC besar untuk transfer AVAX bernilai besar (Routescan)
+ * 100% LIVE, GRATIS & CORS-friendly.
  */
 export async function fetchOnChainSpotWhaleAccumulations(
   coinsMap: Record<string, Coin>,
@@ -241,7 +278,9 @@ export async function fetchOnChainSpotWhaleAccumulations(
     return cachedSpotWhales.events.filter((e) => e.amountUsd >= minUsd);
   }
 
-  const [exchangeSettled, tokenSettled] = await Promise.all([
+  const avaxCoin = coinsMap.AVAXUSDT;
+
+  const [exchangeSettled, tokenSettled, avaxSettled] = await Promise.all([
     Promise.allSettled(
       MONITORED_EXCHANGE_WALLETS.map(async (wallet) => {
         const data = await fetchJsonWithTimeout<BlockscoutTransfersResponse>(
@@ -297,11 +336,65 @@ export async function fetchOnChainSpotWhaleAccumulations(
         return out;
       }),
     ),
+    Promise.allSettled(
+      avaxCoin && avaxCoin.price > 0
+        ? MONITORED_AVAX_EXCHANGE_WALLETS.map(async (wallet) => {
+            const data = await fetchJsonWithTimeout<RoutescanAvaxResponse>(
+              `${ROUTESCAN_AVAX_API}?module=account&action=txlist&address=${wallet.address}&sort=desc&page=1&offset=25`,
+              7000,
+            );
+            const list = Array.isArray(data?.result) ? data.result : [];
+            const out: OnChainSpotWhaleEvent[] = [];
+            for (const tx of list) {
+              if (tx.isError === '1') continue;
+              const fromAddr = (tx.from ?? '').toLowerCase();
+              const toAddr = (tx.to ?? '').toLowerCase();
+              if (!fromAddr || !toAddr) continue;
+              if (KNOWN_AVAX_EXCHANGE_ADDRS.has(fromAddr) && KNOWN_AVAX_EXCHANGE_ADDRS.has(toAddr)) {
+                continue;
+              }
+              const rawVal = Number.parseFloat(tx.value ?? '0');
+              if (!Number.isFinite(rawVal) || rawVal <= 0) continue;
+              const amount = rawVal / 1e18;
+              const refPrice = avaxCoin.price;
+              const amountUsd = amount * refPrice;
+              if (amountUsd < 50_000) continue;
+
+              const isOutflow = fromAddr === wallet.address;
+              const whaleAddress = isOutflow ? (tx.to ?? '') : (tx.from ?? '');
+              const tsSec = Number.parseInt(tx.timeStamp ?? '0', 10);
+              const ts = Number.isFinite(tsSec) && tsSec > 0 ? tsSec * 1000 : Date.now();
+              const txHash = tx.hash ?? `avax-${ts}`;
+
+              out.push({
+                id: `avax-${txHash}`,
+                flow: isOutflow ? 'ACCUMULATION' : 'DISTRIBUTION',
+                exchangeLabel: wallet.label,
+                baseAsset: 'AVAX',
+                symbol: avaxCoin.symbol,
+                tokenName: avaxCoin.name || 'Avalanche',
+                amount,
+                amountUsd: Math.round(amountUsd),
+                whaleAddress,
+                estimatedPriceLow: Number((refPrice * 0.982).toPrecision(5)),
+                estimatedPriceHigh: Number((refPrice * 1.018).toPrecision(5)),
+                livePrice: refPrice,
+                vsLivePercent: 0,
+                timestamp: ts,
+                txHash,
+                arkhamAddressUrl: `https://intel.arkm.com/explorer/address/${whaleAddress}`,
+                etherscanTxUrl: `https://snowtrace.io/tx/${txHash}`,
+              });
+            }
+            return out;
+          })
+        : [],
+    ),
   ]);
 
   const seen = new Set<string>();
   const merged: OnChainSpotWhaleEvent[] = [];
-  for (const res of [...exchangeSettled, ...tokenSettled]) {
+  for (const res of [...exchangeSettled, ...tokenSettled, ...avaxSettled]) {
     if (res.status !== 'fulfilled') continue;
     for (const ev of res.value) {
       if (seen.has(ev.id)) continue;
@@ -310,9 +403,9 @@ export async function fetchOnChainSpotWhaleAccumulations(
     }
   }
 
-  // Sort newest first, keeping up to 80 highest-signal events
+  // Sort newest first, keeping up to 120 highest-signal events across Ethereum + Avalanche
   merged.sort((a, b) => b.timestamp - a.timestamp);
-  const finalEvents = merged.slice(0, 80);
+  const finalEvents = merged.slice(0, 120);
 
   cachedSpotWhales = { fetchedAt: now, events: finalEvents };
   return finalEvents.filter((e) => e.amountUsd >= minUsd);

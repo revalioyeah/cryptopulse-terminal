@@ -176,6 +176,56 @@ function aggregateHoldingCount(holdings: WalletHolding[]): number {
   return new Set(holdings.map((h) => h.baseAsset)).size;
 }
 
+const CURATED_VERIFIED_WHALES: Array<{
+  address: string;
+  label: string;
+  summary: string;
+  chains: ChainId[];
+}> = [
+  {
+    address: '0xEf1Ca39Ed10254809E5E37C4c065FECf5f7c60E4',
+    label: 'Whale Multi-Chain (ONDO/AVAX/HYPE)',
+    summary: 'Akumulasi besar ONDO (ETH), AVAX (Avalanche) & HYPE (HyperEVM)',
+    chains: ['ETH', 'AVAX', 'HYPEREVM'],
+  },
+  {
+    address: '0xecb63caa47c7c4e77f60f1ce858cf28dc2b82b00',
+    label: 'HL Mega Whale #1',
+    summary: 'Staking >110K HYPE + akun Hyperliquid Perps puluhan juta USD',
+    chains: ['HYPERCORE'],
+  },
+  {
+    address: '0x45d26f28196d226497130c4bac709d808fed4029',
+    label: 'HL Macro Whale #3',
+    summary: 'Staking >104K HYPE + Spot & Perps Hyperliquid aktif',
+    chains: ['HYPERCORE'],
+  },
+  {
+    address: '0xdf954bbe619273a56e0cfa90dad8382195dc7d72',
+    label: 'HL Smart Money #2',
+    summary: 'Staking >100K HYPE + cadangan likuiditas besar di HyperCore',
+    chains: ['HYPERCORE'],
+  },
+  {
+    address: '0x3dc908374e11623d8eb9f07dfc7a2e5e803a54b0',
+    label: 'HL Swing Whale #5',
+    summary: 'Holding >80K Spot HYPE + posisi swing aktif',
+    chains: ['HYPERCORE'],
+  },
+  {
+    address: '0x7fdafde5cfb5465924316eced2d3715494c517d1',
+    label: 'BobbyBigSize (HL Whale)',
+    summary: 'Staking >10K HYPE + akun Hyperliquid aktif >$20M',
+    chains: ['HYPERCORE'],
+  },
+  {
+    address: '0xb695651daa495f59dd2725c6fe98322d8b51a92d',
+    label: 'HL Alpha Whale #7',
+    summary: 'Staking >10K HYPE + akun Perps institusional',
+    chains: ['HYPERCORE'],
+  },
+];
+
 export function WhaleWalletInspectorCard({
   inspectedAddress,
   onSelectAddress,
@@ -194,6 +244,7 @@ export function WhaleWalletInspectorCard({
   const [lastSyncedAddr, setLastSyncedAddr] = useState(inspectedAddress);
   const [labelDraft, setLabelDraft] = useState('');
   const [showAllTransfers, setShowAllTransfers] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
 
   if (inspectedAddress && inspectedAddress !== lastSyncedAddr) {
     setLastSyncedAddr(inspectedAddress);
@@ -316,18 +367,111 @@ export function WhaleWalletInspectorCard({
           </div>
         </div>
 
-        {watchedWallets.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={handleRefreshAllRadar}
-            disabled={isAnyRadarFetching}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] font-medium text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-60"
+            onClick={() => setShowCatalog((v) => !v)}
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+              showCatalog
+                ? 'border-[#F0B90B] bg-[#F0B90B]/15 text-[#F0B90B]'
+                : 'border-[#2B3139] bg-[#0B0E11] text-[#EAECEF] hover:border-[#F0B90B]/60'
+            }`}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isAnyRadarFetching ? 'animate-spin text-[#F0B90B]' : ''}`} />
-            Segarkan Radar
+            <Bookmark className="h-3.5 w-3.5 text-[#F0B90B]" />
+            Katalog Whale ({CURATED_VERIFIED_WHALES.length})
           </button>
-        )}
+
+          {watchedWallets.length > 0 && (
+            <button
+              type="button"
+              onClick={handleRefreshAllRadar}
+              disabled={isAnyRadarFetching}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] font-medium text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isAnyRadarFetching ? 'animate-spin text-[#F0B90B]' : ''}`} />
+              Segarkan Radar
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Curated Verified Multi-Chain & Hyperliquid Whale Catalog */}
+      {showCatalog && (
+        <div className="rounded-xl border border-[#F0B90B]/30 bg-[#0B0E11] p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold text-[#F0B90B]">
+                Katalog Dompet Whale Terverifikasi (Aktif Multi-Chain &amp; Hyperliquid)
+              </h3>
+              <p className="text-[10px] text-[#848E9C]">
+                Klik <strong>+ Pantau</strong> untuk memasukkan dompet ke Radar Multi-Chain Anda, atau <strong>Cek Detail</strong> untuk langsung melihat isi asetnya.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {CURATED_VERIFIED_WHALES.map((item) => {
+              const alreadyWatched = watchedWallets.some(
+                (w) => w.address.toLowerCase() === item.address.toLowerCase(),
+              );
+              return (
+                <div
+                  key={item.address}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-xs font-bold text-[#EAECEF]">{item.label}</span>
+                      {item.chains.map((ch) => (
+                        <span
+                          key={ch}
+                          className={`rounded px-1 py-0.5 text-[9px] font-semibold ${CHAIN_BADGE_STYLE[ch]}`}
+                        >
+                          {CHAIN_LABELS[ch]}
+                        </span>
+                      ))}
+                    </div>
+                    <p className="mt-0.5 truncate text-[10px] text-[#848E9C]">{item.summary}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInputText(item.address);
+                        setLastSyncedAddr(item.address);
+                        onSelectAddress(item.address);
+                      }}
+                      className="rounded-md border border-[#2B3139] bg-[#0B0E11] px-2 py-1 text-[10px] font-medium text-[#38BDF8] hover:border-[#38BDF8]/60"
+                    >
+                      Cek
+                    </button>
+                    {alreadyWatched ? (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[#00C087]/15 px-2 py-1 text-[10px] font-semibold text-[#00C087]">
+                        <Check className="h-3 w-3" />
+                        Dipantau
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          addWatchedWallet(item.address, item.label);
+                          pushToast(
+                            'Masuk Radar Pantauan',
+                            `${item.label} ditambahkan ke Radar Multi-Chain.`,
+                            'success',
+                          );
+                        }}
+                        className="rounded-md bg-[#F0B90B] px-2 py-1 text-[10px] font-bold text-[#0B0E11] hover:bg-[#F0B90B]/90"
+                      >
+                        + Pantau
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Live Multi-Chain Watched Wallets Grid */}
       {watchedWallets.length > 0 && (
