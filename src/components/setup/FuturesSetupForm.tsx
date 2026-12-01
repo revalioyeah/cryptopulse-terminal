@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -278,10 +278,18 @@ export function FuturesSetupForm({
     }
   };
 
-  // Auto-apply clean Limit POI setup when switching coin or when candles first load (respecting pending draft)
+  const draftAppliedForSymbolRef = useRef<string | null>(null);
+
+  // Auto-apply clean Limit POI setup when switching coin or when candles first load (respecting pending/applied draft)
   useEffect(() => {
     if (pendingSetupDraft && pendingSetupDraft.symbol === coin.symbol && pendingSetupDraft.mode === 'FUTURES') {
       return;
+    }
+    if (draftAppliedForSymbolRef.current === coin.symbol) {
+      return;
+    }
+    if (draftAppliedForSymbolRef.current && draftAppliedForSymbolRef.current !== coin.symbol) {
+      draftAppliedForSymbolRef.current = null;
     }
     if (primaryCandles.length > 40) {
       applySmartPoiSetup(readiness.recommendedDirection, 'POI_LIMIT', undefined, true);
@@ -295,18 +303,28 @@ export function FuturesSetupForm({
       return;
     }
     const nextDir = pendingSetupDraft.direction ?? direction;
+    const isLong = nextDir === 'LONG';
     setDirection(nextDir);
     if (pendingSetupDraft.timeframe) setTimeframe(pendingSetupDraft.timeframe);
 
     // If draft came from Audit POI shortcut (only symbol + dir + poi), build full smart Limit POI
     if (!pendingSetupDraft.stopLoss && primaryCandles.length > 40) {
+      draftAppliedForSymbolRef.current = coin.symbol;
       applySmartPoiSetup(nextDir, 'POI_LIMIT', undefined, true);
       clearPendingSetupDraft();
       return;
     }
+    if (!pendingSetupDraft.stopLoss) {
+      return;
+    }
 
+    draftAppliedForSymbolRef.current = coin.symbol;
     const e1 = pendingSetupDraft.entryPrice ?? coin.price;
     const mode = pendingSetupDraft.entryMode ?? (pendingSetupDraft.entry2 ? 'LAYERING' : 'SINGLE');
+    const e2 = pendingSetupDraft.entry2 ?? e1;
+    const e3 = pendingSetupDraft.entry3 ?? e2;
+    const avg = mode === 'LAYERING' ? e1 * 0.4 + e2 * 0.35 + e3 * 0.25 : e1;
+
     setEntryMode(mode);
     setEntryStyle(pendingSetupDraft.poiLabel ? 'POI_LIMIT' : 'MARKET');
     setActivePoiLabel(
@@ -318,32 +336,37 @@ export function FuturesSetupForm({
     if (pendingSetupDraft.entry2) setEntry2(Number(formatRawPrice(pendingSetupDraft.entry2)));
     if (pendingSetupDraft.entry3) setEntry3(Number(formatRawPrice(pendingSetupDraft.entry3)));
 
-    if (pendingSetupDraft.stopLoss) {
-      const sl = pendingSetupDraft.stopLoss;
-      const dist = Math.abs(e1 - sl);
-      setStopLoss(Number(formatRawPrice(sl)));
-      setTp1(
-        Number(
-          formatRawPrice(
-            pendingSetupDraft.tp1 ?? (nextDir === 'LONG' ? e1 + dist * 1.6 : e1 - dist * 1.6),
-          ),
-        ),
-      );
-      setTp2(
-        Number(
-          formatRawPrice(
-            pendingSetupDraft.tp2 ?? (nextDir === 'LONG' ? e1 + dist * 2.5 : e1 - dist * 2.5),
-          ),
-        ),
-      );
-      setTp3(
-        Number(
-          formatRawPrice(
-            pendingSetupDraft.tp3 ?? (nextDir === 'LONG' ? e1 + dist * 3.8 : e1 - dist * 3.8),
-          ),
-        ),
-      );
+    const sl = pendingSetupDraft.stopLoss;
+    const dist = Math.max(Math.abs(avg - sl), avg * 0.01);
+    setStopLoss(Number(formatRawPrice(sl)));
+
+    // Anchor TP1/TP2/TP3 strictly to avgEntry & slDist so R:R ladder is always monotonic
+    let nextTp2 =
+      pendingSetupDraft.tp2 ?? (isLong ? avg + dist * 2.6 : avg - dist * 2.6);
+    if (isLong && nextTp2 <= avg + dist * 1.8) nextTp2 = avg + dist * 2.5;
+    if (!isLong && nextTp2 >= avg - dist * 1.8) nextTp2 = avg - dist * 2.5;
+
+    let nextTp1 =
+      pendingSetupDraft.tp1 ?? (isLong ? avg + dist * 1.6 : avg - dist * 1.6);
+    if (isLong) {
+      const maxTp1 = Math.max(avg + dist * 1.35, nextTp2 - dist * 0.65);
+      if (nextTp1 < avg + dist * 1.35) nextTp1 = avg + dist * 1.5;
+      if (nextTp1 > maxTp1) nextTp1 = avg + Math.abs(nextTp2 - avg) * 0.62;
+    } else {
+      const minTp1 = Math.min(avg - dist * 1.35, nextTp2 + dist * 0.65);
+      if (nextTp1 > avg - dist * 1.35) nextTp1 = avg - dist * 1.5;
+      if (nextTp1 < minTp1) nextTp1 = avg - Math.abs(avg - nextTp2) * 0.62;
     }
+
+    let nextTp3 =
+      pendingSetupDraft.tp3 ?? (isLong ? avg + dist * 3.9 : avg - dist * 3.9);
+    if (isLong && nextTp3 < nextTp2 + dist * 1.0) nextTp3 = nextTp2 + dist * 1.2;
+    if (!isLong && nextTp3 > nextTp2 - dist * 1.0) nextTp3 = nextTp2 - dist * 1.2;
+
+    setTp1(Number(formatRawPrice(Math.max(nextTp1, coin.price * 0.1))));
+    setTp2(Number(formatRawPrice(Math.max(nextTp2, coin.price * 0.08))));
+    setTp3(Number(formatRawPrice(Math.max(nextTp3, coin.price * 0.05))));
+
     if (pendingSetupDraft.notes) setNotes(pendingSetupDraft.notes);
     clearPendingSetupDraft();
   }, [pendingSetupDraft, coin.symbol, primaryCandles.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1446,9 +1469,9 @@ export function FuturesSetupForm({
               </div>
               <div className="grid grid-cols-3 gap-2 text-center">
                 {[
-                  { label: 'TP1', rr: metrics.netRrTp1, pct: tpAlloc[0], usd: metrics.netRewardTp1Usdt },
-                  { label: 'TP2', rr: metrics.netRrTp2, pct: tpAlloc[1], usd: metrics.netRewardTp2Usdt },
-                  { label: 'TP3', rr: metrics.netRrTp3, pct: tpAlloc[2], usd: metrics.netRewardTp3Usdt },
+                  { label: 'TP1', rr: metrics.netRrTp1, gross: metrics.rrTp1, pct: tpAlloc[0], usd: metrics.netRewardTp1Usdt },
+                  { label: 'TP2', rr: metrics.netRrTp2, gross: metrics.rrTp2, pct: tpAlloc[1], usd: metrics.netRewardTp2Usdt },
+                  { label: 'TP3', rr: metrics.netRrTp3, gross: metrics.rrTp3, pct: tpAlloc[2], usd: metrics.netRewardTp3Usdt },
                 ].map((r) => (
                   <div key={r.label} className="rounded-lg bg-[#161A1E] p-2">
                     <span className="block text-[10px] text-[#848E9C]">
@@ -1456,6 +1479,9 @@ export function FuturesSetupForm({
                     </span>
                     <span className="font-mono tabular-nums block text-sm font-bold text-[#00C087]">
                       1:{r.rr.toFixed(2)}
+                    </span>
+                    <span className="font-mono tabular-nums block text-[9px] text-[#848E9C]">
+                      Harga 1:{r.gross.toFixed(2)}
                     </span>
                     <span className="font-mono tabular-nums block text-[10px] text-[#EAECEF]">
                       {formatUsd(r.usd, true)}

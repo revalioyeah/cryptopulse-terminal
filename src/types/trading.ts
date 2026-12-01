@@ -247,9 +247,13 @@ export interface AutoSignalLog {
   entryPrice: number;
   entry2?: number;
   entry3?: number;
+  avgEntry?: number;
   poiLabel?: string;
   stopLoss?: number;
+  tp1?: number;
   takeProfit?: number;
+  tp3?: number;
+  rrTp1?: number;
   rrRatio?: number;
   confluenceScore?: number;
   rsiReal?: number;

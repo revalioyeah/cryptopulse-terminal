@@ -80,13 +80,17 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
   }
 
   const entryStr = log.entry2
-    ? `<code>${formatPrice(log.entryPrice)}</code> – <code>${formatPrice(log.entry2)}</code>`
+    ? `<code>${formatPrice(log.entryPrice)}</code> – <code>${formatPrice(log.entry3 ?? log.entry2)}</code>${log.avgEntry ? ` (Avg <code>${formatPrice(log.avgEntry)}</code>)` : ''}`
     : `<code>${formatPrice(log.entryPrice)}</code>`;
 
   const slTpParts = [
     log.stopLoss ? `SL <code>${formatPrice(log.stopLoss)}</code>` : '',
-    log.takeProfit ? `TP2 <code>${formatPrice(log.takeProfit)}</code>` : '',
-    log.rrRatio ? `(1:${log.rrRatio.toFixed(1)})` : '',
+    log.tp1
+      ? `TP1 <code>${formatPrice(log.tp1)}</code>${log.rrTp1 ? ` (1:${log.rrTp1.toFixed(1)})` : ''}`
+      : '',
+    log.takeProfit
+      ? `TP2 <code>${formatPrice(log.takeProfit)}</code>${log.rrRatio ? ` (1:${log.rrRatio.toFixed(1)})` : ''}`
+      : '',
   ]
     .filter(Boolean)
     .join(' · ');

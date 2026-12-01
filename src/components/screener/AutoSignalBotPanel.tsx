@@ -853,8 +853,20 @@ export function AutoSignalBotPanel() {
                       {log.scoreOrGrade}
                     </span>
                     <span className="font-mono tabular-nums text-[11px] text-[#EAECEF]">
-                      @ {formatPrice(log.entryPrice)}
+                      @ {formatPrice(log.avgEntry ?? log.entryPrice)}
                     </span>
+                    {log.stopLoss && log.takeProfit && (
+                      <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
+                        SL <span className="text-[#F6465D]">{formatPrice(log.stopLoss)}</span>
+                        {log.tp1 && (
+                          <>
+                            {' · '}TP1 <span className="text-[#00C087]">{formatPrice(log.tp1)}</span>
+                          </>
+                        )}
+                        {' · '}TP2 <span className="text-[#00C087]">{formatPrice(log.takeProfit)}</span>
+                        {log.rrRatio ? ` (1:${log.rrRatio.toFixed(1)})` : ''}
+                      </span>
+                    )}
                     {log.savedToJournal && (
                       <span className="inline-flex items-center gap-0.5 text-[10px] text-[#00C087]">
                         <Check className="h-3 w-3" /> Jurnal
@@ -891,7 +903,9 @@ export function AutoSignalBotPanel() {
                         entry3: log.entry3,
                         poiLabel: log.poiLabel,
                         stopLoss: log.stopLoss,
+                        tp1: log.tp1,
                         tp2: log.takeProfit,
+                        tp3: log.tp3,
                         notes: `Scanner Pro: ${log.summary}`,
                       })
                     }

@@ -155,6 +155,18 @@ export function buildSmartFuturesLevels(
     }
   }
 
+  // Ensure entry2/entry3 span never forces SL past maxSlPct (compress layers if POI zone is very wide)
+  const maxLayerSpan = entry1 * Math.max(maxSlPct - 0.012, 0.02);
+  if (entryStyle === 'POI_LIMIT') {
+    if (isLong && entry1 - entry3 > maxLayerSpan) {
+      entry3 = entry1 - maxLayerSpan;
+      entry2 = entry1 - maxLayerSpan * 0.5;
+    } else if (!isLong && entry3 - entry1 > maxLayerSpan) {
+      entry3 = entry1 + maxLayerSpan;
+      entry2 = entry1 + maxLayerSpan * 0.5;
+    }
+  }
+
   const avgEntry =
     entryStyle === 'POI_LIMIT'
       ? entry1 * 0.4 + entry2 * 0.35 + entry3 * 0.25
@@ -191,64 +203,82 @@ export function buildSmartFuturesLevels(
   const minClearanceFromLeg3 = isLong
     ? Math.max(0, avgEntry - entry3) + atr * 0.45
     : Math.max(0, entry3 - avgEntry) + atr * 0.45;
-  slDist = Math.min(Math.max(slDist, minClearanceFromLeg3, avgEntry * minSlPct), avgEntry * maxSlPct);
+  slDist = Math.max(
+    Math.min(Math.max(slDist, avgEntry * minSlPct), avgEntry * maxSlPct),
+    minClearanceFromLeg3,
+  );
 
   const stopLoss = isLong ? Math.max(avgEntry - slDist, avgEntry * 0.5) : avgEntry + slDist;
 
-  // Smart TP1/TP2/TP3: guarantee TP1 >= 1.50R so 40% Partial + SL->BE always banks >= +0.60R profit
-  let tp1 = isLong ? avgEntry + slDist * 1.6 : avgEntry - slDist * 1.6;
-  let tp2 = isLong ? avgEntry + slDist * 2.6 : avgEntry - slDist * 2.6;
-  let tp3 = isLong ? avgEntry + slDist * 3.9 : avgEntry - slDist * 3.9;
+  // Final effective SL distance after floor guard so TP1/TP2/TP3 always match exact R:R
+  const effSlDist = Math.max(Math.abs(avgEntry - stopLoss), avgEntry * minSlPct);
+
+  // Smart TP1/TP2/TP3: guarantee clean monotonic R:R ladder (TP1 >= 1.50R, TP2 >= max(TP1+0.85R, 2.50R), TP3 >= max(TP2+1.10R, 3.60R))
+  let tp1 = isLong ? avgEntry + effSlDist * 1.6 : avgEntry - effSlDist * 1.6;
+  let tp2 = isLong ? avgEntry + effSlDist * 2.6 : avgEntry - effSlDist * 2.6;
+  let tp3 = isLong ? avgEntry + effSlDist * 3.9 : avgEntry - effSlDist * 3.9;
 
   const opposingPoi = isLong ? poiAnalysis.bestShortPoi : poiAnalysis.bestLongPoi;
 
   if (isLong) {
     if (
-      opposingPoi.entryPrice >= avgEntry + slDist * 1.5 &&
-      opposingPoi.entryPrice <= avgEntry + slDist * 2.2
+      opposingPoi.entryPrice >= avgEntry + effSlDist * 1.5 &&
+      opposingPoi.entryPrice <= avgEntry + effSlDist * 1.95
     ) {
       tp1 = opposingPoi.entryPrice * 0.998;
     } else if (
       resistances[0] &&
-      resistances[0] >= avgEntry + slDist * 1.5 &&
-      resistances[0] <= avgEntry + slDist * 2.2
+      resistances[0] >= avgEntry + effSlDist * 1.5 &&
+      resistances[0] <= avgEntry + effSlDist * 1.95
     ) {
       tp1 = resistances[0] * 0.998;
     }
+    const minTp1 = avgEntry + effSlDist * 1.5;
+    if (tp1 < minTp1) tp1 = minTp1;
+
+    const minTp2 = Math.max(tp1 + effSlDist * 0.85, avgEntry + effSlDist * 2.5);
     if (
       resistances[1] &&
-      resistances[1] >= Math.max(tp1 + slDist * 0.85, avgEntry + slDist * 2.4) &&
-      resistances[1] <= avgEntry + slDist * 3.6
+      resistances[1] >= minTp2 &&
+      resistances[1] <= avgEntry + effSlDist * 3.4
     ) {
       tp2 = resistances[1] * 0.998;
     }
-    if (tp2 <= tp1) tp2 = tp1 + slDist * 1.0;
-    if (tp3 <= tp2) tp3 = tp2 + slDist * 1.25;
+    if (tp2 < minTp2) tp2 = minTp2;
+
+    const minTp3 = Math.max(tp2 + effSlDist * 1.1, avgEntry + effSlDist * 3.6);
+    if (tp3 < minTp3) tp3 = minTp3;
   } else {
     if (
-      opposingPoi.entryPrice <= avgEntry - slDist * 1.5 &&
-      opposingPoi.entryPrice >= avgEntry - slDist * 2.2
+      opposingPoi.entryPrice <= avgEntry - effSlDist * 1.5 &&
+      opposingPoi.entryPrice >= avgEntry - effSlDist * 1.95
     ) {
       tp1 = opposingPoi.entryPrice * 1.002;
     } else if (
       supports[0] &&
-      supports[0] <= avgEntry - slDist * 1.5 &&
-      supports[0] >= avgEntry - slDist * 2.2
+      supports[0] <= avgEntry - effSlDist * 1.5 &&
+      supports[0] >= avgEntry - effSlDist * 1.95
     ) {
       tp1 = supports[0] * 1.002;
     }
+    const maxTp1 = avgEntry - effSlDist * 1.5;
+    if (tp1 > maxTp1) tp1 = maxTp1;
+
+    const maxTp2 = Math.min(tp1 - effSlDist * 0.85, avgEntry - effSlDist * 2.5);
     if (
       supports[1] &&
-      supports[1] <= Math.min(tp1 - slDist * 0.85, avgEntry - slDist * 2.4) &&
-      supports[1] >= avgEntry - slDist * 3.6
+      supports[1] <= maxTp2 &&
+      supports[1] >= avgEntry - effSlDist * 3.4
     ) {
       tp2 = supports[1] * 1.002;
     }
-    if (tp2 >= tp1) tp2 = tp1 - slDist * 1.0;
-    if (tp3 >= tp2) tp3 = tp2 - slDist * 1.25;
+    if (tp2 > maxTp2) tp2 = maxTp2;
+
+    const maxTp3 = Math.min(tp2 - effSlDist * 1.1, avgEntry - effSlDist * 3.6);
+    if (tp3 > maxTp3) tp3 = maxTp3;
   }
 
-  const slPct = slDist / avgEntry;
+  const slPct = effSlDist / avgEntry;
   const maxSafeLev = isMajor ? 10 : 7;
   const recommendedLeverage = Math.max(
     2,

@@ -553,6 +553,57 @@ describe('Upgraded Futures Anti-Wick & Spot Regime Protection Strategies', () =>
     expect(safePlan.maxInvalidationLossUsdt).toBeGreaterThan(0);
     expect(safePlan.maxInvalidationLossPct).toBeGreaterThan(0);
   });
+
+  it('guarantees monotonic TP1/TP2/TP3 R:R spacing and SL clearing entry3 on volatile altcoins (e.g. FETUSDT)', async () => {
+    const { buildSmartFuturesLevels } = await import('../setupAdvisor');
+    const { calculateFuturesRisk } = await import('../../utils/riskCalc');
+    const candles = buildSyntheticCandles(240).map((c) => ({
+      ...c,
+      open: c.open / 400,
+      high: c.high / 400,
+      low: c.low / 400,
+      close: c.close / 400,
+    }));
+    const livePrice = candles[candles.length - 1].close;
+
+    for (const dir of ['LONG', 'SHORT'] as const) {
+      const plan = buildSmartFuturesLevels(candles, livePrice, dir, 1.85, 'POI_LIMIT', undefined, 'FETUSDT');
+      const risk = calculateFuturesRisk({
+        direction: dir,
+        entries: [
+          { price: plan.entry1, weightPercent: 40 },
+          { price: plan.entry2, weightPercent: 35 },
+          { price: plan.entry3, weightPercent: 25 },
+        ],
+        stopLoss: plan.stopLoss,
+        takeProfits: [
+          { label: 'TP1', price: plan.tp1, allocationPercent: 40 },
+          { label: 'TP2', price: plan.tp2, allocationPercent: 35 },
+          { label: 'TP3', price: plan.tp3, allocationPercent: 25 },
+        ],
+        accountEquity: 100,
+        riskPercent: 1,
+        leverage: plan.recommendedLeverage,
+      });
+
+      if (dir === 'LONG') {
+        expect(plan.stopLoss).toBeLessThan(plan.entry3);
+        expect(plan.tp1).toBeGreaterThan(plan.avgEntry);
+        expect(plan.tp2).toBeGreaterThan(plan.tp1);
+        expect(plan.tp3).toBeGreaterThan(plan.tp2);
+      } else {
+        expect(plan.stopLoss).toBeGreaterThan(plan.entry3);
+        expect(plan.tp1).toBeLessThan(plan.avgEntry);
+        expect(plan.tp2).toBeLessThan(plan.tp1);
+        expect(plan.tp3).toBeLessThan(plan.tp2);
+      }
+
+      expect(risk.rrTp1).toBeGreaterThanOrEqual(1.48);
+      expect(risk.rrTp2).toBeGreaterThanOrEqual(risk.rrTp1 + 0.8);
+      expect(risk.rrTp2).toBeGreaterThanOrEqual(2.48);
+      expect(risk.rrTp3).toBeGreaterThanOrEqual(risk.rrTp2 + 1.05);
+    }
+  });
 });
 
 
