@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cryptopulse-shell-v2';
+const CACHE_NAME = 'cryptopulse-shell-v3';
 
 const SHELL_ASSETS = [
   './',
@@ -65,9 +65,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first strategy: always deliver fresh builds when online, fall back to cache offline
+  const isHtmlNav =
+    request.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.html');
+
+  // Network-first strategy: bypass HTTP cache for HTML/navigation so GitHub Pages max-age=600 never serves stale asset hashes
+  const networkFetch = isHtmlNav
+    ? fetch(url.href, { cache: 'no-store', credentials: 'same-origin' })
+    : fetch(request);
+
   event.respondWith(
-    fetch(request)
+    networkFetch
       .then((response) => {
         if (response && response.ok && response.type === 'basic') {
           const clone = response.clone();
