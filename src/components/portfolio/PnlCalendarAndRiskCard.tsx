@@ -59,9 +59,8 @@ export function PnlCalendarAndRiskCard({
   const maskUsd = (val: number, signed = false) =>
     privacyMode ? '••••••' : formatUsd(val, signed);
 
-  const now = new Date();
-  const [viewYear, setViewYear] = useState<number>(now.getFullYear());
-  const [viewMonth, setViewMonth] = useState<number>(now.getMonth()); // 0-11
+  const [viewYear, setViewYear] = useState<number>(() => new Date().getFullYear());
+  const [viewMonth, setViewMonth] = useState<number>(() => new Date().getMonth()); // 0-11
 
   // Aggregate daily realized PnL from closed Futures setups + closed Spot TP sales (avoid double-counting)
   const dailyMap = useMemo(() => {
@@ -239,7 +238,7 @@ export function PnlCalendarAndRiskCard({
     );
   };
 
-  const todayKey = toDateKey(Date.now());
+  const [todayKey] = useState(() => toDateKey(Date.now()));
 
   return (
     <section className="grid grid-cols-1 gap-4 xl:grid-cols-12">

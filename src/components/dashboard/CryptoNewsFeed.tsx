@@ -31,7 +31,7 @@ export function CryptoNewsFeed({ filterBaseAsset, compact = false }: CryptoNewsF
     refetchInterval: 300_000,
   });
 
-  const allItems = newsQuery.data ?? [];
+  const allItems = useMemo(() => newsQuery.data ?? [], [newsQuery.data]);
   const assetUpper = filterBaseAsset?.toUpperCase();
 
   const visibleItems = useMemo(() => {

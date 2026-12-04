@@ -599,10 +599,58 @@ describe('Upgraded Futures Anti-Wick & Spot Regime Protection Strategies', () =>
       }
 
       expect(risk.rrTp1).toBeGreaterThanOrEqual(1.48);
+      expect(risk.netRrTp1).toBeGreaterThanOrEqual(1.42);
       expect(risk.rrTp2).toBeGreaterThanOrEqual(risk.rrTp1 + 0.8);
       expect(risk.rrTp2).toBeGreaterThanOrEqual(2.48);
       expect(risk.rrTp3).toBeGreaterThanOrEqual(risk.rrTp2 + 1.05);
     }
+  });
+
+  it('computes Journal outcome PnL consistently with fee-adjusted risk calculator', async () => {
+    const { calculateFuturesRisk, computeFuturesOutcomePnl } = await import('../../utils/riskCalc');
+    const entries = [
+      { price: 100, weightPercent: 40 },
+      { price: 98, weightPercent: 35 },
+      { price: 96, weightPercent: 25 },
+    ];
+    const takeProfits = [
+      { label: 'TP1' as const, price: 103.5, allocationPercent: 40 },
+      { label: 'TP2' as const, price: 106.5, allocationPercent: 35 },
+      { label: 'TP3' as const, price: 110.0, allocationPercent: 25 },
+    ];
+    const risk = calculateFuturesRisk({
+      direction: 'LONG',
+      entries,
+      stopLoss: 95.5,
+      takeProfits,
+      accountEquity: 5000,
+      riskPercent: 1,
+      leverage: 5,
+    });
+
+    const setupLike = {
+      direction: 'LONG' as const,
+      avgEntry: risk.avgEntry,
+      stopLoss: 95.5,
+      positionQty: risk.positionQty,
+      positionSizeUsdt: risk.positionSizeUsdt,
+      riskAmountUsdt: risk.riskAmountUsdt,
+      rrTp1: risk.netRrTp1,
+      rrTp2: risk.netRrTp2,
+      rrTp3: risk.netRrTp3,
+      takeProfits,
+    };
+
+    expect(computeFuturesOutcomePnl(setupLike, 'TP1')).toBeCloseTo(risk.netRewardTp1Usdt, 1);
+    expect(computeFuturesOutcomePnl(setupLike, 'TP2')).toBeCloseTo(risk.netRewardTp2Usdt, 1);
+    expect(computeFuturesOutcomePnl(setupLike, 'TP3')).toBeCloseTo(risk.netRewardTp3Usdt, 1);
+    expect(computeFuturesOutcomePnl(setupLike, 'BLENDED_TP')).toBeCloseTo(
+      risk.blendedNetRewardUsdt,
+      1,
+    );
+    expect(computeFuturesOutcomePnl(setupLike, 'BE')).toBe(0);
+    expect(computeFuturesOutcomePnl(setupLike, 'SL')).toBeCloseTo(-risk.netRiskWithFeeUsdt, 1);
+    expect(computeFuturesOutcomePnl(setupLike, 'TP1_BE')).toBeGreaterThan(0);
   });
 });
 

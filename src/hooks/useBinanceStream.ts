@@ -23,17 +23,19 @@ export function useBinanceStream(): void {
   }, [tickerResult, seedCoins]);
 
   useEffect(() => {
+    const pendingMap = pendingRef.current;
+
     const flushInterval = window.setInterval(() => {
-      if (pendingRef.current.size === 0) return;
-      const batch = Array.from(pendingRef.current.values());
-      pendingRef.current.clear();
+      if (pendingMap.size === 0) return;
+      const batch = Array.from(pendingMap.values());
+      pendingMap.clear();
       applyMiniTicks(batch);
     }, 900);
 
     const cleanupStream = createBinanceMiniTickerStream({
       onTick: (updates) => {
         for (const u of updates) {
-          pendingRef.current.set(u.symbol, u);
+          pendingMap.set(u.symbol, u);
         }
       },
       onStatus: (status) => {
@@ -44,7 +46,7 @@ export function useBinanceStream(): void {
     return () => {
       window.clearInterval(flushInterval);
       cleanupStream();
-      pendingRef.current.clear();
+      pendingMap.clear();
     };
   }, [applyMiniTicks, setWsStatus]);
 }

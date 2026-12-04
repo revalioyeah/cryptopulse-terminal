@@ -83,7 +83,7 @@ export function exportTradingJournalCsv(params: {
   for (const s of spotSetups) {
     rows.push([
       'SPOT_DCA_SETUP',
-      formatIsoDate(s.createdAt),
+      formatIsoDate(s.closedAt ?? s.createdAt),
       s.symbol,
       'ACCUMULATE',
       `${s.status} (${s.tier} ${s.qualityScore}/100)`,

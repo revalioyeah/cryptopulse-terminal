@@ -212,9 +212,14 @@ export function buildSmartFuturesLevels(
 
   // Final effective SL distance after floor guard so TP1/TP2/TP3 always match exact R:R
   const effSlDist = Math.max(Math.abs(avgEntry - stopLoss), avgEntry * minSlPct);
+  // Fee-aware TP1 multiplier: ensure Net R:R at TP1 stays >= 1.45 even on tight altcoin stops (0.1% round-trip fee)
+  const feeRoundTripOnStop = (avgEntry * 0.001) / effSlDist;
+  const minGrossRrTp1 = Math.max(1.5, 1.45 * (1 + feeRoundTripOnStop) + feeRoundTripOnStop);
 
-  // Smart TP1/TP2/TP3: guarantee clean monotonic R:R ladder (TP1 >= 1.50R, TP2 >= max(TP1+0.85R, 2.50R), TP3 >= max(TP2+1.10R, 3.60R))
-  let tp1 = isLong ? avgEntry + effSlDist * 1.6 : avgEntry - effSlDist * 1.6;
+  // Smart TP1/TP2/TP3: guarantee clean monotonic fee-adjusted R:R ladder
+  let tp1 = isLong
+    ? avgEntry + effSlDist * Math.max(1.6, minGrossRrTp1)
+    : avgEntry - effSlDist * Math.max(1.6, minGrossRrTp1);
   let tp2 = isLong ? avgEntry + effSlDist * 2.6 : avgEntry - effSlDist * 2.6;
   let tp3 = isLong ? avgEntry + effSlDist * 3.9 : avgEntry - effSlDist * 3.9;
 
@@ -222,18 +227,18 @@ export function buildSmartFuturesLevels(
 
   if (isLong) {
     if (
-      opposingPoi.entryPrice >= avgEntry + effSlDist * 1.5 &&
+      opposingPoi.entryPrice >= avgEntry + effSlDist * minGrossRrTp1 &&
       opposingPoi.entryPrice <= avgEntry + effSlDist * 1.95
     ) {
       tp1 = opposingPoi.entryPrice * 0.998;
     } else if (
       resistances[0] &&
-      resistances[0] >= avgEntry + effSlDist * 1.5 &&
+      resistances[0] >= avgEntry + effSlDist * minGrossRrTp1 &&
       resistances[0] <= avgEntry + effSlDist * 1.95
     ) {
       tp1 = resistances[0] * 0.998;
     }
-    const minTp1 = avgEntry + effSlDist * 1.5;
+    const minTp1 = avgEntry + effSlDist * minGrossRrTp1;
     if (tp1 < minTp1) tp1 = minTp1;
 
     const minTp2 = Math.max(tp1 + effSlDist * 0.85, avgEntry + effSlDist * 2.5);
@@ -250,18 +255,18 @@ export function buildSmartFuturesLevels(
     if (tp3 < minTp3) tp3 = minTp3;
   } else {
     if (
-      opposingPoi.entryPrice <= avgEntry - effSlDist * 1.5 &&
+      opposingPoi.entryPrice <= avgEntry - effSlDist * minGrossRrTp1 &&
       opposingPoi.entryPrice >= avgEntry - effSlDist * 1.95
     ) {
       tp1 = opposingPoi.entryPrice * 1.002;
     } else if (
       supports[0] &&
-      supports[0] <= avgEntry - effSlDist * 1.5 &&
+      supports[0] <= avgEntry - effSlDist * minGrossRrTp1 &&
       supports[0] >= avgEntry - effSlDist * 1.95
     ) {
       tp1 = supports[0] * 1.002;
     }
-    const maxTp1 = avgEntry - effSlDist * 1.5;
+    const maxTp1 = avgEntry - effSlDist * minGrossRrTp1;
     if (tp1 > maxTp1) tp1 = maxTp1;
 
     const maxTp2 = Math.min(tp1 - effSlDist * 0.85, avgEntry - effSlDist * 2.5);

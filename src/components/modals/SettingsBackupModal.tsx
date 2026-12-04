@@ -82,6 +82,7 @@ export function SettingsBackupModal() {
   const [testing, setTesting] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [previewType, setPreviewType] = useState<FormatterTab>('FUTURES');
+  const [previewTimestamp] = useState(() => Date.now());
   const [includeSecrets, setIncludeSecrets] = useState(true);
 
   // Instant Sync & Cloud Sync state
@@ -407,8 +408,8 @@ export function SettingsBackupModal() {
         notes: 'Limit Pullback POI 4H',
         status: 'Waiting',
         source: 'Backtest',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        createdAt: previewTimestamp,
+        updatedAt: previewTimestamp,
       });
     }
     if (previewType === 'SPOT') {
@@ -437,8 +438,8 @@ export function SettingsBackupModal() {
         notes: 'Akumulasi bertahap di support mingguan',
         status: 'Waiting',
         source: 'Manual',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        createdAt: previewTimestamp,
+        updatedAt: previewTimestamp,
       });
     }
     if (previewType === 'SCANNER') {
@@ -456,7 +457,7 @@ export function SettingsBackupModal() {
         summary: 'Limit Pullback Bullish OB 1H + ADX 28',
         telegramSent: false,
         savedToJournal: true,
-        createdAt: Date.now(),
+        createdAt: previewTimestamp,
       });
     }
     return formatPriceAlertTelegram(
@@ -469,11 +470,11 @@ export function SettingsBackupModal() {
         note: 'Konfirmasi breakout resistance mayor',
         active: true,
         triggered: true,
-        createdAt: Date.now(),
+        createdAt: previewTimestamp,
       },
       65042.5,
     );
-  }, [previewType]);
+  }, [previewType, previewTimestamp]);
 
   const handleExport = () => {
     const filename = downloadBackupJson(includeSecrets);

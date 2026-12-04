@@ -82,6 +82,7 @@ export function PortfolioPage() {
     formatRawPrice((coinsMap.BTCUSDT?.price ?? 60000) * 1.4),
   );
   const [buyPriceEdited, setBuyPriceEdited] = useState(false);
+  const [targetSellEdited, setTargetSellEdited] = useState(false);
   const [buyNote, setBuyNote] = useState('');
 
   // Sell Modal, Edit Modal, Reset Modal, Workspace Tab & History Filter
@@ -95,20 +96,21 @@ export function PortfolioPage() {
 
   const selectedBuyCoin = coinsMap[buySymbol] ?? coins[0];
 
-  useEffect(() => {
-    if (!buyPriceEdited && selectedBuyCoin && selectedBuyCoin.price > 0) {
-      setBuyPriceInput(formatRawPrice(selectedBuyCoin.price));
-      const existing = holdings.find((h) => h.symbol === buySymbol);
-      setTargetSellInput(formatRawPrice(existing?.targetSellPrice ?? selectedBuyCoin.price * 1.4));
-    }
-  }, [selectedBuyCoin?.price, buySymbol, buyPriceEdited]); // eslint-disable-line react-hooks/exhaustive-deps
+  const effectiveBuyPriceInput =
+    !buyPriceEdited && selectedBuyCoin && selectedBuyCoin.price > 0
+      ? formatRawPrice(selectedBuyCoin.price)
+      : buyPriceInput;
+
+  const effectiveTargetSellInput =
+    !buyPriceEdited && !targetSellEdited && selectedBuyCoin && selectedBuyCoin.price > 0
+      ? formatRawPrice(
+          holdings.find((h) => h.symbol === buySymbol)?.targetSellPrice ??
+            selectedBuyCoin.price * 1.4,
+        )
+      : targetSellInput;
 
   // Live portfolio valuation metrics
   const metrics = useMemo(() => {
-    let coinValueUsdt = 0;
-    let totalCostBasis = 0;
-    let totalRealizedSpot = 0;
-
     const enriched = holdings.map((h) => {
       const livePrice = coinsMap[h.symbol]?.price ?? h.avgBuyPrice;
       const currentValue = h.quantity * livePrice;
@@ -119,12 +121,12 @@ export function PortfolioPage() {
           ? Math.min(100, Math.max(0, ((livePrice - h.avgBuyPrice) / (h.targetSellPrice - h.avgBuyPrice)) * 100))
           : 0;
 
-      coinValueUsdt += currentValue;
-      totalCostBasis += h.totalCostUsdt;
-      totalRealizedSpot += h.realizedPnlUsdt;
-
       return { ...h, livePrice, currentValue, unrealizedPnl, roiPct, targetProgress };
     });
+
+    const coinValueUsdt = enriched.reduce((acc, item) => acc + item.currentValue, 0);
+    const totalCostBasis = enriched.reduce((acc, item) => acc + item.totalCostUsdt, 0);
+    const totalRealizedSpot = enriched.reduce((acc, item) => acc + item.realizedPnlUsdt, 0);
 
     // Include realized TP from fully closed Spot sales logged in activityLogs
     const closedSpotRealized = activityLogs
@@ -175,7 +177,7 @@ export function PortfolioPage() {
 
   // DCA Live Preview
   const dcaPreview = useMemo(() => {
-    const price = Math.max(0, Number.parseFloat(buyPriceInput) || 0);
+    const price = Math.max(0, Number.parseFloat(effectiveBuyPriceInput) || 0);
     const qty =
       buyInputMode === 'USDT'
         ? price > 0
@@ -190,11 +192,12 @@ export function PortfolioPage() {
     const newAvgPrice = newTotalQty > 0 ? newTotalCost / newTotalQty : price;
 
     return { price, qty, cost, existing, newTotalQty, newAvgPrice };
-  }, [buyInputMode, buyUsdtInput, buyQtyInput, buyPriceInput, holdings, buySymbol]);
+  }, [buyInputMode, buyUsdtInput, buyQtyInput, effectiveBuyPriceInput, holdings, buySymbol]);
 
   const handleSelectBuyCoin = (symbol: string) => {
     setBuySymbol(symbol);
     setBuyPriceEdited(false);
+    setTargetSellEdited(false);
     const c = coinsMap[symbol];
     if (c) {
       setBuyPriceInput(formatRawPrice(c.price));
@@ -226,7 +229,7 @@ export function PortfolioPage() {
   };
 
   const handleBuySubmit = () => {
-    const targetSell = Number.parseFloat(targetSellInput) || dcaPreview.price * 1.35;
+    const targetSell = Number.parseFloat(effectiveTargetSellInput) || dcaPreview.price * 1.35;
     const res = buyOrDcaSpot({
       symbol: selectedBuyCoin.symbol,
       baseAsset: selectedBuyCoin.baseAsset,
@@ -743,7 +746,7 @@ export function PortfolioPage() {
                 <input
                   type="number"
                   step="any"
-                  value={buyPriceInput}
+                  value={effectiveBuyPriceInput}
                   onChange={(e) => {
                     setBuyPriceEdited(true);
                     setBuyPriceInput(e.target.value);
@@ -757,8 +760,11 @@ export function PortfolioPage() {
                 <input
                   type="number"
                   step="any"
-                  value={targetSellInput}
-                  onChange={(e) => setTargetSellInput(e.target.value)}
+                  value={effectiveTargetSellInput}
+                  onChange={(e) => {
+                    setTargetSellEdited(true);
+                    setTargetSellInput(e.target.value);
+                  }}
                   className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-white/[0.08] bg-[#0B0E11] px-3 text-xs font-semibold text-[#00C087]"
                 />
               </div>

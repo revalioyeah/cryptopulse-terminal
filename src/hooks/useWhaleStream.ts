@@ -31,8 +31,27 @@ export function useWhaleStream() {
   }, []);
 
   useEffect(() => {
-    void loadSnapshot();
-  }, [loadSnapshot]);
+    let active = true;
+    fetchInitialWhaleFeed()
+      .then((initial) => {
+        if (!active) return;
+        setTransactions((prev) => {
+          const map = new Map<string, WhaleTx>();
+          for (const tx of [...prev, ...initial]) {
+            map.set(tx.id, tx);
+          }
+          return Array.from(map.values())
+            .sort((a, b) => b.timestamp - a.timestamp)
+            .slice(0, 150);
+        });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (paused) return;

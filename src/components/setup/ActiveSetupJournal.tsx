@@ -3,7 +3,9 @@ import {
   BookOpen,
   BrainCircuit,
   CandlestickChart,
+  CheckCircle2,
   Download,
+  Play,
   Send,
   SlidersHorizontal,
   Trash2,
@@ -16,6 +18,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { exportTradingJournalCsv } from '../../utils/csvExport';
 import { formatDateTime, formatPercent, formatPrice, formatUsd } from '../../utils/format';
+import { computeFuturesOutcomePnl } from '../../utils/riskCalc';
 import { formatFuturesSetupTelegram, formatSpotSetupTelegram } from '../../utils/telegramFormatters';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { CoinLogo } from '../ui/CoinLogo';
@@ -35,6 +38,78 @@ function matchesStatusFilter(status: SetupStatus, filter: JournalStatusFilter): 
   if (filter === 'RUNNING') return status === 'Running';
   if (filter === 'WAITING') return status === 'Waiting';
   return status === 'Hit TP' || status === 'Hit SL';
+}
+
+function getFuturesLiveTriggerBadge(
+  item: TradeSetup,
+  livePrice: number | undefined,
+): { label: string; className: string } | null {
+  if (!livePrice || livePrice <= 0) return null;
+  const isLong = item.direction === 'LONG';
+  const entry1 = item.entries[0]?.price ?? item.avgEntry;
+  const tp1 = item.takeProfits[0]?.price ?? 0;
+  const tp2 = item.takeProfits[1]?.price ?? 0;
+  const tp3 = item.takeProfits[2]?.price ?? 0;
+
+  if (item.status === 'Waiting') {
+    const slHit = isLong ? livePrice <= item.stopLoss : livePrice >= item.stopLoss;
+    if (slHit) {
+      return {
+        label: '⚠️ Tembus SL (Batal Entry)',
+        className: 'bg-[#F6465D]/15 text-[#F6465D]',
+      };
+    }
+    const inEntryZone = isLong ? livePrice <= entry1 * 1.003 : livePrice >= entry1 * 0.997;
+    if (inEntryZone) {
+      return {
+        label: '🎯 Masuk Zona Entry',
+        className: 'bg-[#38BDF8]/15 text-[#38BDF8]',
+      };
+    }
+    return null;
+  }
+
+  if (item.status === 'Running') {
+    const slHit = isLong ? livePrice <= item.stopLoss : livePrice >= item.stopLoss;
+    if (slHit) {
+      return { label: '🚨 Sentuh SL', className: 'bg-[#F6465D]/20 text-[#F6465D]' };
+    }
+    if (tp3 > 0 && (isLong ? livePrice >= tp3 : livePrice <= tp3)) {
+      return { label: '🔔 Sentuh TP3', className: 'bg-[#00C087]/20 text-[#00C087]' };
+    }
+    if (tp2 > 0 && (isLong ? livePrice >= tp2 : livePrice <= tp2)) {
+      return { label: '🔔 Sentuh TP2', className: 'bg-[#00C087]/20 text-[#00C087]' };
+    }
+    if (tp1 > 0 && (isLong ? livePrice >= tp1 : livePrice <= tp1)) {
+      return { label: '🔔 Sentuh TP1', className: 'bg-[#00C087]/15 text-[#00C087]' };
+    }
+  }
+  return null;
+}
+
+function getSpotLiveTriggerBadge(
+  item: SpotSetup,
+  livePrice: number | undefined,
+): { label: string; className: string } | null {
+  if (!livePrice || livePrice <= 0) return null;
+  if (item.status !== 'Waiting' && item.status !== 'Running') return null;
+
+  if (item.tp2 > 0 && livePrice >= item.tp2) {
+    return { label: '🔔 Sentuh TP2 (BEP)', className: 'bg-[#00C087]/20 text-[#00C087]' };
+  }
+  if (item.tp1 > 0 && livePrice >= item.tp1) {
+    return { label: '🔔 Sentuh TP1', className: 'bg-[#00C087]/15 text-[#00C087]' };
+  }
+  const hitLayer = [...item.layers]
+    .reverse()
+    .find((l) => l.price > 0 && livePrice <= l.price * 1.005);
+  if (hitLayer) {
+    return {
+      label: `🎯 Zona Beli L${hitLayer.layer}`,
+      className: 'bg-[#38BDF8]/15 text-[#38BDF8]',
+    };
+  }
+  return null;
 }
 
 export function ActiveSetupJournal() {
@@ -58,6 +133,8 @@ export function ActiveSetupJournal() {
 
   const [journalTab, setJournalTab] = useState<'FUTURES' | 'SPOT'>('FUTURES');
   const [statusFilter, setStatusFilter] = useState<JournalStatusFilter>('ALL');
+  const [customPnlId, setCustomPnlId] = useState<string | null>(null);
+  const [customPnlInput, setCustomPnlInput] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<{
     type: 'FUTURES' | 'SPOT';
     id: string;
@@ -161,20 +238,42 @@ export function ActiveSetupJournal() {
       (s) => !s.btcBetaAligned && (s.realizedPnlUsdt ?? 0) < 0,
     ).length;
 
-    // Detect correlated same-direction clustering (>=3 trades opened within 30 minutes in same direction)
-    let correlatedClusters = 0;
-    for (const dir of ['LONG', 'SHORT'] as const) {
-      const dirTimes = closed
-        .filter((s) => s.direction === dir)
-        .map((s) => s.createdAt)
-        .sort((a, b) => a - b);
-      for (let i = 0; i <= dirTimes.length - 3; i++) {
-        if (dirTimes[i + 2] - dirTimes[i] <= 30 * 60 * 1000) {
-          correlatedClusters += 1;
-          break;
+    // Detect correlated same-direction clustering (>=3 active setups now OR >=3 opened within 30m historically)
+    const activeLongCount = futuresSetups.filter(
+      (s) => (s.status === 'Waiting' || s.status === 'Running') && s.direction === 'LONG',
+    ).length;
+    const activeShortCount = futuresSetups.filter(
+      (s) => (s.status === 'Waiting' || s.status === 'Running') && s.direction === 'SHORT',
+    ).length;
+    let correlatedClusters = activeLongCount >= 3 || activeShortCount >= 3 ? 1 : 0;
+    if (correlatedClusters === 0) {
+      for (const dir of ['LONG', 'SHORT'] as const) {
+        const dirTimes = futuresSetups
+          .filter((s) => s.direction === dir)
+          .map((s) => s.createdAt)
+          .sort((a, b) => a - b);
+        for (let i = 0; i <= dirTimes.length - 3; i++) {
+          if (dirTimes[i + 2] - dirTimes[i] <= 30 * 60 * 1000) {
+            correlatedClusters += 1;
+            break;
+          }
         }
       }
     }
+
+    // Best Timeframe & Source breakdown
+    const tfPerfMap = new Map<string, { trades: number; wins: number; pnl: number }>();
+    for (const s of closed) {
+      const tfKey = s.timeframe.toUpperCase();
+      const cur = tfPerfMap.get(tfKey) ?? { trades: 0, wins: 0, pnl: 0 };
+      cur.trades += 1;
+      if ((s.realizedPnlUsdt ?? 0) > 0) cur.wins += 1;
+      cur.pnl += s.realizedPnlUsdt ?? 0;
+      tfPerfMap.set(tfKey, cur);
+    }
+    const bestTfEntry = Array.from(tfPerfMap.entries())
+      .filter(([, v]) => v.trades >= 2)
+      .sort((a, b) => b[1].pnl - a[1].pnl)[0];
 
     const leaks: string[] = [];
     if (closed.length >= 2) {
@@ -198,6 +297,10 @@ export function ActiveSetupJournal() {
           `${counterTrendLosses}x rugi pada setup melawan tren BTC — wajib searah tren HTF BTC.`,
         );
       }
+    } else if (correlatedClusters > 0) {
+      leaks.push(
+        `Sedang aktif ≥3 posisi searah bersamaan — kurangi eksposur atau jaga maksimal 2 posisi searah agar aman dari korelasi BTC.`,
+      );
     }
 
     let recommendation =
@@ -233,6 +336,9 @@ export function ActiveSetupJournal() {
       shortWr,
       longPnl,
       shortPnl,
+      bestTfSummary: bestTfEntry
+        ? `${bestTfEntry[0]} (${Math.round((bestTfEntry[1].wins / bestTfEntry[1].trades) * 100)}% WR · ${formatUsd(bestTfEntry[1].pnl, true)})`
+        : null,
       leaks,
       recommendation,
     };
@@ -252,8 +358,8 @@ export function ActiveSetupJournal() {
         customPnlUsdt !== undefined
           ? customPnlUsdt
           : nextStatus === 'Hit TP'
-            ? Number((setup.riskAmountUsdt * setup.rrTp2).toFixed(2))
-            : -setup.riskAmountUsdt;
+            ? computeFuturesOutcomePnl(setup, 'BLENDED_TP')
+            : computeFuturesOutcomePnl(setup, 'SL');
 
       addActivityLog({
         category: 'FUTURES',
@@ -273,6 +379,8 @@ export function ActiveSetupJournal() {
         pnl >= 0 ? 'success' : 'warning',
       );
     }
+    setCustomPnlId(null);
+    setCustomPnlInput('');
   };
 
   const handleSendTelegram = async (item: TradeSetup | SpotSetup, type: 'FUTURES' | 'SPOT') => {
@@ -366,6 +474,11 @@ export function ActiveSetupJournal() {
               <h3 className="text-sm font-semibold text-[#EAECEF]">AI Strategy Optimizer</h3>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs">
+              {stats.bestTfSummary && (
+                <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-2 py-0.5 text-[11px] text-[#38BDF8]">
+                  Top TF: {stats.bestTfSummary}
+                </span>
+              )}
               <span className="font-mono tabular-nums text-[#00C087]">
                 LONG: {stats.longWr.toFixed(0)}% ({formatUsd(stats.longPnl, true)})
               </span>
@@ -534,6 +647,14 @@ export function ActiveSetupJournal() {
                   livePrice && item.avgEntry > 0
                     ? ((livePrice - item.avgEntry) / item.avgEntry) * 100
                     : null;
+                const liveTrigger = getFuturesLiveTriggerBadge(item, livePrice);
+                const tp1NetPnl = computeFuturesOutcomePnl(item, 'TP1');
+                const tp2NetPnl = computeFuturesOutcomePnl(item, 'TP2');
+                const tp3NetPnl = computeFuturesOutcomePnl(item, 'TP3');
+                const blendedNetPnl = computeFuturesOutcomePnl(item, 'BLENDED_TP');
+                const tp1BeNetPnl = computeFuturesOutcomePnl(item, 'TP1_BE');
+                const slNetPnl = computeFuturesOutcomePnl(item, 'SL');
+                const baseRisk = Math.max(item.riskAmountUsdt, 1e-8);
 
                 return (
                   <div
@@ -593,6 +714,13 @@ export function ActiveSetupJournal() {
                             Jarak Entry {formatPercent(distToEntryPct, 1)}
                           </span>
                         )}
+                        {liveTrigger && (
+                          <span
+                            className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${liveTrigger.className}`}
+                          >
+                            {liveTrigger.label}
+                          </span>
+                        )}
                         <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
                           {formatDateTime(item.createdAt)}
                         </span>
@@ -621,87 +749,156 @@ export function ActiveSetupJournal() {
                         )}
                       </div>
 
-                      {/* Quick Exact-Outcome Buttons when Running */}
-                      {item.status === 'Running' && (
+                      {/* Quick Waiting -> Running Button */}
+                      {item.status === 'Waiting' && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          <span className="text-[10px] text-[#848E9C]">Tutup cepat:</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              closeFuturesWithOutcome(
-                                item,
-                                'Hit TP',
-                                Number((item.riskAmountUsdt * item.rrTp1).toFixed(2)),
-                                'Hit TP1',
-                              )
-                            }
-                            className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
-                          >
-                            TP1 (+{item.rrTp1.toFixed(1)}R)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              closeFuturesWithOutcome(
-                                item,
-                                'Hit TP',
-                                Number((item.riskAmountUsdt * item.rrTp2).toFixed(2)),
-                                'Hit TP2',
-                              )
-                            }
-                            className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
-                          >
-                            TP2 (+{item.rrTp2.toFixed(1)}R)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              closeFuturesWithOutcome(
-                                item,
-                                'Hit TP',
-                                Number((item.riskAmountUsdt * item.rrTp3).toFixed(2)),
-                                'Hit TP3',
-                              )
-                            }
-                            className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
-                          >
-                            TP3 (+{item.rrTp3.toFixed(1)}R)
-                          </button>
                           <button
                             type="button"
                             onClick={() => {
-                              const tp1AllocRatio = (item.takeProfits[0]?.allocationPercent ?? 40) / 100;
-                              const partialPnl = Number(
-                                (item.riskAmountUsdt * item.rrTp1 * tp1AllocRatio).toFixed(2),
-                              );
-                              closeFuturesWithOutcome(
-                                item,
-                                'Hit TP',
-                                partialPnl,
-                                `TP1 ${Math.round(tp1AllocRatio * 100)}%+BE`,
+                              updateFuturesSetupStatus(item.id, 'Running');
+                              pushToast(
+                                `${item.baseAsset} Masuk Posisi (Running)`,
+                                `Limit Entry @ ${formatPrice(item.avgEntry)} diaktifkan.`,
+                                'info',
                               );
                             }}
-                            title="Ambil profit sebagian di TP1 lalu sisa posisi kena Stop Loss Breakeven"
-                            className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/12 px-2 text-[10px] font-semibold text-[#38BDF8] hover:bg-[#38BDF8] hover:text-[#0B0E11]"
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[#00C087]/50 bg-[#00C087]/12 px-2.5 text-[10px] font-bold text-[#00C087] transition hover:bg-[#00C087] hover:text-[#0B0E11]"
                           >
-                            TP1+BE (+{(item.rrTp1 * ((item.takeProfits[0]?.allocationPercent ?? 40) / 100)).toFixed(2)}R)
+                            <Play className="h-3 w-3" />
+                            Entry Terisi → Running
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => closeFuturesWithOutcome(item, 'Hit TP', 0, 'Breakeven')}
-                            className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#2B3139] bg-[#161A1E] px-2 text-[10px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]"
-                          >
-                            BE (0R)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              closeFuturesWithOutcome(item, 'Hit SL', -item.riskAmountUsdt, 'Hit SL')
-                            }
-                            className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#F6465D]/40 bg-[#F6465D]/10 px-2 text-[10px] font-semibold text-[#F6465D] hover:bg-[#F6465D] hover:text-white"
-                          >
-                            SL (-1R)
-                          </button>
+                        </div>
+                      )}
+
+                      {/* Quick Exact-Outcome Buttons when Running */}
+                      {item.status === 'Running' && (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] text-[#848E9C]">Tutup cepat:</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                closeFuturesWithOutcome(item, 'Hit TP', tp1NetPnl, 'Hit TP1')
+                              }
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
+                            >
+                              TP1 (+{(tp1NetPnl / baseRisk).toFixed(1)}R)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                closeFuturesWithOutcome(item, 'Hit TP', tp2NetPnl, 'Hit TP2')
+                              }
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
+                            >
+                              TP2 (+{(tp2NetPnl / baseRisk).toFixed(1)}R)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                closeFuturesWithOutcome(item, 'Hit TP', tp3NetPnl, 'Hit TP3')
+                              }
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
+                            >
+                              TP3 (+{(tp3NetPnl / baseRisk).toFixed(1)}R)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                closeFuturesWithOutcome(
+                                  item,
+                                  'Hit TP',
+                                  blendedNetPnl,
+                                  'Split TP Blended',
+                                )
+                              }
+                              title="Tutup sesuai bobot split TP1/TP2/TP3"
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/60 bg-[#00C087]/18 px-2 text-[10px] font-bold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
+                            >
+                              Split TP (+{(blendedNetPnl / baseRisk).toFixed(1)}R)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                closeFuturesWithOutcome(
+                                  item,
+                                  'Hit TP',
+                                  tp1BeNetPnl,
+                                  `TP1 ${item.takeProfits[0]?.allocationPercent ?? 40}%+BE`,
+                                )
+                              }
+                              title="Ambil profit sebagian di TP1 lalu sisa posisi kena Stop Loss Breakeven"
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/12 px-2 text-[10px] font-semibold text-[#38BDF8] hover:bg-[#38BDF8] hover:text-[#0B0E11]"
+                            >
+                              TP1+BE ({tp1BeNetPnl >= 0 ? '+' : ''}
+                              {(tp1BeNetPnl / baseRisk).toFixed(2)}R)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => closeFuturesWithOutcome(item, 'Hit TP', 0, 'Breakeven')}
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#2B3139] bg-[#161A1E] px-2 text-[10px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]"
+                            >
+                              BE (0R)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                closeFuturesWithOutcome(item, 'Hit SL', slNetPnl, 'Hit SL')
+                              }
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#F6465D]/40 bg-[#F6465D]/10 px-2 text-[10px] font-semibold text-[#F6465D] hover:bg-[#F6465D] hover:text-white"
+                            >
+                              SL ({formatUsd(slNetPnl)})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (customPnlId === item.id) {
+                                  setCustomPnlId(null);
+                                } else {
+                                  setCustomPnlId(item.id);
+                                  setCustomPnlInput(
+                                    livePnlUsdt !== null ? livePnlUsdt.toFixed(2) : '0',
+                                  );
+                                }
+                              }}
+                              className="min-h-[30px] rounded-md border border-[#F0B90B]/40 bg-[#F0B90B]/10 px-2 text-[10px] font-semibold text-[#F0B90B] hover:bg-[#F0B90B] hover:text-[#0B0E11]"
+                            >
+                              PnL Custom
+                            </button>
+                          </div>
+
+                          {customPnlId === item.id && (
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#F0B90B]/30 bg-[#161A1E] p-2">
+                              <span className="text-[10px] text-[#848E9C]">PnL Bersih (USDT):</span>
+                              <input
+                                type="number"
+                                step="any"
+                                value={customPnlInput}
+                                onChange={(e) => setCustomPnlInput(e.target.value)}
+                                className="font-mono tabular-nums min-h-[32px] w-28 rounded-md border border-[#2B3139] bg-[#0B0E11] px-2 text-xs font-bold text-[#EAECEF]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = Number.parseFloat(customPnlInput);
+                                  if (!Number.isFinite(val)) {
+                                    pushToast('Nominal PnL Tidak Valid', 'Masukkan angka USDT.', 'error');
+                                    return;
+                                  }
+                                  closeFuturesWithOutcome(
+                                    item,
+                                    val >= 0 ? 'Hit TP' : 'Hit SL',
+                                    Number(val.toFixed(2)),
+                                    'Manual Close',
+                                  );
+                                }}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md bg-[#F0B90B] px-2.5 text-[11px] font-bold text-[#0B0E11]"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Simpan Hasil
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -740,7 +937,10 @@ export function ActiveSetupJournal() {
                           openSetupForCoin(item.symbol, 'FUTURES', {
                             direction: item.direction,
                             timeframe: item.timeframe,
-                            entryPrice: item.avgEntry,
+                            entryMode: item.entryMode,
+                            entryPrice: item.entries[0]?.price ?? item.avgEntry,
+                            entry2: item.entries[1]?.price,
+                            entry3: item.entries[2]?.price,
                             stopLoss: item.stopLoss,
                             tp1: item.takeProfits[0]?.price,
                             tp2: item.takeProfits[1]?.price,
@@ -809,6 +1009,7 @@ export function ActiveSetupJournal() {
                 livePrice && item.projectedAvgEntry > 0
                   ? ((livePrice - item.projectedAvgEntry) / item.projectedAvgEntry) * 100
                   : null;
+              const spotTrigger = getSpotLiveTriggerBadge(item, livePrice);
               return (
                 <div
                   key={item.id}
@@ -845,6 +1046,13 @@ export function ActiveSetupJournal() {
                           }`}
                         >
                           Live {formatPrice(livePrice)} ({formatPercent(liveRoiPct, 1)} vs Avg)
+                        </span>
+                      )}
+                      {spotTrigger && (
+                        <span
+                          className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${spotTrigger.className}`}
+                        >
+                          {spotTrigger.label}
                         </span>
                       )}
                       <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
@@ -926,9 +1134,32 @@ export function ActiveSetupJournal() {
                       type="button"
                       onClick={() => openAnalysis(item.symbol)}
                       aria-label="Buka Chart"
+                      title="Buka Chart Analisa"
                       className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#2B3139] bg-[#161A1E] text-[#EAECEF] hover:border-[#F0B90B]/60 hover:text-[#F0B90B]"
                     >
                       <CandlestickChart className="h-4 w-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSetupForCoin(item.symbol, 'SPOT', {
+                          budgetUsdt: item.budgetUsdt,
+                          layerPrices:
+                            item.layers.length >= 3
+                              ? [item.layers[0].price, item.layers[1].price, item.layers[2].price]
+                              : undefined,
+                          tp1: item.tp1,
+                          tp2: item.tp2,
+                          tp3: item.tp3,
+                          notes: item.notes,
+                        })
+                      }
+                      aria-label="Muat ke Kalkulator Spot"
+                      title="Muat ke Kalkulator Spot"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#2B3139] bg-[#161A1E] text-[#EAECEF] hover:border-[#00C087]/60 hover:text-[#00C087]"
+                    >
+                      <SlidersHorizontal className="h-4 w-4" />
                     </button>
 
                     <button

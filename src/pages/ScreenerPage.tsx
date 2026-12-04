@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -67,6 +67,13 @@ export function ScreenerPage() {
   const [sortKey, setSortKey] = useState<SortKey>('quoteVolume24h');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
+  const filterKey = `${sectorFilter}|${preset}|${search}|${marketFilter}`;
+  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
+
+  if (filterKey !== prevFilterKey) {
+    setPrevFilterKey(filterKey);
+    setPage(1);
+  }
 
   const marketCounts = useMemo(() => {
     let futures = 0;
@@ -87,10 +94,6 @@ export function ScreenerPage() {
     }
     setPage(1);
   };
-
-  useEffect(() => {
-    setPage(1);
-  }, [sectorFilter, preset, search, marketFilter]);
 
   const filteredCoins = useMemo<Coin[]>(() => {
     const q = search.trim().toLowerCase();

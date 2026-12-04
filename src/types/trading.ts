@@ -94,6 +94,7 @@ export interface SpotSetup {
   source: 'Manual' | 'AutoBot';
   createdAt: number;
   updatedAt: number;
+  closedAt?: number;
 }
 
 export type BacktestStrategyId =
@@ -198,6 +199,7 @@ export interface SetupDraftPayload {
   tp3?: number;
   poiLabel?: string;
   budgetUsdt?: number;
+  layerPrices?: [number, number, number];
   notes?: string;
 }
 

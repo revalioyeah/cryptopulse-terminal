@@ -288,3 +288,87 @@ export function evaluateBtcBetaAlignment(
       : `Peringatan: Setup ${direction} melawan trend HTF BTC (${effectiveTrend}). Turunkan Risk % ke 0.5% atau perketat konfirmasi.`,
   };
 }
+
+export type FuturesOutcomePreset = 'TP1' | 'TP2' | 'TP3' | 'BLENDED_TP' | 'TP1_BE' | 'BE' | 'SL';
+
+/**
+ * Menghitung Realized PnL bersih (setelah fee round-trip 0.1%) secara konsisten
+ * antara Kalkulator FuturesSetupForm dan Jurnal Setup Aktif.
+ */
+export function computeFuturesOutcomePnl(
+  setup: {
+    direction: TradeDirection;
+    avgEntry: number;
+    stopLoss: number;
+    positionQty: number;
+    positionSizeUsdt: number;
+    riskAmountUsdt: number;
+    rrTp1: number;
+    rrTp2: number;
+    rrTp3: number;
+    takeProfits: TakeProfitTarget[];
+  },
+  outcome: FuturesOutcomePreset,
+  feeRateRoundTrip = 0.001,
+): number {
+  if (outcome === 'BE') return 0;
+
+  const estFee =
+    setup.positionSizeUsdt > 0
+      ? setup.positionSizeUsdt * feeRateRoundTrip
+      : setup.riskAmountUsdt * 0.05;
+
+  if (outcome === 'SL') {
+    return Number((-(setup.riskAmountUsdt + estFee)).toFixed(2));
+  }
+
+  const calcNetAtPrice = (tpPrice: number | undefined, fallbackRr: number): number => {
+    if (tpPrice && tpPrice > 0 && setup.avgEntry > 0 && setup.positionQty > 0) {
+      const gross =
+        setup.direction === 'LONG'
+          ? (tpPrice - setup.avgEntry) * setup.positionQty
+          : (setup.avgEntry - tpPrice) * setup.positionQty;
+      return Number((gross - estFee).toFixed(2));
+    }
+    return Number((setup.riskAmountUsdt * fallbackRr).toFixed(2));
+  };
+
+  if (outcome === 'TP1') {
+    return calcNetAtPrice(setup.takeProfits[0]?.price, setup.rrTp1);
+  }
+  if (outcome === 'TP2') {
+    return calcNetAtPrice(setup.takeProfits[1]?.price, setup.rrTp2);
+  }
+  if (outcome === 'TP3') {
+    return calcNetAtPrice(setup.takeProfits[2]?.price, setup.rrTp3);
+  }
+
+  if (outcome === 'TP1_BE') {
+    const alloc1 = (setup.takeProfits[0]?.allocationPercent ?? 40) / 100;
+    const tp1Price = setup.takeProfits[0]?.price;
+    if (tp1Price && tp1Price > 0 && setup.avgEntry > 0 && setup.positionQty > 0) {
+      const grossPartial =
+        setup.direction === 'LONG'
+          ? (tp1Price - setup.avgEntry) * setup.positionQty * alloc1
+          : (setup.avgEntry - tp1Price) * setup.positionQty * alloc1;
+      // Half entry fee on partial close + full entry fee overall -> ~estFee total
+      return Number((grossPartial - estFee).toFixed(2));
+    }
+    return Number((setup.riskAmountUsdt * setup.rrTp1 * alloc1).toFixed(2));
+  }
+
+  // BLENDED_TP: weighted net PnL across TP1 / TP2 / TP3 allocations
+  const allocSum = setup.takeProfits.reduce((acc, tp) => acc + tp.allocationPercent, 0);
+  if (allocSum <= 0) {
+    return calcNetAtPrice(setup.takeProfits[1]?.price, setup.rrTp2);
+  }
+  const p1 = calcNetAtPrice(setup.takeProfits[0]?.price, setup.rrTp1);
+  const p2 = calcNetAtPrice(setup.takeProfits[1]?.price, setup.rrTp2);
+  const p3 = calcNetAtPrice(setup.takeProfits[2]?.price, setup.rrTp3);
+  const blended =
+    (p1 * (setup.takeProfits[0]?.allocationPercent ?? 0) +
+      p2 * (setup.takeProfits[1]?.allocationPercent ?? 0) +
+      p3 * (setup.takeProfits[2]?.allocationPercent ?? 0)) /
+    allocSum;
+  return Number(blended.toFixed(2));
+}

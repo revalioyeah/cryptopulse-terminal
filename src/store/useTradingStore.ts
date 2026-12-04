@@ -10,6 +10,7 @@ import type {
   TradeSetup,
 } from '../types';
 import { mergeCooldownMaps, mergeScannerLogs } from '../utils/telegramDedupe';
+import { computeFuturesOutcomePnl } from '../utils/riskCalc';
 
 export interface TradingPersistedData {
   watchlist: string[];
@@ -126,16 +127,17 @@ export const useTradingStore = create<TradingState>()(
               realizedPnlUsdt !== undefined
                 ? realizedPnlUsdt
                 : status === 'Hit TP'
-                  ? Number((item.riskAmountUsdt * item.rrTp2).toFixed(2))
+                  ? computeFuturesOutcomePnl(item, 'BLENDED_TP')
                   : status === 'Hit SL'
-                    ? -item.riskAmountUsdt
+                    ? computeFuturesOutcomePnl(item, 'SL')
                     : undefined;
+            const now = Date.now();
             return {
               ...item,
               status,
               realizedPnlUsdt: isClosed ? computedPnl : undefined,
-              updatedAt: Date.now(),
-              closedAt: isClosed ? Date.now() : undefined,
+              updatedAt: now,
+              closedAt: isClosed ? now : undefined,
             };
           }),
         })),
@@ -152,9 +154,17 @@ export const useTradingStore = create<TradingState>()(
 
       updateSpotSetupStatus: (id, status) =>
         set((state) => ({
-          spotSetups: state.spotSetups.map((item) =>
-            item.id === id ? { ...item, status, updatedAt: Date.now() } : item,
-          ),
+          spotSetups: state.spotSetups.map((item) => {
+            if (item.id !== id) return item;
+            const isClosed = status === 'Hit TP' || status === 'Hit SL';
+            const now = Date.now();
+            return {
+              ...item,
+              status,
+              updatedAt: now,
+              closedAt: isClosed ? now : undefined,
+            };
+          }),
         })),
 
       deleteSpotSetup: (id) =>

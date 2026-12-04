@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { SpotHolding } from '../../types';
 import { formatPrice, formatQty, formatRawPrice, formatUsd } from '../../utils/format';
 import { Modal } from '../ui/Modal';
@@ -18,19 +18,34 @@ export function PartialSellModal({
   onClose,
   onConfirmSell,
 }: PartialSellModalProps) {
-  const [sellPercent, setSellPercent] = useState<number>(25);
-  const [sellPrice, setSellPrice] = useState<number>(livePrice);
-  const [note, setNote] = useState('');
-
-  useEffect(() => {
-    if (holding) {
-      setSellPercent(25);
-      setSellPrice(Number(formatRawPrice(livePrice > 0 ? livePrice : holding.avgBuyPrice)));
-      setNote('');
-    }
-  }, [holding, livePrice]);
-
   if (!holding) return null;
+  return (
+    <PartialSellModalDialog
+      key={holding.id}
+      holding={holding}
+      livePrice={livePrice}
+      onClose={onClose}
+      onConfirmSell={onConfirmSell}
+    />
+  );
+}
+
+function PartialSellModalDialog({
+  holding,
+  livePrice,
+  onClose,
+  onConfirmSell,
+}: {
+  holding: SpotHolding;
+  livePrice: number;
+  onClose: () => void;
+  onConfirmSell: (sellPercent: number, sellPrice: number, note: string) => void;
+}) {
+  const [sellPercent, setSellPercent] = useState<number>(25);
+  const [sellPrice, setSellPrice] = useState<number>(() =>
+    Number(formatRawPrice(livePrice > 0 ? livePrice : holding.avgBuyPrice)),
+  );
+  const [note, setNote] = useState('');
 
   const qtyToSell = (holding.quantity * sellPercent) / 100;
   const proceedsUsdt = qtyToSell * sellPrice;

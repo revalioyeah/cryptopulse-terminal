@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Bell, BellRing, Plus, RotateCcw, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
 import type { AlertCondition } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
@@ -11,6 +11,11 @@ import { CoinLogo } from '../ui/CoinLogo';
 export function PriceAlertsModal() {
   const open = useAppStore((s) => s.priceAlertsModalOpen);
   const draftSymbol = useAppStore((s) => s.priceAlertDraftSymbol);
+  if (!open) return null;
+  return <PriceAlertsModalDialog key={draftSymbol ?? '__default__'} draftSymbol={draftSymbol} />;
+}
+
+function PriceAlertsModalDialog({ draftSymbol }: { draftSymbol: string | null }) {
   const closeModal = useAppStore((s) => s.closePriceAlertsModal);
   const coins = useAppStore((s) => s.coins);
   const coinsMap = useAppStore((s) => s.coinsMap);
@@ -22,22 +27,18 @@ export function PriceAlertsModal() {
   const resetPriceAlert = useSettingsStore((s) => s.resetPriceAlert);
   const deletePriceAlert = useSettingsStore((s) => s.deletePriceAlert);
 
-  const [symbol, setSymbol] = useState<string>('BTCUSDT');
+  const [symbol, setSymbol] = useState<string>(() =>
+    draftSymbol && coinsMap[draftSymbol] ? draftSymbol : 'BTCUSDT',
+  );
   const [condition, setCondition] = useState<AlertCondition>('ABOVE');
-  const [targetInput, setTargetInput] = useState<string>('');
+  const [targetInput, setTargetInput] = useState<string>(() => {
+    const initialSym = draftSymbol && coinsMap[draftSymbol] ? draftSymbol : 'BTCUSDT';
+    const live = coinsMap[initialSym]?.price ?? 0;
+    return live > 0 ? formatRawPrice(live * 1.03) : '';
+  });
   const [note, setNote] = useState<string>('');
 
   const selectedCoin = coinsMap[symbol] ?? coins[0];
-
-  useEffect(() => {
-    if (!open) return;
-    const targetSym = draftSymbol && coinsMap[draftSymbol] ? draftSymbol : 'BTCUSDT';
-    setSymbol(targetSym);
-    const live = coinsMap[targetSym]?.price ?? 0;
-    setCondition('ABOVE');
-    setTargetInput(live > 0 ? formatRawPrice(live * 1.03) : '');
-    setNote('');
-  }, [open, draftSymbol]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSymbolChange = (nextSym: string) => {
     setSymbol(nextSym);
@@ -79,7 +80,7 @@ export function PriceAlertsModal() {
 
   return (
     <Modal
-      open={open}
+      open
       onClose={closeModal}
       title="Price Alerts Real-Time"
       subtitle="Pantau harga live Binance di semua tab & teruskan otomatis ke Telegram"

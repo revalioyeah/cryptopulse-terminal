@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { SpotHolding } from '../../types';
 import {
@@ -39,26 +39,46 @@ export function EditHoldingModal({
   onSave,
   onDelete,
 }: EditHoldingModalProps) {
-  const [qtyInput, setQtyInput] = useState('');
-  const [avgInput, setAvgInput] = useState('');
-  const [totalCostInput, setTotalCostInput] = useState('');
-  const [targetInput, setTargetInput] = useState('');
+  if (!holding) return null;
+  return (
+    <EditHoldingModalDialog
+      key={holding.id}
+      holding={holding}
+      livePrice={livePrice}
+      onClose={onClose}
+      onSave={onSave}
+      onDelete={onDelete}
+    />
+  );
+}
+
+function EditHoldingModalDialog({
+  holding,
+  livePrice,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  holding: SpotHolding;
+  livePrice: number;
+  onClose: () => void;
+  onSave: (input: {
+    holdingId: string;
+    quantity: number;
+    avgBuyPrice: number;
+    targetSellPrice: number;
+    adjustUsdtDiff: boolean;
+    note: string;
+  }) => void;
+  onDelete: (holding: SpotHolding) => void;
+}) {
+  const [qtyInput, setQtyInput] = useState(() => String(Number(holding.quantity.toPrecision(8))));
+  const [avgInput, setAvgInput] = useState(() => formatRawPrice(holding.avgBuyPrice));
+  const [totalCostInput, setTotalCostInput] = useState(() => holding.totalCostUsdt.toFixed(2));
+  const [targetInput, setTargetInput] = useState(() => formatRawPrice(holding.targetSellPrice));
   const [adjustUsdtDiff, setAdjustUsdtDiff] = useState(false);
   const [note, setNote] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-
-  useEffect(() => {
-    if (!holding) return;
-    setQtyInput(String(Number(holding.quantity.toPrecision(8))));
-    setAvgInput(formatRawPrice(holding.avgBuyPrice));
-    setTotalCostInput(holding.totalCostUsdt.toFixed(2));
-    setTargetInput(formatRawPrice(holding.targetSellPrice));
-    setAdjustUsdtDiff(false);
-    setNote('');
-    setConfirmDeleteOpen(false);
-  }, [holding]);
-
-  if (!holding) return null;
 
   const qty = Number.parseFloat(qtyInput) || 0;
   const avg = Number.parseFloat(avgInput) || 0;

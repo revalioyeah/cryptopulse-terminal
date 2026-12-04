@@ -31,22 +31,25 @@ export function AllocationDonutChart({
   const strokeWidth = 22;
   const circumference = 2 * Math.PI * radius;
 
-  // Build cumulative arc offsets
-  let cumulativePercent = 0;
-  const arcs = visibleItems.map((seg) => {
-    const startPercent = cumulativePercent;
-    cumulativePercent += seg.percent;
-    const isSingleFull = visibleItems.length === 1 || seg.percent >= 99.95;
-    const gap = isSingleFull ? 0 : Math.min(2.5, (seg.percent / 100) * circumference * 0.25);
-    const dashLen = Math.max(1, (seg.percent / 100) * circumference - gap);
-    const dashOffset = -(startPercent / 100) * circumference;
+  // Build cumulative arc offsets purely without mutating outer variables
+  const { arcs } = visibleItems.reduce<{
+    cumulative: number;
+    arcs: Array<AllocationSegment & { dashLen: number; dashOffset: number }>;
+  }>(
+    (acc, seg) => {
+      const startPercent = acc.cumulative;
+      const isSingleFull = visibleItems.length === 1 || seg.percent >= 99.95;
+      const gap = isSingleFull ? 0 : Math.min(2.5, (seg.percent / 100) * circumference * 0.25);
+      const dashLen = Math.max(1, (seg.percent / 100) * circumference - gap);
+      const dashOffset = -(startPercent / 100) * circumference;
 
-    return {
-      ...seg,
-      dashLen,
-      dashOffset,
-    };
-  });
+      return {
+        cumulative: acc.cumulative + seg.percent,
+        arcs: [...acc.arcs, { ...seg, dashLen, dashOffset }],
+      };
+    },
+    { cumulative: 0, arcs: [] },
+  );
 
   return (
     <div className="space-y-4">

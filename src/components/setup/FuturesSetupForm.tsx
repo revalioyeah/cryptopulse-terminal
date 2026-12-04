@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -44,6 +44,7 @@ import {
 } from '../../utils/format';
 import { calculateFuturesRisk, evaluateBtcBetaAlignment } from '../../utils/riskCalc';
 import { formatFuturesSetupTelegram } from '../../utils/telegramFormatters';
+import { ConfirmModal } from '../ui/ConfirmModal';
 
 const CONFLUENCE_ITEMS = [
   'Struktur HTF Searah',
@@ -77,6 +78,9 @@ export function FuturesSetupForm({
   const futuresSetups = useTradingStore((s) => s.futuresSetups);
   const maxDailySlHits = useTradingStore((s) => s.maxDailySlHits);
   const setMaxDailySlHits = useTradingStore((s) => s.setMaxDailySlHits);
+  const defaultFuturesEquity = useTradingStore((s) => s.scannerConfig.defaultFuturesEquity);
+  const defaultRiskPercent = useTradingStore((s) => s.scannerConfig.defaultRiskPercent);
+  const updateScannerConfig = useTradingStore((s) => s.updateScannerConfig);
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
   const pushToast = useAppStore((s) => s.pushToast);
   const openSettingsModal = useAppStore((s) => s.openSettingsModal);
@@ -88,9 +92,17 @@ export function FuturesSetupForm({
   const [entryStyle, setEntryStyle] = useState<EntryExecutionStyle>('POI_LIMIT');
   const [entryMode, setEntryMode] = useState<EntryMode>('LAYERING');
   const [activePoiLabel, setActivePoiLabel] = useState<string>('Menunggu kalkulasi POI...');
-  const [accountEquity, setAccountEquity] = useState<number>(10000);
-  const [riskPercent, setRiskPercent] = useState<number>(1.0);
+  const [accountEquity, setAccountEquity] = useState<number>(() =>
+    defaultFuturesEquity > 0 ? defaultFuturesEquity : 5000,
+  );
+  const [riskPercent, setRiskPercent] = useState<number>(() =>
+    defaultRiskPercent > 0 ? defaultRiskPercent : 1.0,
+  );
   const [leverage, setLeverage] = useState<number>(5);
+  const [confirmSaveGuard, setConfirmSaveGuard] = useState<{
+    title: string;
+    description: string;
+  } | null>(null);
 
   const [entry1, setEntry1] = useState<number>(() => Number((coin.price * 0.988).toPrecision(6)));
   const [entry2, setEntry2] = useState<number>(() => Number((coin.price * 0.982).toPrecision(6)));
@@ -113,9 +125,18 @@ export function FuturesSetupForm({
   const htfKlinesQuery = useBinanceKlinesQuery(coin.symbol, htfTf, 120, coin.price);
   const btcHtfKlinesQuery = useBinanceKlinesQuery('BTCUSDT', htfTf, 120, btcCoin?.price);
 
-  const primaryCandles = primaryKlinesQuery.data?.candles ?? [];
-  const htfCandles = htfKlinesQuery.data?.candles ?? [];
-  const btcHtfCandles = btcHtfKlinesQuery.data?.candles ?? [];
+  const primaryCandles = useMemo(
+    () => primaryKlinesQuery.data?.candles ?? [],
+    [primaryKlinesQuery.data?.candles],
+  );
+  const htfCandles = useMemo(
+    () => htfKlinesQuery.data?.candles ?? [],
+    [htfKlinesQuery.data?.candles],
+  );
+  const btcHtfCandles = useMemo(
+    () => btcHtfKlinesQuery.data?.candles ?? [],
+    [btcHtfKlinesQuery.data?.candles],
+  );
 
   // Active open risk across existing Waiting + Running Futures setups
   const existingActiveRiskUsdt = useMemo(
@@ -136,14 +157,17 @@ export function FuturesSetupForm({
   );
 
   // Daily Drawdown Guardrail: count Hit SL closed today (local calendar day)
-  const todaySlHits = useMemo(() => {
+  const [todayStartMs] = useState(() => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const startMs = startOfToday.getTime();
+    return startOfToday.getTime();
+  });
+
+  const todaySlHits = useMemo(() => {
     return futuresSetups.filter(
-      (s) => s.status === 'Hit SL' && (s.closedAt ?? s.updatedAt) >= startMs,
+      (s) => s.status === 'Hit SL' && (s.closedAt ?? s.updatedAt) >= todayStartMs,
     ).length;
-  }, [futuresSetups]);
+  }, [futuresSetups, todayStartMs]);
 
   const cooldownActive = todaySlHits >= maxDailySlHits;
 
@@ -278,102 +302,117 @@ export function FuturesSetupForm({
     }
   };
 
-  const draftAppliedForSymbolRef = useRef<string | null>(null);
+  const [draftAppliedForSymbol, setDraftAppliedForSymbol] = useState<string | null>(null);
+  const [prevAutoInitKey, setPrevAutoInitKey] = useState<string>('');
+  const [prevConsumedDraft, setPrevConsumedDraft] = useState<typeof pendingSetupDraft>(null);
+  const [prevDraftCandlesReady, setPrevDraftCandlesReady] = useState<boolean>(false);
+  const [prevAppliedBacktest, setPrevAppliedBacktest] = useState<BacktestResult | null>(null);
+
+  const candlesReady = primaryCandles.length > 40;
+  const autoInitKey = `${coin.symbol}|${candlesReady ? '1' : '0'}`;
+  const matchingFuturesDraft =
+    pendingSetupDraft && pendingSetupDraft.mode === 'FUTURES' && pendingSetupDraft.symbol === coin.symbol
+      ? pendingSetupDraft
+      : null;
 
   // Auto-apply clean Limit POI setup when switching coin or when candles first load (respecting pending/applied draft)
-  useEffect(() => {
-    if (pendingSetupDraft && pendingSetupDraft.symbol === coin.symbol && pendingSetupDraft.mode === 'FUTURES') {
-      return;
+  if (autoInitKey !== prevAutoInitKey) {
+    setPrevAutoInitKey(autoInitKey);
+    let isDraftApplied = draftAppliedForSymbol === coin.symbol;
+    if (draftAppliedForSymbol && draftAppliedForSymbol !== coin.symbol) {
+      setDraftAppliedForSymbol(null);
+      isDraftApplied = false;
     }
-    if (draftAppliedForSymbolRef.current === coin.symbol) {
-      return;
-    }
-    if (draftAppliedForSymbolRef.current && draftAppliedForSymbolRef.current !== coin.symbol) {
-      draftAppliedForSymbolRef.current = null;
-    }
-    if (primaryCandles.length > 40) {
+    if (!matchingFuturesDraft && !isDraftApplied && candlesReady) {
       applySmartPoiSetup(readiness.recommendedDirection, 'POI_LIMIT', undefined, true);
       setSource('Manual');
     }
-  }, [coin.symbol, primaryCandles.length > 40]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   // Consume optional draft forwarded from Scanner Pro or Active Journal
-  useEffect(() => {
-    if (!pendingSetupDraft || pendingSetupDraft.mode !== 'FUTURES' || pendingSetupDraft.symbol !== coin.symbol) {
-      return;
-    }
-    const nextDir = pendingSetupDraft.direction ?? direction;
+  const shouldClearPendingDraft = Boolean(
+    matchingFuturesDraft && (matchingFuturesDraft.stopLoss || candlesReady),
+  );
+
+  if (
+    matchingFuturesDraft &&
+    (matchingFuturesDraft !== prevConsumedDraft || candlesReady !== prevDraftCandlesReady)
+  ) {
+    setPrevConsumedDraft(matchingFuturesDraft);
+    setPrevDraftCandlesReady(candlesReady);
+
+    const nextDir = matchingFuturesDraft.direction ?? direction;
     const isLong = nextDir === 'LONG';
     setDirection(nextDir);
-    if (pendingSetupDraft.timeframe) setTimeframe(pendingSetupDraft.timeframe);
+    if (matchingFuturesDraft.timeframe) setTimeframe(matchingFuturesDraft.timeframe);
 
     // If draft came from Audit POI shortcut (only symbol + dir + poi), build full smart Limit POI
-    if (!pendingSetupDraft.stopLoss && primaryCandles.length > 40) {
-      draftAppliedForSymbolRef.current = coin.symbol;
+    if (!matchingFuturesDraft.stopLoss && candlesReady) {
+      setDraftAppliedForSymbol(coin.symbol);
       applySmartPoiSetup(nextDir, 'POI_LIMIT', undefined, true);
+    } else if (matchingFuturesDraft.stopLoss) {
+      setDraftAppliedForSymbol(coin.symbol);
+      const e1 = matchingFuturesDraft.entryPrice ?? coin.price;
+      const mode = matchingFuturesDraft.entryMode ?? (matchingFuturesDraft.entry2 ? 'LAYERING' : 'SINGLE');
+      const e2 = matchingFuturesDraft.entry2 ?? e1;
+      const e3 = matchingFuturesDraft.entry3 ?? e2;
+      const avg = mode === 'LAYERING' ? e1 * 0.4 + e2 * 0.35 + e3 * 0.25 : e1;
+
+      setEntryMode(mode);
+      setEntryStyle(matchingFuturesDraft.poiLabel ? 'POI_LIMIT' : 'MARKET');
+      setActivePoiLabel(
+        matchingFuturesDraft.poiLabel
+          ? `Limit Pullback · ${matchingFuturesDraft.poiLabel}`
+          : 'Draft dari Scanner / Jurnal',
+      );
+      setEntry1(Number(formatRawPrice(e1)));
+      if (matchingFuturesDraft.entry2) setEntry2(Number(formatRawPrice(matchingFuturesDraft.entry2)));
+      if (matchingFuturesDraft.entry3) setEntry3(Number(formatRawPrice(matchingFuturesDraft.entry3)));
+
+      const sl = matchingFuturesDraft.stopLoss;
+      const dist = Math.max(Math.abs(avg - sl), avg * 0.01);
+      setStopLoss(Number(formatRawPrice(sl)));
+
+      // Anchor TP1/TP2/TP3 strictly to avgEntry & slDist so R:R ladder is always monotonic
+      let nextTp2 =
+        matchingFuturesDraft.tp2 ?? (isLong ? avg + dist * 2.6 : avg - dist * 2.6);
+      if (isLong && nextTp2 <= avg + dist * 1.8) nextTp2 = avg + dist * 2.5;
+      if (!isLong && nextTp2 >= avg - dist * 1.8) nextTp2 = avg - dist * 2.5;
+
+      let nextTp1 =
+        matchingFuturesDraft.tp1 ?? (isLong ? avg + dist * 1.6 : avg - dist * 1.6);
+      if (isLong) {
+        const maxTp1 = Math.max(avg + dist * 1.35, nextTp2 - dist * 0.65);
+        if (nextTp1 < avg + dist * 1.35) nextTp1 = avg + dist * 1.5;
+        if (nextTp1 > maxTp1) nextTp1 = avg + Math.abs(nextTp2 - avg) * 0.62;
+      } else {
+        const minTp1 = Math.min(avg - dist * 1.35, nextTp2 + dist * 0.65);
+        if (nextTp1 > avg - dist * 1.35) nextTp1 = avg - dist * 1.5;
+        if (nextTp1 < minTp1) nextTp1 = avg - Math.abs(avg - nextTp2) * 0.62;
+      }
+
+      let nextTp3 =
+        matchingFuturesDraft.tp3 ?? (isLong ? avg + dist * 3.9 : avg - dist * 3.9);
+      if (isLong && nextTp3 < nextTp2 + dist * 1.0) nextTp3 = nextTp2 + dist * 1.2;
+      if (!isLong && nextTp3 > nextTp2 - dist * 1.0) nextTp3 = nextTp2 - dist * 1.2;
+
+      setTp1(Number(formatRawPrice(Math.max(nextTp1, coin.price * 0.1))));
+      setTp2(Number(formatRawPrice(Math.max(nextTp2, coin.price * 0.08))));
+      setTp3(Number(formatRawPrice(Math.max(nextTp3, coin.price * 0.05))));
+
+      if (matchingFuturesDraft.notes) setNotes(matchingFuturesDraft.notes);
+    }
+  }
+
+  useEffect(() => {
+    if (shouldClearPendingDraft) {
       clearPendingSetupDraft();
-      return;
     }
-    if (!pendingSetupDraft.stopLoss) {
-      return;
-    }
-
-    draftAppliedForSymbolRef.current = coin.symbol;
-    const e1 = pendingSetupDraft.entryPrice ?? coin.price;
-    const mode = pendingSetupDraft.entryMode ?? (pendingSetupDraft.entry2 ? 'LAYERING' : 'SINGLE');
-    const e2 = pendingSetupDraft.entry2 ?? e1;
-    const e3 = pendingSetupDraft.entry3 ?? e2;
-    const avg = mode === 'LAYERING' ? e1 * 0.4 + e2 * 0.35 + e3 * 0.25 : e1;
-
-    setEntryMode(mode);
-    setEntryStyle(pendingSetupDraft.poiLabel ? 'POI_LIMIT' : 'MARKET');
-    setActivePoiLabel(
-      pendingSetupDraft.poiLabel
-        ? `Limit Pullback · ${pendingSetupDraft.poiLabel}`
-        : 'Draft dari Scanner / Jurnal',
-    );
-    setEntry1(Number(formatRawPrice(e1)));
-    if (pendingSetupDraft.entry2) setEntry2(Number(formatRawPrice(pendingSetupDraft.entry2)));
-    if (pendingSetupDraft.entry3) setEntry3(Number(formatRawPrice(pendingSetupDraft.entry3)));
-
-    const sl = pendingSetupDraft.stopLoss;
-    const dist = Math.max(Math.abs(avg - sl), avg * 0.01);
-    setStopLoss(Number(formatRawPrice(sl)));
-
-    // Anchor TP1/TP2/TP3 strictly to avgEntry & slDist so R:R ladder is always monotonic
-    let nextTp2 =
-      pendingSetupDraft.tp2 ?? (isLong ? avg + dist * 2.6 : avg - dist * 2.6);
-    if (isLong && nextTp2 <= avg + dist * 1.8) nextTp2 = avg + dist * 2.5;
-    if (!isLong && nextTp2 >= avg - dist * 1.8) nextTp2 = avg - dist * 2.5;
-
-    let nextTp1 =
-      pendingSetupDraft.tp1 ?? (isLong ? avg + dist * 1.6 : avg - dist * 1.6);
-    if (isLong) {
-      const maxTp1 = Math.max(avg + dist * 1.35, nextTp2 - dist * 0.65);
-      if (nextTp1 < avg + dist * 1.35) nextTp1 = avg + dist * 1.5;
-      if (nextTp1 > maxTp1) nextTp1 = avg + Math.abs(nextTp2 - avg) * 0.62;
-    } else {
-      const minTp1 = Math.min(avg - dist * 1.35, nextTp2 + dist * 0.65);
-      if (nextTp1 > avg - dist * 1.35) nextTp1 = avg - dist * 1.5;
-      if (nextTp1 < minTp1) nextTp1 = avg - Math.abs(avg - nextTp2) * 0.62;
-    }
-
-    let nextTp3 =
-      pendingSetupDraft.tp3 ?? (isLong ? avg + dist * 3.9 : avg - dist * 3.9);
-    if (isLong && nextTp3 < nextTp2 + dist * 1.0) nextTp3 = nextTp2 + dist * 1.2;
-    if (!isLong && nextTp3 > nextTp2 - dist * 1.0) nextTp3 = nextTp2 - dist * 1.2;
-
-    setTp1(Number(formatRawPrice(Math.max(nextTp1, coin.price * 0.1))));
-    setTp2(Number(formatRawPrice(Math.max(nextTp2, coin.price * 0.08))));
-    setTp3(Number(formatRawPrice(Math.max(nextTp3, coin.price * 0.05))));
-
-    if (pendingSetupDraft.notes) setNotes(pendingSetupDraft.notes);
-    clearPendingSetupDraft();
-  }, [pendingSetupDraft, coin.symbol, primaryCandles.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shouldClearPendingDraft, clearPendingSetupDraft]);
 
   // Apply 1-Click Backtest suggestion — aligns Limit POI + SL + TP1/TP2/TP3 to backtested R:R & ATR!
-  useEffect(() => {
-    if (!appliedBacktest) return;
+  if (appliedBacktest && appliedBacktest !== prevAppliedBacktest) {
+    setPrevAppliedBacktest(appliedBacktest);
     setTimeframe(appliedBacktest.params.timeframe);
     setSource('Backtest');
     const dir = appliedBacktest.suggestedDirection;
@@ -384,20 +423,7 @@ export function FuturesSetupForm({
     const exitTag =
       appliedBacktest.params.exitMode === 'PARTIAL_BE' ? 'TP1 40%+BE' : 'Fixed R:R';
 
-    const weakEdge =
-      appliedBacktest.grade === 'B' ||
-      appliedBacktest.grade === 'C' ||
-      appliedBacktest.profitFactor < 1.35 ||
-      appliedBacktest.oos.verdict === 'OVERFIT';
-    if (weakEdge) {
-      pushToast(
-        `Waspada Edge Lemah (Grade ${appliedBacktest.grade} · PF ${appliedBacktest.profitFactor})`,
-        'Hasil backtest ini tipis setelah fee. Prioritaskan Grade A/A+, PF ≥ 1.40, OOS ROBUST pada TF 4H.',
-        'warning',
-      );
-    }
-
-    if (entryStyle === 'POI_LIMIT' && primaryCandles.length > 40) {
+    if (entryStyle === 'POI_LIMIT' && candlesReady) {
       const closed = primaryCandles.slice(0, -1);
       const smart = buildSmartFuturesLevels(
         closed,
@@ -444,8 +470,24 @@ export function FuturesSetupForm({
         `Backtest ${appliedBacktest.params.strategy} (${appliedBacktest.params.timeframe.toUpperCase()} · ${exitTag} · R:R 1:${btRR}) · Grade ${appliedBacktest.grade} · WR ${appliedBacktest.winRate}% · PF ${appliedBacktest.profitFactor} · OOS ${appliedBacktest.oos.verdict}`,
       );
     }
+  }
+
+  useEffect(() => {
+    if (!appliedBacktest) return;
+    const weakEdge =
+      appliedBacktest.grade === 'B' ||
+      appliedBacktest.grade === 'C' ||
+      appliedBacktest.profitFactor < 1.35 ||
+      appliedBacktest.oos.verdict === 'OVERFIT';
+    if (weakEdge) {
+      pushToast(
+        `Waspada Edge Lemah (Grade ${appliedBacktest.grade} · PF ${appliedBacktest.profitFactor})`,
+        'Hasil backtest ini tipis setelah fee. Prioritaskan Grade A/A+, PF ≥ 1.40, OOS ROBUST pada TF 4H.',
+        'warning',
+      );
+    }
     onClearApplied();
-  }, [appliedBacktest, onClearApplied, entryStyle, primaryCandles, coin.price, coin.symbol, pushToast]);
+  }, [appliedBacktest, onClearApplied, pushToast]);
 
   const handleDirectionSwitch = (nextDir: TradeDirection) => {
     setDirection(nextDir);
@@ -498,24 +540,18 @@ export function FuturesSetupForm({
     updatedAt: Date.now(),
   });
 
-  const handleSave = async () => {
-    if (!metrics.isValidSl || metrics.isLiquidationBeforeSl) {
-      pushToast('Setup Belum Aman / Valid', metrics.validationMessage, 'error');
-      return;
-    }
-    if (!metrics.isTpAllocValid) {
-      pushToast(
-        'Alokasi Split TP Harus 100%',
-        `Total saat ini ${metrics.tpAllocationSum}%. Gunakan preset 40/35/25 atau sesuaikan slider.`,
-        'warning',
-      );
-      return;
-    }
+  const executeSaveRecord = async () => {
     const record = buildSetupRecord();
     addFuturesSetup(record);
+    if (accountEquity >= 10) {
+      updateScannerConfig({
+        defaultFuturesEquity: accountEquity,
+        defaultRiskPercent: riskPercent,
+      });
+    }
     pushToast(
       `Setup ${record.direction} ${record.baseAsset} Disimpan`,
-      `${activePoiLabel} · Risk ${formatUsd(record.riskAmountUsdt)} · Net R:R TP2 1:${record.rrTp2.toFixed(2)}`,
+      `${activePoiLabel} · Risk ${formatUsd(record.riskAmountUsdt)} · Blended Net R:R 1:${metrics.blendedNetRR.toFixed(2)}`,
       'success',
     );
 
@@ -530,6 +566,46 @@ export function FuturesSetupForm({
         pushToast('Terkirim ke Telegram', `Setup ${record.symbol} diteruskan otomatis.`, 'info');
       }
     }
+  };
+
+  const handleSave = async () => {
+    if (!metrics.isValidSl || metrics.isLiquidationBeforeSl) {
+      pushToast('Setup Belum Aman / Valid', metrics.validationMessage, 'error');
+      return;
+    }
+    if (!metrics.isTpAllocValid) {
+      pushToast(
+        'Alokasi Split TP Harus 100%',
+        `Total saat ini ${metrics.tpAllocationSum}%. Gunakan preset 40/35/25 atau sesuaikan slider.`,
+        'warning',
+      );
+      return;
+    }
+
+    const duplicateActive = futuresSetups.find(
+      (s) =>
+        s.symbol === coin.symbol &&
+        s.direction === direction &&
+        (s.status === 'Waiting' || s.status === 'Running'),
+    );
+
+    if (cooldownActive) {
+      setConfirmSaveGuard({
+        title: 'Cooldown Harian Aktif — Tetap Simpan?',
+        description: `Anda sudah mencapai batas ${todaySlHits}/${maxDailySlHits} Hit SL hari ini. Membuka posisi baru berisiko revenge trading. Tetap simpan setup ${direction} ${coin.baseAsset} ke Jurnal?`,
+      });
+      return;
+    }
+
+    if (duplicateActive) {
+      setConfirmSaveGuard({
+        title: `Setup ${direction} ${coin.baseAsset} Sudah Aktif`,
+        description: `Sudah ada setup ${duplicateActive.direction} ${coin.baseAsset} berstatus ${duplicateActive.status} di Jurnal (${duplicateActive.timeframe.toUpperCase()} · Entry ${formatPrice(duplicateActive.avgEntry)}). Tetap tambahkan setup kedua?`,
+      });
+      return;
+    }
+
+    await executeSaveRecord();
   };
 
   const handleSendTelegramNow = async () => {
@@ -652,9 +728,10 @@ export function FuturesSetupForm({
             type="button"
             onClick={() => {
               setRiskPercent(0.5);
+              updateScannerConfig({ defaultRiskPercent: 0.5 });
               pushToast(
                 'Risk Diturunkan ke 0.5%',
-                'Mode proteksi modal aktif pada kalkulator.',
+                'Mode proteksi modal aktif & tersimpan pada kalkulator.',
                 'warning',
               );
             }}
@@ -1084,7 +1161,11 @@ export function FuturesSetupForm({
                 min={10}
                 step={100}
                 value={accountEquity}
-                onChange={(e) => setAccountEquity(Number(e.target.value) || 0)}
+                onChange={(e) => {
+                  const val = Number(e.target.value) || 0;
+                  setAccountEquity(val);
+                  if (val >= 10) updateScannerConfig({ defaultFuturesEquity: val });
+                }}
                 className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-sm font-semibold text-[#EAECEF]"
               />
             </div>
@@ -1096,7 +1177,11 @@ export function FuturesSetupForm({
                 max={15}
                 step={0.1}
                 value={riskPercent}
-                onChange={(e) => setRiskPercent(Number(e.target.value) || 0.5)}
+                onChange={(e) => {
+                  const val = Number(e.target.value) || 0.5;
+                  setRiskPercent(val);
+                  updateScannerConfig({ defaultRiskPercent: Math.max(0.1, Math.min(15, val)) });
+                }}
                 className="font-mono tabular-nums min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-sm font-semibold text-[#F0B90B]"
               />
             </div>
@@ -1498,6 +1583,22 @@ export function FuturesSetupForm({
             </div>
           </div>
 
+          {entryStyle === 'MARKET' &&
+            readiness.warnings.some((w) => w.toLowerCase().includes('overextended')) && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F6465D]/45 bg-[#F6465D]/10 p-2.5 text-[11px] text-[#EAECEF]">
+                <span className="font-medium text-[#F6465D]">
+                  ⚠️ Harga sedang overextended — jangan kejar Market.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => applySmartPoiSetup(direction, 'POI_LIMIT')}
+                  className="min-h-[32px] rounded-lg bg-[#38BDF8] px-2.5 text-[11px] font-bold text-[#0B0E11] hover:bg-[#38BDF8]/90"
+                >
+                  Ubah ke Limit POI
+                </button>
+              </div>
+            )}
+
           <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               id="btn-save-futures-setup"
@@ -1519,6 +1620,19 @@ export function FuturesSetupForm({
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmSaveGuard)}
+        title={confirmSaveGuard?.title ?? ''}
+        description={confirmSaveGuard?.description ?? ''}
+        confirmLabel="Tetap Simpan"
+        danger={cooldownActive}
+        onConfirm={() => {
+          setConfirmSaveGuard(null);
+          void executeSaveRecord();
+        }}
+        onCancel={() => setConfirmSaveGuard(null)}
+      />
     </div>
   );
 }

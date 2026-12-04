@@ -28,14 +28,16 @@ export function SetupRiskPage() {
   );
 
   const [workspaceTab, setWorkspaceTab] = useState<'PLANNER' | 'JOURNAL'>('PLANNER');
+  const [prevPendingDraft, setPrevPendingDraft] = useState(pendingSetupDraft);
   const [appliedBacktest, setAppliedBacktest] = useState<BacktestResult | null>(null);
 
   // If user opens a coin draft from Screener/Analysis/Journal, ensure Planner tab is active
-  useEffect(() => {
+  if (pendingSetupDraft !== prevPendingDraft) {
+    setPrevPendingDraft(pendingSetupDraft);
     if (pendingSetupDraft) {
       setWorkspaceTab('PLANNER');
     }
-  }, [pendingSetupDraft]);
+  }
 
   const futuresCoins = useMemo(() => coins.filter((c) => c.hasFutures), [coins]);
   const selectableCoins = setupMode === 'FUTURES' && futuresCoins.length > 0 ? futuresCoins : coins;
