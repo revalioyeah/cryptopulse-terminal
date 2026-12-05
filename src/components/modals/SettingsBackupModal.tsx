@@ -53,6 +53,7 @@ import { ConfirmModal } from '../ui/ConfirmModal';
 import { Modal } from '../ui/Modal';
 
 type FormatterTab = 'FUTURES' | 'SPOT' | 'SCANNER' | 'ALERT';
+type SyncSubTab = 'CLOUD' | 'INSTANT' | 'PWA';
 
 export function SettingsBackupModal() {
   const open = useAppStore((s) => s.settingsModalOpen);
@@ -94,6 +95,7 @@ export function SettingsBackupModal() {
   const [generatingSync, setGeneratingSync] = useState(false);
   const [cloudBusy, setCloudBusy] = useState<'PUSH' | 'PULL' | null>(null);
   const [pairCodeInput, setPairCodeInput] = useState('');
+  const [syncSubTab, setSyncSubTab] = useState<SyncSubTab>('CLOUD');
 
   const [pendingRestore, setPendingRestore] = useState<{
     payload: CryptoPulseBackupPayload;
@@ -722,321 +724,373 @@ export function SettingsBackupModal() {
           )}
 
           {activeTab === 'SYNC' && (
-            <div className="space-y-4">
-              {/* 1. Mobile App / PWA Installation Card */}
-              <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Smartphone className="h-4 w-4 text-[#F0B90B]" />
-                    <h3 className="text-xs font-bold text-[#EAECEF]">
-                      Aplikasi Mobile (PWA &amp; Android Ready)
-                    </h3>
-                  </div>
-                  <span
-                    className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                      isInstalled
-                        ? 'bg-[#00C087]/15 text-[#00C087]'
-                        : 'bg-[#F0B90B]/15 text-[#F0B90B]'
-                    }`}
-                  >
-                    {isInstalled ? 'TERPASANG (APP MODE)' : 'SIAP INSTALL'}
-                  </span>
-                </div>
-
-                <p className="mt-1.5 text-[11px] leading-relaxed text-[#848E9C]">
-                  {isInstalled
-                    ? 'Anda sedang menjalankan CryptoPulse Terminal dalam mode Aplikasi Standalone layar penuh.'
-                    : isIos
-                      ? 'Di iPhone/iPad (Safari): tekan tombol Share (kotak panah atas) lalu pilih "Add to Home Screen" untuk memasang CryptoPulse sebagai aplikasi mobile.'
-                      : 'Pasang CryptoPulse langsung ke Home Screen HP Android (Chrome: menu ⋮ -> "Install App") untuk tampilan fullscreen native, atau build APK via Capacitor (`npm run build:android`).'}
-                </p>
-
-                {canPromptInstall && (
-                  <button
-                    id="btn-install-pwa"
-                    type="button"
-                    onClick={() => void handleInstallPwa()}
-                    className="mt-2.5 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#00C087] px-3.5 text-xs font-bold text-[#0B0E11] hover:bg-[#00C087]/90"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Install CryptoPulse App Sekarang
-                  </button>
-                )}
+            <div className="space-y-3">
+              {/* Sub-Tab Switcher: Cloud Auto-Sync tampil utama tanpa perlu scroll di mobile */}
+              <div
+                role="tablist"
+                aria-label="Sub-menu Sinkronisasi Mobile"
+                className="grid grid-cols-3 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1"
+              >
+                {(
+                  [
+                    {
+                      id: 'CLOUD',
+                      label: 'Cloud Sync',
+                      active: Boolean(
+                        cloudSyncConfig.githubToken.trim() &&
+                          cloudSyncConfig.gistId.trim() &&
+                          cloudSyncConfig.autoSync,
+                      ),
+                    },
+                    { id: 'INSTANT', label: 'Link / Kode', active: false },
+                    { id: 'PWA', label: 'Install App', active: isInstalled },
+                  ] as const
+                ).map((sub) => {
+                  const selected = syncSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      id={`subtab-sync-${sub.id.toLowerCase()}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setSyncSubTab(sub.id)}
+                      className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold transition ${
+                        selected
+                          ? 'bg-[#1E2329] text-[#EAECEF] ring-1 ring-[#F0B90B]/50'
+                          : 'text-[#848E9C] hover:text-[#EAECEF]'
+                      }`}
+                    >
+                      {sub.active && (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00C087]" />
+                      )}
+                      <span className="truncate">{sub.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* 2. Instant Transfer Link / Sync Code (Zero Account Needed) */}
-              <div className="space-y-2.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Link2 className="h-4 w-4 text-[#F0B90B]" />
-                    <h3 className="text-xs font-bold text-[#EAECEF]">
-                      Sync Instan Web ↔ Mobile (Tanpa Akun)
-                    </h3>
-                  </div>
-                  <span className="text-[10px] text-[#00C087]">1-Klik via Link / Kode</span>
-                </div>
-
-                <p className="text-[11px] text-[#848E9C]">
-                  Salin Link Sync di Web lalu kirim ke HP (WhatsApp/Telegram Saved Messages). Saat link dibuka di HP, seluruh Portofolio, Watchlist, Jurnal Setup, Alerts, dan setting Telegram langsung sinkron.
-                </p>
-
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <button
-                    id="btn-copy-sync-url"
-                    type="button"
-                    disabled={generatingSync}
-                    onClick={() => void handleCopySyncLink('URL')}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#F0B90B] px-3 text-xs font-bold text-[#0B0E11] hover:bg-[#F0B90B]/90 disabled:opacity-60"
-                  >
-                    <Link2 className="h-3.5 w-3.5" />
-                    Salin Link Sync Mobile
-                  </button>
-                  <button
-                    id="btn-copy-sync-code"
-                    type="button"
-                    disabled={generatingSync}
-                    onClick={() => void handleCopySyncLink('CODE')}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#2B3139] bg-[#1E2329] px-3 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-60"
-                  >
-                    <Copy className="h-3.5 w-3.5 text-[#F0B90B]" />
-                    Salin Kode Sync (CP1Z)
-                  </button>
-                </div>
-
-                {generatedSyncOutput && (
-                  <div className="rounded-xl border border-[#00C087]/40 bg-[#161A1E] p-2.5">
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-[#00C087]">
-                        {generatedSyncOutput.label}
-                      </span>
-                      <span className="font-mono text-[10px] text-[#848E9C]">
-                        {generatedSyncOutput.value.length} karakter
-                      </span>
+              {/* 1 (Utama): Real-Time Cloud Auto-Sync (Private GitHub Gist) */}
+              {syncSubTab === 'CLOUD' && (
+                <div className="space-y-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Cloud className="h-4 w-4 text-[#00C087]" />
+                      <h3 className="text-xs font-bold text-[#EAECEF]">
+                        Cloud Auto-Sync (Private Gist)
+                      </h3>
                     </div>
-                    <input
-                      id="generated-sync-output"
-                      type="text"
-                      readOnly
-                      value={generatedSyncOutput.value}
-                      onFocus={(e) => e.currentTarget.select()}
-                      className="font-mono w-full rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 py-1.5 text-[11px] text-[#EAECEF]"
-                    />
-                  </div>
-                )}
-
-                <div className="flex flex-col gap-2 pt-1 sm:flex-row">
-                  <input
-                    id="input-sync-code"
-                    type="text"
-                    value={syncInputText}
-                    onChange={(e) => setSyncInputText(e.target.value)}
-                    placeholder="Tempel Kode Sync (CP1Z:...) atau Link #cp-sync= dari perangkat lain..."
-                    className="font-mono min-h-[40px] min-w-0 flex-1 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF] placeholder-[#5E6673]"
-                  />
-                  <button
-                    id="btn-apply-sync-code"
-                    type="button"
-                    disabled={!syncInputText.trim()}
-                    onClick={() => void handleApplySyncInput()}
-                    className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#00C087]/15 px-3.5 text-xs font-bold text-[#00C087] transition hover:bg-[#00C087] hover:text-[#0B0E11] disabled:opacity-40"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Terapkan Sync
-                  </button>
-                </div>
-              </div>
-
-              {/* 3. Real-Time Cloud Auto-Sync (Private GitHub Gist) */}
-              <div className="space-y-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Cloud className="h-4 w-4 text-[#00C087]" />
-                    <h3 className="text-xs font-bold text-[#EAECEF]">
-                      Cloud Auto-Sync Real-Time (Private GitHub Gist)
-                    </h3>
-                  </div>
-                  <span
-                    className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                      cloudSyncConfig.githubToken.trim() &&
+                    <span
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                        cloudSyncConfig.githubToken.trim() &&
+                        cloudSyncConfig.gistId.trim() &&
+                        cloudSyncConfig.autoSync
+                          ? 'bg-[#00C087]/15 text-[#00C087]'
+                          : 'bg-[#1E2329] text-[#848E9C]'
+                      }`}
+                    >
+                      {cloudSyncConfig.githubToken.trim() &&
                       cloudSyncConfig.gistId.trim() &&
                       cloudSyncConfig.autoSync
-                        ? 'bg-[#00C087]/15 text-[#00C087]'
-                        : 'bg-[#1E2329] text-[#848E9C]'
-                    }`}
-                  >
-                    {cloudSyncConfig.githubToken.trim() &&
-                    cloudSyncConfig.gistId.trim() &&
-                    cloudSyncConfig.autoSync
-                      ? 'AUTO-SYNC AKTIF'
-                      : 'BELUM TERHUBUNG'}
-                  </span>
-                </div>
-
-                <p className="text-[11px] leading-relaxed text-[#848E9C]">
-                  Simpan data di Private Secret Gist milik akun GitHub Anda sendiri (gratis &amp; privat). Perubahan otomatis di-push dalam ~1.2 detik (dengan Smart Merge anti-timpa) dan otomatis ditarik saat perangkat lain dibuka atau tiap 20 detik.
-                </p>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[#848E9C]">
-                      GitHub Token (scope: gist)
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showGithubToken ? 'text' : 'password'}
-                        value={cloudSyncConfig.githubToken}
-                        onChange={(e) => {
-                          const nextToken = e.target.value;
-                          updateCloudSyncConfig({
-                            githubToken: nextToken,
-                            enabled: Boolean(nextToken.trim() && cloudSyncConfig.gistId.trim()),
-                          });
-                        }}
-                        placeholder="ghp_..."
-                        className="font-mono min-h-[40px] w-full rounded-xl border border-[#2B3139] bg-[#161A1E] pl-3 pr-10 text-xs text-[#EAECEF]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowGithubToken((v) => !v)}
-                        aria-label="Toggle GitHub Token"
-                        className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-[#848E9C] hover:text-[#EAECEF]"
-                      >
-                        {showGithubToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[#848E9C]">
-                      Private Gist ID (otomatis terdeteksi dari Token)
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={cloudSyncConfig.gistId}
-                        onChange={(e) => {
-                          const nextId = e.target.value;
-                          updateCloudSyncConfig({
-                            gistId: nextId,
-                            enabled: Boolean(cloudSyncConfig.githubToken.trim() && nextId.trim()),
-                          });
-                        }}
-                        placeholder="Kosongkan / klik Deteksi"
-                        className="font-mono min-h-[40px] min-w-0 flex-1 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF]"
-                      />
-                      <button
-                        id="btn-detect-gist"
-                        type="button"
-                        disabled={cloudBusy !== null || !cloudSyncConfig.githubToken.trim()}
-                        onClick={() => void handleDetectGist()}
-                        title="Cari Gist CryptoPulse milik token ini secara otomatis & tarik datanya"
-                        className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[#F0B90B]/50 bg-[#F0B90B]/15 px-2.5 text-xs font-semibold text-[#F0B90B] transition hover:bg-[#F0B90B] hover:text-[#0B0E11] disabled:opacity-50"
-                      >
-                        <Search className="h-3.5 w-3.5" />
-                        <span>Deteksi</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <label className="flex min-h-[34px] cursor-pointer items-center gap-2 text-xs text-[#EAECEF]">
-                    <input
-                      type="checkbox"
-                      checked={cloudSyncConfig.autoSync}
-                      onChange={(e) => updateCloudSyncConfig({ autoSync: e.target.checked })}
-                      className="h-4 w-4 accent-[#00C087]"
-                    />
-                    <span>Auto-Push &amp; Auto-Pull otomatis</span>
-                  </label>
-                  <label className="flex min-h-[34px] cursor-pointer items-center gap-2 text-xs text-[#EAECEF]">
-                    <input
-                      type="checkbox"
-                      checked={cloudSyncConfig.includeSecrets}
-                      onChange={(e) => updateCloudSyncConfig({ includeSecrets: e.target.checked })}
-                      className="h-4 w-4 accent-[#F0B90B]"
-                    />
-                    <span>Ikut sinkronkan Bot Telegram</span>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    id="btn-cloud-push"
-                    type="button"
-                    disabled={cloudBusy !== null || !cloudSyncConfig.githubToken.trim()}
-                    onClick={() => void handleCloudPush()}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#00C087] px-3 text-xs font-bold text-[#0B0E11] hover:bg-[#00C087]/90 disabled:opacity-50"
-                  >
-                    <CloudUpload className="h-4 w-4" />
-                    <span>{cloudBusy === 'PUSH' ? 'Mengunggah...' : 'Push ke Cloud'}</span>
-                  </button>
-                  <button
-                    id="btn-cloud-pull"
-                    type="button"
-                    disabled={cloudBusy !== null || !cloudSyncConfig.githubToken.trim()}
-                    onClick={() => void handleCloudPull()}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#1E2329] px-3 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-50"
-                  >
-                    <CloudDownload className="h-4 w-4 text-[#F0B90B]" />
-                    <span>{cloudBusy === 'PULL' ? 'Menarik...' : 'Pull dari Cloud'}</span>
-                  </button>
-                </div>
-
-                {cloudSyncConfig.lastSyncedAt && (
-                  <p className="font-mono text-[11px] text-[#00C087]">
-                    ✓ Terakhir sinkron ({cloudSyncConfig.lastSyncDirection ?? 'SYNC'}):{' '}
-                    {formatDateTime(cloudSyncConfig.lastSyncedAt)}
-                  </p>
-                )}
-                {cloudSyncConfig.lastSyncError && (
-                  <p className="text-[11px] text-[#F6465D]">{cloudSyncConfig.lastSyncError}</p>
-                )}
-
-                {/* 1-Tap Pairing between Web & Mobile */}
-                <div className="border-t border-[#2B3139] pt-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#EAECEF]">
-                      Pairing Cepat Desktop → Mobile
+                        ? 'AUTO-SYNC AKTIF'
+                        : 'BELUM TERHUBUNG'}
                     </span>
-                    {cloudSyncConfig.githubToken && cloudSyncConfig.gistId && (
-                      <div className="flex gap-1.5">
+                  </div>
+
+                  {/* Primary Push / Pull Actions directly visible on mobile without scrolling */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      id="btn-cloud-push"
+                      type="button"
+                      disabled={cloudBusy !== null || !cloudSyncConfig.githubToken.trim()}
+                      onClick={() => void handleCloudPush()}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#00C087] px-3 text-xs font-bold text-[#0B0E11] hover:bg-[#00C087]/90 disabled:opacity-50"
+                    >
+                      <CloudUpload className="h-4 w-4" />
+                      <span>{cloudBusy === 'PUSH' ? 'Mengunggah...' : 'Push ke Cloud'}</span>
+                    </button>
+                    <button
+                      id="btn-cloud-pull"
+                      type="button"
+                      disabled={cloudBusy !== null || !cloudSyncConfig.githubToken.trim()}
+                      onClick={() => void handleCloudPull()}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#2B3139] bg-[#1E2329] px-3 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-50"
+                    >
+                      <CloudDownload className="h-4 w-4 text-[#F0B90B]" />
+                      <span>{cloudBusy === 'PULL' ? 'Menarik...' : 'Pull dari Cloud'}</span>
+                    </button>
+                  </div>
+
+                  {cloudSyncConfig.lastSyncedAt && (
+                    <p className="font-mono tabular-nums text-[11px] text-[#00C087]">
+                      ✓ Terakhir sinkron ({cloudSyncConfig.lastSyncDirection ?? 'SYNC'}):{' '}
+                      {formatDateTime(cloudSyncConfig.lastSyncedAt)}
+                    </p>
+                  )}
+                  {cloudSyncConfig.lastSyncError && (
+                    <p className="text-[11px] text-[#F6465D]">{cloudSyncConfig.lastSyncError}</p>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[#848E9C]">
+                        GitHub Token (scope: gist)
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showGithubToken ? 'text' : 'password'}
+                          value={cloudSyncConfig.githubToken}
+                          onChange={(e) => {
+                            const nextToken = e.target.value;
+                            updateCloudSyncConfig({
+                              githubToken: nextToken,
+                              enabled: Boolean(nextToken.trim() && cloudSyncConfig.gistId.trim()),
+                            });
+                          }}
+                          placeholder="ghp_..."
+                          className="font-mono min-h-[40px] w-full rounded-xl border border-[#2B3139] bg-[#161A1E] pl-3 pr-10 text-xs text-[#EAECEF]"
+                        />
                         <button
                           type="button"
-                          onClick={() => void handleCopyCloudPair('URL')}
-                          className="min-h-[32px] rounded-lg bg-[#F0B90B]/15 px-2.5 text-[11px] font-semibold text-[#F0B90B] hover:bg-[#F0B90B] hover:text-[#0B0E11]"
+                          onClick={() => setShowGithubToken((v) => !v)}
+                          aria-label="Toggle GitHub Token"
+                          className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-[#848E9C] hover:text-[#EAECEF]"
                         >
-                          Salin Link Pairing HP
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyCloudPair('CODE')}
-                          className="min-h-[32px] rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-[11px] font-medium text-[#EAECEF]"
-                        >
-                          Salin Kode
+                          {showGithubToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                         </button>
                       </div>
-                    )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[#848E9C]">
+                        Private Gist ID (otomatis terdeteksi)
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={cloudSyncConfig.gistId}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            updateCloudSyncConfig({
+                              gistId: nextId,
+                              enabled: Boolean(cloudSyncConfig.githubToken.trim() && nextId.trim()),
+                            });
+                          }}
+                          placeholder="Kosongkan / klik Deteksi"
+                          className="font-mono min-h-[40px] min-w-0 flex-1 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF]"
+                        />
+                        <button
+                          id="btn-detect-gist"
+                          type="button"
+                          disabled={cloudBusy !== null || !cloudSyncConfig.githubToken.trim()}
+                          onClick={() => void handleDetectGist()}
+                          title="Cari Gist CryptoPulse milik token ini secara otomatis & tarik datanya"
+                          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[#F0B90B]/50 bg-[#F0B90B]/15 px-2.5 text-xs font-semibold text-[#F0B90B] transition hover:bg-[#F0B90B] hover:text-[#0B0E11] disabled:opacity-50"
+                        >
+                          <Search className="h-3.5 w-3.5" />
+                          <span>Deteksi</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <label className="flex min-h-[32px] cursor-pointer items-center gap-2 text-xs text-[#EAECEF]">
+                      <input
+                        type="checkbox"
+                        checked={cloudSyncConfig.autoSync}
+                        onChange={(e) => updateCloudSyncConfig({ autoSync: e.target.checked })}
+                        className="h-4 w-4 accent-[#00C087]"
+                      />
+                      <span>Auto-Push &amp; Auto-Pull otomatis</span>
+                    </label>
+                    <label className="flex min-h-[32px] cursor-pointer items-center gap-2 text-xs text-[#EAECEF]">
+                      <input
+                        type="checkbox"
+                        checked={cloudSyncConfig.includeSecrets}
+                        onChange={(e) => updateCloudSyncConfig({ includeSecrets: e.target.checked })}
+                        className="h-4 w-4 accent-[#F0B90B]"
+                      />
+                      <span>Ikut sinkronkan Bot Telegram</span>
+                    </label>
+                  </div>
+
+                  {/* 1-Tap Pairing between Web & Mobile */}
+                  <div className="border-t border-[#2B3139] pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#EAECEF]">
+                        Pairing Cepat Desktop → Mobile
+                      </span>
+                      {cloudSyncConfig.githubToken && cloudSyncConfig.gistId && (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCloudPair('URL')}
+                            className="min-h-[32px] rounded-lg bg-[#F0B90B]/15 px-2.5 text-[11px] font-semibold text-[#F0B90B] hover:bg-[#F0B90B] hover:text-[#0B0E11]"
+                          >
+                            Salin Link Pairing HP
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCloudPair('CODE')}
+                            className="min-h-[32px] rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-[11px] font-medium text-[#EAECEF]"
+                          >
+                            Salin Kode
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="text"
+                        value={pairCodeInput}
+                        onChange={(e) => setPairCodeInput(e.target.value)}
+                        placeholder="Tempel Kode Pairing (CPPAIR:...) untuk langsung konek & pull..."
+                        className="font-mono min-h-[38px] min-w-0 flex-1 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF] placeholder-[#5E6673]"
+                      />
+                      <button
+                        type="button"
+                        disabled={!pairCodeInput.trim() || cloudBusy !== null}
+                        onClick={() => void handleApplyPairCode()}
+                        className="min-h-[38px] shrink-0 rounded-xl border border-[#00C087]/50 bg-[#00C087]/15 px-3 text-xs font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11] disabled:opacity-40"
+                      >
+                        Hubungkan
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-[#5E6673]">
+                    Data disimpan di Private Secret Gist milik akun GitHub Anda sendiri (gratis &amp; privat). Perubahan otomatis di-push dalam ~1.2 detik dan ditarik ulang tiap 20 detik.
+                  </p>
+                </div>
+              )}
+
+              {/* 2. Instant Transfer Link / Sync Code (Zero Account Needed) */}
+              {syncSubTab === 'INSTANT' && (
+                <div className="space-y-2.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Link2 className="h-4 w-4 text-[#F0B90B]" />
+                      <h3 className="text-xs font-bold text-[#EAECEF]">
+                        Sync Instan Web ↔ Mobile (Tanpa Akun)
+                      </h3>
+                    </div>
+                    <span className="text-[10px] text-[#00C087]">1-Klik via Link / Kode</span>
+                  </div>
+
+                  <p className="text-[11px] text-[#848E9C]">
+                    Salin Link Sync di Web lalu kirim ke HP (WhatsApp/Telegram Saved Messages). Saat link dibuka di HP, seluruh Portofolio, Watchlist, Jurnal Setup, Alerts, dan setting Telegram langsung sinkron.
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      id="btn-copy-sync-url"
+                      type="button"
+                      disabled={generatingSync}
+                      onClick={() => void handleCopySyncLink('URL')}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#F0B90B] px-3 text-xs font-bold text-[#0B0E11] hover:bg-[#F0B90B]/90 disabled:opacity-60"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Salin Link Sync Mobile
+                    </button>
+                    <button
+                      id="btn-copy-sync-code"
+                      type="button"
+                      disabled={generatingSync}
+                      onClick={() => void handleCopySyncLink('CODE')}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#2B3139] bg-[#1E2329] px-3 text-xs font-semibold text-[#EAECEF] hover:border-[#F0B90B]/60 disabled:opacity-60"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-[#F0B90B]" />
+                      Salin Kode Sync (CP1Z)
+                    </button>
+                  </div>
+
+                  {generatedSyncOutput && (
+                    <div className="rounded-xl border border-[#00C087]/40 bg-[#161A1E] p-2.5">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-[#00C087]">
+                          {generatedSyncOutput.label}
+                        </span>
+                        <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
+                          {generatedSyncOutput.value.length} karakter
+                        </span>
+                      </div>
+                      <input
+                        id="generated-sync-output"
+                        type="text"
+                        readOnly
+                        value={generatedSyncOutput.value}
+                        onFocus={(e) => e.currentTarget.select()}
+                        className="font-mono w-full rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 py-1.5 text-[11px] text-[#EAECEF]"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2 pt-1 sm:flex-row">
                     <input
+                      id="input-sync-code"
                       type="text"
-                      value={pairCodeInput}
-                      onChange={(e) => setPairCodeInput(e.target.value)}
-                      placeholder="Di HP: tempel Kode Pairing (CPPAIR:...) untuk langsung konek & pull..."
-                      className="font-mono min-h-[38px] min-w-0 flex-1 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF] placeholder-[#5E6673]"
+                      value={syncInputText}
+                      onChange={(e) => setSyncInputText(e.target.value)}
+                      placeholder="Tempel Kode Sync (CP1Z:...) atau Link #cp-sync= dari perangkat lain..."
+                      className="font-mono min-h-[40px] min-w-0 flex-1 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF] placeholder-[#5E6673]"
                     />
                     <button
+                      id="btn-apply-sync-code"
                       type="button"
-                      disabled={!pairCodeInput.trim() || cloudBusy !== null}
-                      onClick={() => void handleApplyPairCode()}
-                      className="min-h-[38px] shrink-0 rounded-xl border border-[#00C087]/50 bg-[#00C087]/15 px-3 text-xs font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11] disabled:opacity-40"
+                      disabled={!syncInputText.trim()}
+                      onClick={() => void handleApplySyncInput()}
+                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#00C087]/15 px-3.5 text-xs font-bold text-[#00C087] transition hover:bg-[#00C087] hover:text-[#0B0E11] disabled:opacity-40"
                     >
-                      Hubungkan
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Terapkan Sync
                     </button>
                   </div>
                 </div>
-              </div>
+              )}
+
+              {/* 3. Mobile App / PWA Installation Card */}
+              {syncSubTab === 'PWA' && (
+                <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Smartphone className="h-4 w-4 text-[#F0B90B]" />
+                      <h3 className="text-xs font-bold text-[#EAECEF]">
+                        Aplikasi Mobile (PWA &amp; Android Ready)
+                      </h3>
+                    </div>
+                    <span
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                        isInstalled
+                          ? 'bg-[#00C087]/15 text-[#00C087]'
+                          : 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                      }`}
+                    >
+                      {isInstalled ? 'TERPASANG (APP MODE)' : 'SIAP INSTALL'}
+                    </span>
+                  </div>
+
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-[#848E9C]">
+                    {isInstalled
+                      ? 'Anda sedang menjalankan CryptoPulse Terminal dalam mode Aplikasi Standalone layar penuh.'
+                      : isIos
+                        ? 'Di iPhone/iPad (Safari): tekan tombol Share (kotak panah atas) lalu pilih "Add to Home Screen" untuk memasang CryptoPulse sebagai aplikasi mobile.'
+                        : 'Pasang CryptoPulse langsung ke Home Screen HP Android (Chrome: menu ⋮ -> "Install App") untuk tampilan fullscreen native, atau build APK via Capacitor (`npm run build:android`).'}
+                  </p>
+
+                  {canPromptInstall && (
+                    <button
+                      id="btn-install-pwa"
+                      type="button"
+                      onClick={() => void handleInstallPwa()}
+                      className="mt-2.5 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#00C087] px-3.5 text-xs font-bold text-[#0B0E11] hover:bg-[#00C087]/90"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Install CryptoPulse App Sekarang
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
