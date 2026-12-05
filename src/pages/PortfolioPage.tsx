@@ -128,11 +128,13 @@ export function PortfolioPage() {
     const totalCostBasis = enriched.reduce((acc, item) => acc + item.totalCostUsdt, 0);
     const totalRealizedSpot = enriched.reduce((acc, item) => acc + item.realizedPnlUsdt, 0);
 
-    // Include realized TP from fully closed Spot sales logged in activityLogs
-    const closedSpotRealized = activityLogs
-      .filter((l) => l.action === 'SPOT_SELL_TP' && l.pnlUsdt !== undefined)
-      .reduce((acc, l) => acc + (l.pnlUsdt ?? 0), 0);
-    const realizedTp = Math.max(totalRealizedSpot, closedSpotRealized);
+    // Use SPOT_SELL_TP ledger as source of truth so 100%-closed coins & negative cut-losses are never dropped
+    const spotSellLogs = activityLogs.filter(
+      (l) => l.action === 'SPOT_SELL_TP' && l.pnlUsdt !== undefined && Number.isFinite(l.pnlUsdt),
+    );
+    const closedSpotRealized = spotSellLogs.reduce((acc, l) => acc + (l.pnlUsdt ?? 0), 0);
+    const realizedTp = spotSellLogs.length > 0 ? closedSpotRealized : totalRealizedSpot;
+    const spotSellCount = spotSellLogs.length;
 
     const totalPortfolioUsdt = coinValueUsdt + usdtBalance;
     const usdtSharePct = totalPortfolioUsdt > 0 ? (usdtBalance / totalPortfolioUsdt) * 100 : 0;
@@ -164,6 +166,7 @@ export function PortfolioPage() {
       unrealizedPnlPct,
       bestPerformer,
       realizedTp,
+      spotSellCount,
       allocationItems,
     };
   }, [holdings, coinsMap, usdtBalance, activityLogs]);
@@ -407,7 +410,7 @@ export function PortfolioPage() {
         </div>
 
         <div className="cp-card p-3 sm:p-4">
-          <span className="text-[11px] text-[#8B949E] sm:text-xs">Realized TP (Spot)</span>
+          <span className="text-[11px] text-[#8B949E] sm:text-xs">Realized PnL (Spot)</span>
           <p
             className={`font-mono tabular-nums mt-1.5 text-lg font-bold sm:text-xl ${
               metrics.realizedTp >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
@@ -415,7 +418,13 @@ export function PortfolioPage() {
           >
             {maskUsd(metrics.realizedTp, true)}
           </p>
-          <span className="text-[10px] text-[#5E6673] sm:text-[11px]">Profit Terealisasi</span>
+          <span className="text-[10px] text-[#5E6673] sm:text-[11px]">
+            {metrics.spotSellCount > 0
+              ? `${metrics.spotSellCount} transaksi jual (TP / CL)`
+              : metrics.realizedTp >= 0
+                ? 'Profit Terealisasi'
+                : 'Rugi Terealisasi'}
+          </span>
         </div>
       </section>
 
