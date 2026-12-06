@@ -42,7 +42,12 @@ import {
   formatUsd,
   generateId,
 } from '../../utils/format';
-import { calculateFuturesRisk, evaluateBtcBetaAlignment } from '../../utils/riskCalc';
+import {
+  calculateFuturesRisk,
+  evaluateBtcBetaAlignment,
+  getMinSlPercent,
+  getRecommendedAtrMultiplier,
+} from '../../utils/riskCalc';
 import { formatFuturesSetupTelegram } from '../../utils/telegramFormatters';
 import { ConfirmModal } from '../ui/ConfirmModal';
 
@@ -201,10 +206,23 @@ export function FuturesSetupForm({
         accountEquity,
         riskPercent,
         leverage,
+        symbol: coin.symbol,
+        timeframe,
         feeRateRoundTrip: 0.001,
         activePortfolioRiskUsdt: existingActiveRiskUsdt,
       }),
-    [direction, entries, stopLoss, takeProfits, accountEquity, riskPercent, leverage, existingActiveRiskUsdt],
+    [
+      direction,
+      entries,
+      stopLoss,
+      takeProfits,
+      accountEquity,
+      riskPercent,
+      leverage,
+      coin.symbol,
+      timeframe,
+      existingActiveRiskUsdt,
+    ],
   );
 
   // Live Dual-Bias (LONG & SHORT) Setup Readiness & SMC POI Analysis
@@ -258,10 +276,11 @@ export function FuturesSetupForm({
       closed,
       coin.price,
       targetDir,
-      1.85,
+      getRecommendedAtrMultiplier(timeframe),
       useStyle,
       customPoi,
       coin.symbol,
+      timeframe,
     );
 
     setDirection(targetDir);
@@ -429,10 +448,14 @@ export function FuturesSetupForm({
         closed,
         coin.price,
         dir,
-        Math.max(1.85, appliedBacktest.params.atrMultiplier),
+        Math.max(
+          getRecommendedAtrMultiplier(appliedBacktest.params.timeframe),
+          appliedBacktest.params.atrMultiplier,
+        ),
         'POI_LIMIT',
         undefined,
         coin.symbol,
+        appliedBacktest.params.timeframe,
       );
       const slDist = Math.abs(smart.avgEntry - smart.stopLoss);
       const scaledTp1 = isLong ? smart.avgEntry + slDist * tp1Mult : smart.avgEntry - slDist * tp1Mult;
@@ -605,7 +628,59 @@ export function FuturesSetupForm({
       return;
     }
 
+    const minSafeSlPct = getMinSlPercent(coin.symbol, timeframe);
+    const isTightSl = metrics.stopDistancePercent > 0 && metrics.stopDistancePercent < minSafeSlPct;
+    const isExtremeTp3 = metrics.rrTp3 > 6.0;
+    if (isTightSl || isExtremeTp3) {
+      setConfirmSaveGuard({
+        title: isTightSl
+          ? `Peringatan Guardrail: SL Terlalu Sempit (${metrics.stopDistancePercent.toFixed(2)}%)`
+          : `Peringatan Guardrail: TP3 Terlalu Ekstrem (${metrics.rrTp3.toFixed(1)}R)`,
+        description: `Jarak SL saat ini ${metrics.stopDistancePercent.toFixed(2)}% (batas aman ${timeframe.toUpperCase()} ≥ ${minSafeSlPct.toFixed(1)}%) dengan posisi ${formatUsd(metrics.positionSizeUsdt)} dan TP3 ${metrics.rrTp3.toFixed(1)}R. Disarankan klik "Perlebar SL & Rapikan TP" dulu agar tidak terkena wick-out & size membengkak. Tetap paksa simpan setup ini?`,
+      });
+      return;
+    }
+
     await executeSaveRecord();
+  };
+
+  const minSafeSlPct = getMinSlPercent(coin.symbol, timeframe);
+  const isTightSlViolation =
+    metrics.isValidSl && metrics.stopDistancePercent > 0 && metrics.stopDistancePercent < minSafeSlPct;
+  const isExtremeTp3Violation = metrics.isValidSl && metrics.rrTp3 > 6.0;
+
+  const handleAutoWidenSlAndTp = () => {
+    const avg = metrics.avgEntry > 0 ? metrics.avgEntry : entry1;
+    if (avg <= 0) return;
+    const isLong = direction === 'LONG';
+    const minDist = avg * (minSafeSlPct / 100);
+    const leg3Clearance =
+      entryMode === 'LAYERING'
+        ? (isLong ? Math.max(0, avg - entry3) : Math.max(0, entry3 - avg)) + avg * 0.004
+        : 0;
+    const safeDist = Math.max(minDist, leg3Clearance);
+    const nextSl = isLong ? Math.max(avg - safeDist, avg * 0.5) : avg + safeDist;
+    const nextTp1 = isLong ? avg + safeDist * 1.6 : avg - safeDist * 1.6;
+    const nextTp2 = isLong ? avg + safeDist * 2.6 : avg - safeDist * 2.6;
+    const nextTp3 = isLong ? avg + safeDist * 3.9 : avg - safeDist * 3.9;
+    const safeLev = Math.max(
+      2,
+      Math.min(
+        coin.symbol === 'BTCUSDT' || coin.symbol === 'ETHUSDT' ? 10 : 7,
+        Math.floor(1 / Math.max((safeDist / avg) * 2.1 + 0.01, 0.08)),
+      ),
+    );
+
+    setStopLoss(Number(formatRawPrice(nextSl)));
+    setTp1(Number(formatRawPrice(Math.max(nextTp1, coin.price * 0.1))));
+    setTp2(Number(formatRawPrice(Math.max(nextTp2, coin.price * 0.08))));
+    setTp3(Number(formatRawPrice(Math.max(nextTp3, coin.price * 0.05))));
+    setLeverage(safeLev);
+    pushToast(
+      'SL & TP Dirapikan ke Batas Aman',
+      `SL diperlebar ke ${((safeDist / avg) * 100).toFixed(2)}% (≥${minSafeSlPct.toFixed(1)}%), TP1–TP3 proporsional (1.6R / 2.6R / 3.9R), Lev ${safeLev}x.`,
+      'success',
+    );
   };
 
   const handleSendTelegramNow = async () => {
@@ -742,13 +817,27 @@ export function FuturesSetupForm({
         </div>
       </div>
 
-      {/* Same-Direction Correlation & Tight-SL Strategy Guardrails */}
+      {/* Same-Direction Correlation, HTF Sideways Range & Tight-SL Strategy Guardrails */}
       {(sameDirectionActiveSetups.length >= 2 ||
-        (metrics.avgEntry > 0 &&
-          (Math.abs(metrics.avgEntry - stopLoss) / metrics.avgEntry) * 100 <
-            (coin.symbol === 'BTCUSDT' || coin.symbol === 'ETHUSDT' ? 1.25 : 1.7)) ||
+        readiness.htfRegime.isSideways ||
+        isTightSlViolation ||
+        isExtremeTp3Violation ||
         (metrics.rrTp1 > 0 && metrics.rrTp1 < 1.35)) && (
         <div className="space-y-2">
+          {readiness.htfRegime.isSideways && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#F0B90B]/45 bg-[#F0B90B]/10 p-3 text-xs text-[#EAECEF]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F0B90B]" />
+              <div>
+                <p className="font-semibold text-[#F0B90B]">
+                  HTF {htfTf.toUpperCase()} Sideways (ADX {readiness.htfRegime.adx}) — Mode Range
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
+                  Posisi harga saat ini di {readiness.htfRegime.rangePositionPct}% rentang HTF. Hindari entry trend-following di tengah range (25%–75%); hanya ambil di ekstrem Support (≤25% untuk LONG) atau Resistance (≥75% untuk SHORT).
+                </p>
+              </div>
+            </div>
+          )}
+
           {sameDirectionActiveSetups.length >= 2 && (
             <div className="flex items-start gap-2.5 rounded-2xl border border-[#F0B90B]/45 bg-[#F0B90B]/10 p-3 text-xs text-[#EAECEF]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F0B90B]" />
@@ -764,23 +853,31 @@ export function FuturesSetupForm({
             </div>
           )}
 
-          {metrics.avgEntry > 0 &&
-            (Math.abs(metrics.avgEntry - stopLoss) / metrics.avgEntry) * 100 <
-              (coin.symbol === 'BTCUSDT' || coin.symbol === 'ETHUSDT' ? 1.25 : 1.7) && (
-              <div className="flex items-start gap-2.5 rounded-2xl border border-[#F6465D]/40 bg-[#F6465D]/10 p-3 text-xs text-[#EAECEF]">
+          {(isTightSlViolation || isExtremeTp3Violation) && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#F6465D]/45 bg-[#F6465D]/10 p-3 text-xs text-[#EAECEF]">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#F6465D]" />
                 <div>
                   <p className="font-semibold text-[#F6465D]">
-                    Stop Loss Terlalu Sempit (
-                    {((Math.abs(metrics.avgEntry - stopLoss) / metrics.avgEntry) * 100).toFixed(2)}
-                    %) — Rawan Kena Ekor Candle (Wick Hunt)
+                    {isTightSlViolation
+                      ? `Guardrail SL Terlalu Sempit (${metrics.stopDistancePercent.toFixed(2)}% < min ${minSafeSlPct.toFixed(1)}% di ${timeframe.toUpperCase()})`
+                      : `Guardrail R:R TP3 Ekstrem (${metrics.rrTp3.toFixed(1)}R > batas realistis 6.0R)`}
                   </p>
                   <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
-                    Untuk altcoin gunakan jarak SL minimal 1.9% (atau klik Limit Pullback 4H · Anti-Wick 1.85× ATR) agar posisi punya ruang napas.
+                    SL di bawah {minSafeSlPct.toFixed(1)}% memicu posisi membengkak ({formatUsd(metrics.positionSizeUsdt)}) dan sangat mudah tersapu wick candle. Klik tombol di kanan untuk melebarkan SL &amp; merapikan tangga TP1–TP3 otomatis.
                   </p>
                 </div>
               </div>
-            )}
+              <button
+                id="btn-auto-widen-sl"
+                type="button"
+                onClick={handleAutoWidenSlAndTp}
+                className="min-h-[38px] shrink-0 rounded-xl bg-[#F0B90B] px-3 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90"
+              >
+                Perlebar SL &amp; Rapikan TP
+              </button>
+            </div>
+          )}
 
           {metrics.rrTp1 > 0 && metrics.rrTp1 < 1.35 && (
             <div className="flex items-start gap-2.5 rounded-2xl border border-[#38BDF8]/40 bg-[#38BDF8]/10 p-3 text-xs text-[#EAECEF]">

@@ -224,7 +224,7 @@ export function PnlCalendarAndRiskCard({
 
     for (const s of futuresSetups) {
       if (
-        (s.status === 'Hit TP' || s.status === 'Hit SL') &&
+        (s.status === 'Hit TP' || s.status === 'Breakeven' || s.status === 'Hit SL') &&
         s.realizedPnlUsdt !== undefined &&
         Number.isFinite(s.realizedPnlUsdt)
       ) {
@@ -244,12 +244,17 @@ export function PnlCalendarAndRiskCard({
     }
 
     for (const l of activityLogs) {
-      if (l.action === 'SPOT_SELL_TP' && l.pnlUsdt !== undefined && Number.isFinite(l.pnlUsdt)) {
+      if (
+        (l.action === 'SPOT_SELL_TP' || l.action === 'SPOT_CUT_LOSS') &&
+        l.pnlUsdt !== undefined &&
+        Number.isFinite(l.pnlUsdt)
+      ) {
         const key = toDateKey(l.timestamp);
+        const isCutLoss = l.action === 'SPOT_CUT_LOSS' || l.pnlUsdt < 0;
         const item: DailyTradeItem = {
           id: l.id,
           market: 'SPOT',
-          label: l.baseAsset ? `${l.baseAsset} Spot` : 'Spot TP',
+          label: l.baseAsset ? `${l.baseAsset} Spot (${isCutLoss ? 'Cut Loss' : 'TP'})` : 'Spot Exit',
           detail: l.note,
           pnl: l.pnlUsdt,
           timestamp: l.timestamp,

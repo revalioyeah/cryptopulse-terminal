@@ -83,12 +83,13 @@ const DEFAULT_CLOUD_SCANNER_CONFIG: AutoSignalConfig = {
   intervalSeconds: 1800,
   mode: 'BOTH',
   rule: 'HIGH_CONVICTION',
-  timeframe: '1h',
+  sensitivity: 'BALANCED',
+  timeframe: '4h',
   directionFilter: 'BOTH',
   universeScope: 'TOP_100',
   minVolume24hUsd: 10_000_000,
   minBacktestGrade: 'B+',
-  minProfitFactor: 1.15,
+  minProfitFactor: 1.05,
   minConfluenceScore: 65,
   requireBtcAlignment: true,
   defaultLeverage: 5,
@@ -545,7 +546,7 @@ export async function main(): Promise<void> {
     futuresSignalsCount = futuresOutput.signals.length;
 
     console.log(
-      `[Futures Complete] BTC HTF (${futuresReport.htfTimeframe.toUpperCase()}): ${futuresReport.btcHtfTrend} | Universe: ${futuresReport.universeCount} | Evaluated: ${futuresReport.evaluatedCount} | Passed: ${futuresSignalsCount}`,
+      `[Futures Complete] Mode ${futuresReport.sensitivity} (${futuresReport.timeframe.toUpperCase()}) | BTC HTF (${futuresReport.htfTimeframe.toUpperCase()}): ${futuresReport.btcHtfTrend} | Funnel: ${futuresReport.evaluatedCount} -> ${futuresReport.funnel.structureValid} Struct -> ${futuresReport.funnel.poiReady} POI | Tier A+: ${futuresReport.tierAPlusCount} · Tier A: ${futuresReport.tierACount} · Watchlist B: ${futuresReport.tierBCount}`,
     );
 
     const minFutCdSec = Math.max(21_600, mergedConfig.cooldownSeconds); // >= 6 hours per direction

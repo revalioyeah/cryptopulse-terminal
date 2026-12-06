@@ -50,6 +50,8 @@ interface PortfolioState extends PortfolioPersistedData {
   partialSellSpot: (input: PartialSellInput) => { ok: boolean; realizedPnl?: number; error?: string };
   deleteHolding: (holdingId: string) => void;
   addActivityLog: (entry: Omit<ActivityLog, 'id'>) => void;
+  upsertFuturesActivityLog: (setupId: string, entry: Omit<ActivityLog, 'id'>) => void;
+  removeFuturesActivityLogBySetupId: (setupId: string) => void;
   recordSnapshot: (coinValueUsdt: number) => void;
   resetPortfolio: (options?: { initialUsdtBalance?: number; clearFuturesHistory?: boolean }) => void;
   hydratePortfolio: (data: Partial<PortfolioPersistedData>) => void;
@@ -57,6 +59,64 @@ interface PortfolioState extends PortfolioPersistedData {
 
 const LEGACY_DEMO_HOLDING_IDS = new Set(['hold_btc', 'hold_sol', 'hold_tao']);
 const LEGACY_DEMO_LOG_PREFIX = 'act_seed_';
+
+/**
+ * One-time clean migration for legacy ActivityLogs:
+ * 1) Spot losses previously logged as SPOT_SELL_TP -> SPOT_CUT_LOSS (with clean -$ formatting)
+ * 2) Futures Breakeven ($0.00) previously logged as FUTURES_HIT_TP -> FUTURES_BREAKEVEN
+ * 3) Collapse rapid duplicate LOG_FUTURES for the same symbol within 120s (keeps latest corrected entry)
+ */
+export function migrateLegacyActivityLogs(logs: ActivityLog[]): ActivityLog[] {
+  const normalized = logs.map((l) => {
+    if (l.action === 'SPOT_SELL_TP' && l.pnlUsdt !== undefined && l.pnlUsdt < 0) {
+      const fixedNote = l.note
+        .replace(/^Jual \/ TP /i, 'Cut Loss ')
+        .replace(/\(\$-/g, '(-$');
+      return {
+        ...l,
+        action: 'SPOT_CUT_LOSS' as const,
+        note: fixedNote,
+      };
+    }
+    if (
+      l.action === 'FUTURES_HIT_TP' &&
+      l.pnlUsdt === 0 &&
+      /breakeven|\bBE\b/i.test(l.note)
+    ) {
+      return {
+        ...l,
+        action: 'FUTURES_BREAKEVEN' as const,
+      };
+    }
+    return l;
+  });
+
+  // Sort newest-first and deduplicate rapid LOG_FUTURES for same setupId OR same symbol within 120s
+  const sorted = [...normalized].sort((a, b) => b.timestamp - a.timestamp);
+  const kept: ActivityLog[] = [];
+  const seenSetupIds = new Set<string>();
+  const lastFuturesBySymbol = new Map<string, number>();
+
+  for (const log of sorted) {
+    if (log.category === 'FUTURES') {
+      if (log.setupId) {
+        if (seenSetupIds.has(log.setupId)) continue;
+        seenSetupIds.add(log.setupId);
+      }
+      if (log.symbol) {
+        const newerTs = lastFuturesBySymbol.get(log.symbol);
+        if (newerTs !== undefined && Math.abs(newerTs - log.timestamp) <= 120_000) {
+          // Drop stale duplicate recorded within 2 minutes of a newer correction for the same pair
+          continue;
+        }
+        lastFuturesBySymbol.set(log.symbol, log.timestamp);
+      }
+    }
+    kept.push(log);
+  }
+
+  return kept;
+}
 
 export const usePortfolioStore = create<PortfolioState>()(
   persist(
@@ -244,10 +304,12 @@ export const usePortfolioStore = create<PortfolioState>()(
           ? Number((state.usdtBalance + proceedsUsdt).toFixed(2))
           : state.usdtBalance;
 
+        const isCutLoss = realizedPnl < 0;
+        const absPnlStr = Math.abs(realizedPnl).toFixed(2);
         const logEntry: ActivityLog = {
           id: generateId('act'),
           category: 'SPOT',
-          action: 'SPOT_SELL_TP',
+          action: isCutLoss ? 'SPOT_CUT_LOSS' : 'SPOT_SELL_TP',
           symbol: holding.symbol,
           baseAsset: holding.baseAsset,
           quantity: qtySold,
@@ -256,7 +318,9 @@ export const usePortfolioStore = create<PortfolioState>()(
           pnlUsdt: realizedPnl,
           note:
             input.note?.trim() ||
-            `Jual / TP ${input.sellPercent}% ${holding.baseAsset} (${realizedPnl >= 0 ? '+' : ''}$${realizedPnl.toFixed(2)})`,
+            (isCutLoss
+              ? `Cut Loss ${input.sellPercent}% ${holding.baseAsset} (-$${absPnlStr})`
+              : `Jual / TP ${input.sellPercent}% ${holding.baseAsset} (+$${absPnlStr})`),
           timestamp: now,
         };
 
@@ -349,6 +413,37 @@ export const usePortfolioStore = create<PortfolioState>()(
           activityLogs: [{ ...entry, id: generateId('act') }, ...state.activityLogs],
         })),
 
+      upsertFuturesActivityLog: (setupId, entry) =>
+        set((state) => {
+          // Idempotent upsert: strictly at most 1 final LOG_FUTURES per setupId
+          const filtered = state.activityLogs.filter((l) => {
+            if (l.setupId && l.setupId === setupId) return false;
+            // Also collapse any unlinked rapid duplicate for the exact same Futures pair within 2 minutes
+            if (
+              !l.setupId &&
+              l.category === 'FUTURES' &&
+              l.symbol === entry.symbol &&
+              Math.abs(l.timestamp - entry.timestamp) <= 120_000
+            ) {
+              return false;
+            }
+            return true;
+          });
+          const nextEntry: ActivityLog = {
+            ...entry,
+            setupId,
+            id: generateId('act'),
+          };
+          return {
+            activityLogs: [nextEntry, ...filtered],
+          };
+        }),
+
+      removeFuturesActivityLogBySetupId: (setupId) =>
+        set((state) => ({
+          activityLogs: state.activityLogs.filter((l) => l.setupId !== setupId),
+        })),
+
       recordSnapshot: (coinValueUsdt) =>
         set((state) => {
           const nowUnix = Math.floor(Date.now() / 1000);
@@ -437,13 +532,15 @@ export const usePortfolioStore = create<PortfolioState>()(
               ? data.autoCreditUsdtOnSell
               : state.autoCreditUsdtOnSell,
           holdings: Array.isArray(data.holdings) ? data.holdings : state.holdings,
-          activityLogs: Array.isArray(data.activityLogs) ? data.activityLogs : state.activityLogs,
+          activityLogs: Array.isArray(data.activityLogs)
+            ? migrateLegacyActivityLogs(data.activityLogs)
+            : state.activityLogs,
           snapshots: Array.isArray(data.snapshots) ? data.snapshots : state.snapshots,
         })),
     }),
     {
       name: 'cryptopulse-portfolio-v1',
-      version: 2,
+      version: 3,
       migrate: (persistedState) => {
         const persisted = (persistedState ?? {}) as Partial<PortfolioState>;
         const rawHoldings = Array.isArray(persisted.holdings) ? persisted.holdings : [];
@@ -464,14 +561,15 @@ export const usePortfolioStore = create<PortfolioState>()(
 
         return {
           ...persisted,
+          activityLogs: migrateLegacyActivityLogs(rawLogs),
           demoCleanedV2: true,
         };
       },
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PortfolioState>;
+        const rawLogs = Array.isArray(persisted.activityLogs) ? persisted.activityLogs : [];
         if (!persisted.demoCleanedV2) {
           const rawHoldings = Array.isArray(persisted.holdings) ? persisted.holdings : [];
-          const rawLogs = Array.isArray(persisted.activityLogs) ? persisted.activityLogs : [];
           const hasUserLogs = rawLogs.some((l) => !l.id.startsWith(LEGACY_DEMO_LOG_PREFIX));
           const hasUserHoldings = rawHoldings.some((h) => !LEGACY_DEMO_HOLDING_IDS.has(h.id));
 
@@ -492,6 +590,7 @@ export const usePortfolioStore = create<PortfolioState>()(
         return {
           ...currentState,
           ...persisted,
+          activityLogs: migrateLegacyActivityLogs(rawLogs),
           demoCleanedV2: true,
         };
       },

@@ -652,6 +652,216 @@ describe('Upgraded Futures Anti-Wick & Spot Regime Protection Strategies', () =>
     expect(computeFuturesOutcomePnl(setupLike, 'SL')).toBeCloseTo(-risk.netRiskWithFeeUsdt, 1);
     expect(computeFuturesOutcomePnl(setupLike, 'TP1_BE')).toBeGreaterThan(0);
   });
+
+  it('enforces timeframe-aware minSLPercent (1.8% 1H / 2.5% 4H altcoin) and caps TP3 <= 6.0R', async () => {
+    const { buildSmartFuturesLevels } = await import('../setupAdvisor');
+    const { calculateFuturesRisk, getMinSlPercent } = await import('../../utils/riskCalc');
+    const candles = buildSyntheticCandles(240);
+    const livePrice = candles[candles.length - 1].close;
+
+    expect(getMinSlPercent('STRKUSDT', '1h')).toBe(1.8);
+    expect(getMinSlPercent('STRKUSDT', '4h')).toBe(2.5);
+    expect(getMinSlPercent('BTCUSDT', '4h')).toBe(1.6);
+
+    const alt4h = buildSmartFuturesLevels(
+      candles,
+      livePrice,
+      'SHORT',
+      undefined,
+      'POI_LIMIT',
+      undefined,
+      'STRKUSDT',
+      '4h',
+    );
+    const alt1h = buildSmartFuturesLevels(
+      candles,
+      livePrice,
+      'SHORT',
+      undefined,
+      'POI_LIMIT',
+      undefined,
+      'STRKUSDT',
+      '1h',
+    );
+
+    expect(alt4h.slPercent).toBeGreaterThanOrEqual(2.5);
+    expect(alt1h.slPercent).toBeGreaterThanOrEqual(1.8);
+
+    const risk4h = calculateFuturesRisk({
+      direction: 'SHORT',
+      entries: [
+        { price: alt4h.entry1, weightPercent: 40 },
+        { price: alt4h.entry2, weightPercent: 35 },
+        { price: alt4h.entry3, weightPercent: 25 },
+      ],
+      stopLoss: alt4h.stopLoss,
+      takeProfits: [
+        { label: 'TP1', price: alt4h.tp1, allocationPercent: 40 },
+        { label: 'TP2', price: alt4h.tp2, allocationPercent: 35 },
+        { label: 'TP3', price: alt4h.tp3, allocationPercent: 25 },
+      ],
+      accountEquity: 100,
+      riskPercent: 1,
+      leverage: alt4h.recommendedLeverage,
+      symbol: 'STRKUSDT',
+      timeframe: '4h',
+    });
+    expect(risk4h.rrTp3).toBeLessThanOrEqual(6.0);
+
+    // Manually tight 0.84% SL (like STRKUSDT incident) must trigger explicit risk warnings
+    const tightRisk = calculateFuturesRisk({
+      direction: 'SHORT',
+      entries: [{ price: 0.02991, weightPercent: 100 }],
+      stopLoss: 0.03016,
+      takeProfits: [
+        { label: 'TP1', price: 0.02894, allocationPercent: 40 },
+        { label: 'TP2', price: 0.02715, allocationPercent: 35 },
+        { label: 'TP3', price: 0.02482, allocationPercent: 25 },
+      ],
+      accountEquity: 100,
+      riskPercent: 1,
+      leverage: 10,
+      symbol: 'STRKUSDT',
+      timeframe: '4h',
+    });
+    expect(tightRisk.riskWarnings.some((w) => w.includes('terlalu sempit'))).toBe(true);
+    expect(tightRisk.riskWarnings.some((w) => w.includes('6.0R'))).toBe(true);
+  });
+
+  it('detects HTF Sideways regime and ranks SR_FLIP above FVG Only', async () => {
+    const { evaluateHtfRegime } = await import('../indicators');
+    // Flat choppy sideways candles
+    const flatCandles: Candle[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      const mid = 100 + (i % 2 === 0 ? 0.6 : -0.6);
+      flatCandles.push({
+        time: 1_700_000_000 + i * 86400,
+        open: mid - 0.2,
+        high: mid + 0.8,
+        low: mid - 0.8,
+        close: mid + 0.2,
+        volume: 1000,
+      });
+    }
+    const regime = evaluateHtfRegime(flatCandles, '1d');
+    expect(regime.isSideways).toBe(true);
+    expect(regime.warning).toContain('Mode Range');
+  });
+
+  it('migrates legacy Breakeven ($0), SPOT_CUT_LOSS (<0), and deduplicates rapid LOG_FUTURES cleanly', async () => {
+    const { migrateLegacyFuturesSetups } = await import('../../store/useTradingStore');
+    const { migrateLegacyActivityLogs } = await import('../../store/usePortfolioStore');
+
+    const migratedSetups = migrateLegacyFuturesSetups([
+      {
+        id: 'fut-be',
+        symbol: 'BTCUSDT',
+        baseAsset: 'BTC',
+        direction: 'SHORT',
+        timeframe: '1h',
+        entryMode: 'SINGLE',
+        entries: [{ price: 60000, weightPercent: 100 }],
+        avgEntry: 60000,
+        stopLoss: 60800,
+        takeProfits: [],
+        accountEquity: 100,
+        riskPercent: 1,
+        leverage: 10,
+        riskAmountUsdt: 1,
+        positionSizeUsdt: 80,
+        positionQty: 0.0013,
+        marginRequiredUsdt: 8,
+        estimatedLiquidation: 65000,
+        rrTp1: 1.5,
+        rrTp2: 2.5,
+        rrTp3: 3.9,
+        btcBetaAligned: true,
+        confluenceChecks: [],
+        notes: 'BE test',
+        status: 'Hit TP',
+        realizedPnlUsdt: 0,
+        source: 'Manual',
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+      },
+    ]);
+    expect(migratedSetups[0].status).toBe('Breakeven');
+
+    const baseTs = 1_764_756_634_000;
+    const migratedLogs = migrateLegacyActivityLogs([
+      // Duplicate STRK logs within 37s -> keep only latest (-0.92)
+      {
+        id: 'l1',
+        category: 'FUTURES',
+        action: 'FUTURES_HIT_TP',
+        symbol: 'STRKUSDT',
+        baseAsset: 'STRK',
+        amountUsdt: 110.07,
+        pnlUsdt: 8.98,
+        note: 'Futures SHORT STRKUSDT Hit TP (+$8.98)',
+        timestamp: baseTs,
+      },
+      {
+        id: 'l2',
+        category: 'FUTURES',
+        action: 'FUTURES_HIT_SL',
+        symbol: 'STRKUSDT',
+        baseAsset: 'STRK',
+        amountUsdt: 110.07,
+        pnlUsdt: -0.92,
+        note: 'Futures SHORT STRKUSDT Hit SL (-$0.92)',
+        timestamp: baseTs + 37_000,
+      },
+      // Legacy Spot Cut Loss labeled SPOT_SELL_TP -> SPOT_CUT_LOSS
+      {
+        id: 'l3',
+        category: 'SPOT',
+        action: 'SPOT_SELL_TP',
+        symbol: 'ZROUSDT',
+        baseAsset: 'ZRO',
+        amountUsdt: 68.05,
+        pnlUsdt: -71.78,
+        note: 'Jual / TP 100% ZRO ($-71.78)',
+        timestamp: baseTs + 100_000,
+      },
+      // Legacy Futures BE labeled FUTURES_HIT_TP -> FUTURES_BREAKEVEN
+      {
+        id: 'l4',
+        category: 'FUTURES',
+        action: 'FUTURES_HIT_TP',
+        symbol: 'BTCUSDT',
+        baseAsset: 'BTC',
+        amountUsdt: 81.83,
+        pnlUsdt: 0,
+        note: 'Futures SHORT BTCUSDT Breakeven (+$0.00)',
+        timestamp: baseTs - 500_000,
+      },
+    ]);
+
+    const strkLogs = migratedLogs.filter((l) => l.symbol === 'STRKUSDT');
+    expect(strkLogs).toHaveLength(1);
+    expect(strkLogs[0].action).toBe('FUTURES_HIT_SL');
+    expect(strkLogs[0].pnlUsdt).toBe(-0.92);
+
+    const zroLog = migratedLogs.find((l) => l.symbol === 'ZROUSDT');
+    expect(zroLog?.action).toBe('SPOT_CUT_LOSS');
+    expect(zroLog?.note).toContain('Cut Loss');
+
+    const btcLog = migratedLogs.find((l) => l.symbol === 'BTCUSDT');
+    expect(btcLog?.action).toBe('FUTURES_BREAKEVEN');
+  });
+
+  it('orders Sensitivity Presets monotonically (STRICT > BALANCED > AGGRESSIVE)', async () => {
+    const { getSensitivityThresholds } = await import('../scannerEngine');
+    const strict = getSensitivityThresholds('STRICT', '4h');
+    const balanced = getSensitivityThresholds('BALANCED', '4h');
+    const agg = getSensitivityThresholds('AGGRESSIVE', '4h');
+
+    expect(strict.tierAPlusMinScore).toBeGreaterThan(balanced.tierAPlusMinScore);
+    expect(balanced.tierAPlusMinScore).toBeGreaterThan(agg.tierAPlusMinScore);
+    expect(strict.allowLimitedOosInA).toBe(false);
+    expect(balanced.allowLimitedOosInA).toBe(true);
+  });
 });
 
 

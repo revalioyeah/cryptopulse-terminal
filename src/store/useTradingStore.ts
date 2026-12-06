@@ -56,12 +56,13 @@ const DEFAULT_SCANNER_CONFIG: AutoSignalConfig = {
   intervalSeconds: 180,
   mode: 'BOTH',
   rule: 'HIGH_CONVICTION',
-  timeframe: '1h',
+  sensitivity: 'BALANCED',
+  timeframe: '4h',
   directionFilter: 'BOTH',
   universeScope: 'TOP_100',
   minVolume24hUsd: 10_000_000,
   minBacktestGrade: 'B+',
-  minProfitFactor: 1.15,
+  minProfitFactor: 1.05,
   minConfluenceScore: 65,
   requireBtcAlignment: true,
   defaultLeverage: 5,
@@ -77,6 +78,18 @@ const DEFAULT_SCANNER_CONFIG: AutoSignalConfig = {
 };
 
 const LEGACY_DEMO_SETUP_IDS = new Set(['seed_fut_1', 'seed_fut_2', 'seed_fut_3']);
+
+export function migrateLegacyFuturesSetups(setups: TradeSetup[]): TradeSetup[] {
+  return setups
+    .filter((s) => !LEGACY_DEMO_SETUP_IDS.has(s.id))
+    .map((s) => {
+      // Separate historical Breakeven ($0.00) entries that were saved under 'Hit TP'
+      if (s.status === 'Hit TP' && s.realizedPnlUsdt === 0) {
+        return { ...s, status: 'Breakeven' as SetupStatus };
+      }
+      return s;
+    });
+}
 
 export const useTradingStore = create<TradingState>()(
   persist(
@@ -122,22 +135,25 @@ export const useTradingStore = create<TradingState>()(
         set((state) => ({
           futuresSetups: state.futuresSetups.map((item) => {
             if (item.id !== id) return item;
-            const isClosed = status === 'Hit TP' || status === 'Hit SL';
+            const isClosed =
+              status === 'Hit TP' || status === 'Breakeven' || status === 'Hit SL';
             const computedPnl =
-              realizedPnlUsdt !== undefined
-                ? realizedPnlUsdt
-                : status === 'Hit TP'
-                  ? computeFuturesOutcomePnl(item, 'BLENDED_TP')
-                  : status === 'Hit SL'
-                    ? computeFuturesOutcomePnl(item, 'SL')
-                    : undefined;
+              status === 'Breakeven'
+                ? 0
+                : realizedPnlUsdt !== undefined
+                  ? realizedPnlUsdt
+                  : status === 'Hit TP'
+                    ? computeFuturesOutcomePnl(item, 'BLENDED_TP')
+                    : status === 'Hit SL'
+                      ? computeFuturesOutcomePnl(item, 'SL')
+                      : undefined;
             const now = Date.now();
             return {
               ...item,
               status,
               realizedPnlUsdt: isClosed ? computedPnl : undefined,
               updatedAt: now,
-              closedAt: isClosed ? now : undefined,
+              closedAt: isClosed ? (item.closedAt ?? now) : undefined,
             };
           }),
         })),
@@ -156,7 +172,8 @@ export const useTradingStore = create<TradingState>()(
         set((state) => ({
           spotSetups: state.spotSetups.map((item) => {
             if (item.id !== id) return item;
-            const isClosed = status === 'Hit TP' || status === 'Hit SL';
+            const isClosed =
+              status === 'Hit TP' || status === 'Breakeven' || status === 'Hit SL';
             const now = Date.now();
             return {
               ...item,
@@ -228,7 +245,7 @@ export const useTradingStore = create<TradingState>()(
         set((state) => ({
           watchlist: Array.isArray(data.watchlist) ? data.watchlist : state.watchlist,
           futuresSetups: Array.isArray(data.futuresSetups)
-            ? data.futuresSetups.filter((s) => !LEGACY_DEMO_SETUP_IDS.has(s.id))
+            ? migrateLegacyFuturesSetups(data.futuresSetups)
             : state.futuresSetups,
           spotSetups: Array.isArray(data.spotSetups) ? data.spotSetups : state.spotSetups,
           maxDailySlHits: typeof data.maxDailySlHits === 'number' ? data.maxDailySlHits : state.maxDailySlHits,
@@ -250,16 +267,17 @@ export const useTradingStore = create<TradingState>()(
     }),
     {
       name: 'cryptopulse-trading-v1',
-      version: 2,
+      version: 3,
       migrate: (persistedState) => {
         const persisted = (persistedState ?? {}) as Partial<TradingState>;
         const rawSetups = Array.isArray(persisted.futuresSetups) ? persisted.futuresSetups : [];
         return {
           ...persisted,
-          futuresSetups: rawSetups.filter((s) => !LEGACY_DEMO_SETUP_IDS.has(s.id)),
+          futuresSetups: migrateLegacyFuturesSetups(rawSetups),
           scannerConfig: {
             ...DEFAULT_SCANNER_CONFIG,
             ...(persisted.scannerConfig ?? {}),
+            sensitivity: persisted.scannerConfig?.sensitivity ?? 'BALANCED',
           },
           demoCleanedV2: true,
         };
@@ -267,9 +285,7 @@ export const useTradingStore = create<TradingState>()(
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<TradingState>;
         const rawSetups = Array.isArray(persisted.futuresSetups) ? persisted.futuresSetups : [];
-        const cleanedSetups = persisted.demoCleanedV2
-          ? rawSetups
-          : rawSetups.filter((s) => !LEGACY_DEMO_SETUP_IDS.has(s.id));
+        const cleanedSetups = migrateLegacyFuturesSetups(rawSetups);
 
         return {
           ...currentState,
@@ -278,6 +294,7 @@ export const useTradingStore = create<TradingState>()(
           scannerConfig: {
             ...DEFAULT_SCANNER_CONFIG,
             ...(persisted.scannerConfig ?? {}),
+            sensitivity: persisted.scannerConfig?.sensitivity ?? 'BALANCED',
           },
           demoCleanedV2: true,
         };

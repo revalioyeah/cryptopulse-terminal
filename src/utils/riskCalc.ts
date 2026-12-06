@@ -1,4 +1,27 @@
-import type { EntryLeg, TakeProfitTarget, TradeDirection } from '../types';
+import type { EntryLeg, TakeProfitTarget, Timeframe, TradeDirection } from '../types';
+
+/**
+ * Timeframe-aware Anti-Wick minimum Stop Loss distance (in percentage, e.g. 2.5 = 2.5%).
+ * Prevents sub-1% altcoin stops that cause oversized positions & unrealistic >6R TP3 targets.
+ */
+export function getMinSlPercent(symbol?: string, timeframe: Timeframe = '4h'): number {
+  const isMajor = symbol === 'BTCUSDT' || symbol === 'ETHUSDT';
+  if (timeframe === '4h' || timeframe === '1d') {
+    return isMajor ? 1.6 : 2.5;
+  }
+  if (timeframe === '1h') {
+    return isMajor ? 1.25 : 1.8;
+  }
+  return isMajor ? 1.0 : 1.5;
+}
+
+/**
+ * Timeframe-aware Anti-Wick ATR multiplier (1H requires wider 1.95x ATR buffer vs 4H 1.85x ATR).
+ */
+export function getRecommendedAtrMultiplier(timeframe: Timeframe = '4h'): number {
+  if (timeframe === '1h') return 1.95;
+  return 1.85;
+}
 
 export interface FuturesRiskInput {
   direction: TradeDirection;
@@ -8,6 +31,8 @@ export interface FuturesRiskInput {
   accountEquity: number;
   riskPercent: number;
   leverage: number;
+  symbol?: string;
+  timeframe?: Timeframe;
   feeRateRoundTrip?: number; // Default 0.001 (0.05% entry + 0.05% exit Binance Futures taker)
   activePortfolioRiskUsdt?: number; // Optional existing open risk across Waiting/Running setups
 }
@@ -191,6 +216,17 @@ export function calculateFuturesRisk(input: FuturesRiskInput): FuturesRiskMetric
   }
 
   const riskWarnings: string[] = [];
+  const minSafeSlPct = getMinSlPercent(input.symbol, input.timeframe ?? '4h');
+  if (isValidSl && stopDistancePercent < minSafeSlPct) {
+    riskWarnings.push(
+      `Jarak SL (${stopDistancePercent.toFixed(2)}%) terlalu sempit di bawah batas aman ${minSafeSlPct.toFixed(1)}% (${(input.timeframe ?? '4h').toUpperCase()}) — rawan wick-out & memicu size posisi terlalu besar.`,
+    );
+  }
+  if (isValidSl && rrTp3 > 6.0) {
+    riskWarnings.push(
+      `Target TP3 (${rrTp3.toFixed(1)}R) melebihi batas realistis 6.0R — biasanya akibat SL terlalu sempit. Perlebar SL agar R:R proporsional.`,
+    );
+  }
   if (isLiquidationTight) {
     riskWarnings.push(
       `Buffer likuidasi terlalu tipis terhadap SL — leverage aman yang disarankan ≤ ${maxSafeLeverage}x.`,

@@ -95,12 +95,20 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
     .filter(Boolean)
     .join(' · ');
 
+  const extraWarn = [
+    log.oosVerdict === 'LIMITED' ? '⚠️ OOS Terbatas (disarankan risk 0.5%)' : '',
+    log.regimeWarning ? `⚠️ ${escapeHtml(log.regimeWarning)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return [
     `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · ${log.direction}${tfTag}</b>`,
     `<b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
     `Entry${log.poiLabel ? ` (${escapeHtml(log.poiLabel)})` : ''}: ${entryStr}`,
     slTpParts,
-    `<i>Aksi: Pasang Limit POI (risk 1%) · Ambil 40% di TP1 lalu geser SL ke BE.</i>`,
+    extraWarn ? `<i>${extraWarn}</i>` : '',
+    `<i>Aksi: Pasang Limit POI (risk ${log.oosVerdict === 'LIMITED' ? '0.5%' : '1%'}) · Ambil 40% di TP1 lalu geser SL ke BE.</i>`,
   ]
     .filter(Boolean)
     .join('\n');

@@ -87,7 +87,8 @@ export function BacktestPanel({ coin, onApplyToSetup }: BacktestPanelProps) {
   const [atrMultiplier, setAtrMultiplier] = useState<number>(1.85);
   const [showTradeLog, setShowTradeLog] = useState<boolean>(false);
 
-  const klinesQuery = useBinanceKlinesQuery(coin.symbol, timeframe, 500, coin.price);
+  const candleLimit = timeframe === '4h' || timeframe === '1d' ? 1000 : 750;
+  const klinesQuery = useBinanceKlinesQuery(coin.symbol, timeframe, candleLimit, coin.price);
   // Strictly evaluate backtest on closed historical bars (anti-repaint)
   const candles = useMemo(() => {
     const raw = klinesQuery.data?.candles ?? [];
@@ -145,6 +146,7 @@ export function BacktestPanel({ coin, onApplyToSetup }: BacktestPanelProps) {
   const oosBadge = (verdict: BacktestResult['oos']['verdict']) => {
     if (verdict === 'ROBUST') return 'bg-[#00C087]/15 text-[#00C087] border-[#00C087]/40';
     if (verdict === 'MODERATE') return 'bg-[#F0B90B]/15 text-[#F0B90B] border-[#F0B90B]/40';
+    if (verdict === 'LIMITED') return 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/40';
     if (verdict === 'OVERFIT') return 'bg-[#F6465D]/15 text-[#F6465D] border-[#F6465D]/40';
     return 'bg-[#1E2329] text-[#848E9C] border-[#2B3139]';
   };
@@ -152,6 +154,7 @@ export function BacktestPanel({ coin, onApplyToSetup }: BacktestPanelProps) {
   const oosLabel = (verdict: BacktestResult['oos']['verdict']) => {
     if (verdict === 'ROBUST') return 'OOS ROBUST ✅';
     if (verdict === 'MODERATE') return 'OOS MODERAT';
+    if (verdict === 'LIMITED') return 'OOS TERBATAS ⚠️';
     if (verdict === 'OVERFIT') return 'RISIKO OVERFIT ⚠️';
     return 'SAMPEL MINIM';
   };
@@ -400,9 +403,11 @@ export function BacktestPanel({ coin, onApplyToSetup }: BacktestPanelProps) {
                     PF {item.result.profitFactor.toFixed(2)} · {item.result.totalTrades}t ·{' '}
                     {item.result.oos.verdict === 'ROBUST'
                       ? 'OOS✅'
-                      : item.result.oos.verdict === 'OVERFIT'
-                        ? 'OOS⚠️'
-                        : 'OOS·'}
+                      : item.result.oos.verdict === 'LIMITED'
+                        ? 'OOS~'
+                        : item.result.oos.verdict === 'OVERFIT'
+                          ? 'OOS⚠️'
+                          : 'OOS·'}
                   </p>
                 </div>
                 <span

@@ -268,6 +268,89 @@ export function buildTechnicalSummary(candles: Candle[]): TechnicalSummary {
   };
 }
 
+export interface HtfRegimeAnalysis {
+  timeframe: '15m' | '1h' | '4h' | '1d';
+  trend: 'Bullish' | 'Bearish' | 'Sideways';
+  adx: number;
+  emaSpreadAtr: number;
+  isSideways: boolean;
+  rangeHigh: number;
+  rangeLow: number;
+  rangePositionPct: number; // 0 = bottom of range, 100 = top of range
+  isAtRangeBottom: boolean; // <= 25%
+  isAtRangeTop: boolean; // >= 75%
+  warning?: string;
+}
+
+export function evaluateHtfRegime(
+  candles: Candle[],
+  timeframe: '15m' | '1h' | '4h' | '1d',
+): HtfRegimeAnalysis {
+  if (candles.length < 30) {
+    const px = candles[candles.length - 1]?.close ?? 0;
+    return {
+      timeframe,
+      trend: 'Sideways',
+      adx: 16,
+      emaSpreadAtr: 0,
+      isSideways: true,
+      rangeHigh: px,
+      rangeLow: px,
+      rangePositionPct: 50,
+      isAtRangeBottom: false,
+      isAtRangeTop: false,
+      warning: `HTF ${timeframe.toUpperCase()} Sideways — Mode Range (data terbatas)`,
+    };
+  }
+
+  const summary = buildTechnicalSummary(candles);
+  const adxRes = calculateADX(candles, 14);
+  const lastClose = candles[candles.length - 1].close;
+  const emaSpreadAtr = Math.abs(summary.ema20 - summary.ema50) / Math.max(summary.atr14, 1e-9);
+
+  // Measure recent 30-bar HTF range position to distinguish range extremes from middle-of-range chop
+  const rangeSlice = candles.slice(-30);
+  const rangeHigh = Math.max(...rangeSlice.map((c) => c.high));
+  const rangeLow = Math.min(...rangeSlice.map((c) => c.low));
+  const span = Math.max(rangeHigh - rangeLow, lastClose * 0.005);
+  const rangePositionPct = Math.max(
+    0,
+    Math.min(100, Number((((lastClose - rangeLow) / span) * 100).toFixed(1))),
+  );
+
+  // Choppy / Sideways detection: low ADX (< 19) or flat EMA20/50 ribbon (< 0.25 ATR)
+  const isFlatOrChoppy = adxRes.adx < 19 || emaSpreadAtr < 0.25;
+  let trend: 'Bullish' | 'Bearish' | 'Sideways' = 'Sideways';
+  if (!isFlatOrChoppy) {
+    if (summary.score >= 22) trend = 'Bullish';
+    else if (summary.score <= -22) trend = 'Bearish';
+  } else if (adxRes.adx >= 17 && emaSpreadAtr >= 0.35) {
+    // Allow strong directional score if EMA ribbon is already clearly separated
+    if (summary.score >= 38) trend = 'Bullish';
+    else if (summary.score <= -38) trend = 'Bearish';
+  }
+
+  const isSideways = trend === 'Sideways';
+  const isAtRangeBottom = rangePositionPct <= 25;
+  const isAtRangeTop = rangePositionPct >= 75;
+
+  return {
+    timeframe,
+    trend,
+    adx: adxRes.adx,
+    emaSpreadAtr: Number(emaSpreadAtr.toFixed(2)),
+    isSideways,
+    rangeHigh,
+    rangeLow,
+    rangePositionPct,
+    isAtRangeBottom,
+    isAtRangeTop,
+    warning: isSideways
+      ? `HTF ${timeframe.toUpperCase()} Sideways (ADX ${adxRes.adx}) — Mode Range`
+      : undefined,
+  };
+}
+
 export function evaluateSingleTimeframeTrend(
   candles: Candle[],
   timeframe: '15m' | '1h' | '4h' | '1d',
@@ -276,11 +359,8 @@ export function evaluateSingleTimeframeTrend(
     return { timeframe, trend: 'Sideways', rsi: 50, emaAlignment: 'EMA Netral' };
   }
   const summary = buildTechnicalSummary(candles);
+  const regime = evaluateHtfRegime(candles, timeframe);
   const lastClose = candles[candles.length - 1].close;
-
-  let trend: 'Bullish' | 'Bearish' | 'Sideways' = 'Sideways';
-  if (summary.score >= 22) trend = 'Bullish';
-  else if (summary.score <= -22) trend = 'Bearish';
 
   const emaAlignment =
     lastClose > summary.ema20 && summary.ema20 > summary.ema50
@@ -291,7 +371,7 @@ export function evaluateSingleTimeframeTrend(
 
   return {
     timeframe,
-    trend,
+    trend: regime.trend,
     rsi: Number(summary.rsi14.toFixed(1)),
     emaAlignment,
   };
@@ -658,7 +738,7 @@ export function detectPoiZones(closedCandles: Candle[], livePrice: number): PoiA
               entryPrice: roundSig(Math.min(mid, safePrice)),
               invalidationPrice: roundSig(cPrev2.high - atr * 0.5),
               distancePercent: Number((((Math.min(mid, safePrice) - safePrice) / safePrice) * 100).toFixed(2)),
-              strength: 82,
+              strength: 68,
             });
           }
         }
@@ -688,7 +768,7 @@ export function detectPoiZones(closedCandles: Candle[], livePrice: number): PoiA
               entryPrice: roundSig(Math.max(mid, safePrice)),
               invalidationPrice: roundSig(cPrev2.low + atr * 0.5),
               distancePercent: Number((((Math.max(mid, safePrice) - safePrice) / safePrice) * 100).toFixed(2)),
-              strength: 82,
+              strength: 68,
             });
           }
         }
@@ -739,7 +819,7 @@ export function detectPoiZones(closedCandles: Candle[], livePrice: number): PoiA
             entryPrice: roundSig(entry),
             invalidationPrice: roundSig(obLow - atr * 0.35),
             distancePercent: Number((((entry - safePrice) / safePrice) * 100).toFixed(2)),
-            strength: overlapsFvg ? 95 : 88,
+            strength: overlapsFvg ? 96 : 87,
             hasFvgConfluence: overlapsFvg,
           });
           bullObFound += 1;
@@ -776,7 +856,7 @@ export function detectPoiZones(closedCandles: Candle[], livePrice: number): PoiA
             entryPrice: roundSig(entry),
             invalidationPrice: roundSig(obHigh + atr * 0.35),
             distancePercent: Number((((entry - safePrice) / safePrice) * 100).toFixed(2)),
-            strength: overlapsFvg ? 95 : 88,
+            strength: overlapsFvg ? 96 : 87,
             hasFvgConfluence: overlapsFvg,
           });
           bearObFound += 1;
@@ -822,7 +902,7 @@ export function detectPoiZones(closedCandles: Candle[], livePrice: number): PoiA
           entryPrice: roundSig(ote618),
           invalidationPrice: roundSig(swingLow - atr * 0.25),
           distancePercent: Number(distPct.toFixed(2)),
-          strength: 80,
+          strength: 78,
         });
       }
     } else if (lowIdx > highIdx) {
@@ -840,85 +920,82 @@ export function detectPoiZones(closedCandles: Candle[], livePrice: number): PoiA
           entryPrice: roundSig(ote618),
           invalidationPrice: roundSig(swingHigh + atr * 0.25),
           distancePercent: Number(distPct.toFixed(2)),
-          strength: 80,
+          strength: 78,
         });
       }
     }
   }
 
-  // 4. Dynamic S/R Flip & EMA20 / VWAP Pullback Fallback Zones (guarantees Limit Pullback never chases top/bottom)
-  const bullDynamicRef =
-    supports[0] && supports[0] < safePrice * 0.997 && (safePrice - supports[0]) / safePrice <= 0.045
-      ? {
-          kind: 'SR_FLIP' as PoiZoneKind,
-          label: 'Key Support / S-R Flip Retest',
-          entry: supports[0],
-          low: supports[0] - atr * 0.4,
-          high: supports[0] + atr * 0.15,
-          inv: supports[0] - atr * 0.9,
-          str: 76,
-        }
-      : {
-          kind: 'EMA_VWAP' as PoiZoneKind,
-          label: 'Pullback Dinamis EMA20 / VWAP',
-          entry: Math.min(ema20, vwap, safePrice - atr * 0.45),
-          low: Math.min(ema20, vwap, safePrice - atr * 0.45) - atr * 0.5,
-          high: Math.min(ema20, vwap, safePrice - atr * 0.45) + atr * 0.15,
-          inv: Math.min(ema20, vwap, safePrice - atr * 0.45) - atr * 1.35,
-          str: 70,
-        };
+  // 4A. Key S-R Flip / Structure Retest Zones (proven high-edge pattern, ranked above FVG Only)
+  if (
+    supports[0] &&
+    supports[0] < safePrice * 0.998 &&
+    (safePrice - supports[0]) / safePrice <= 0.058
+  ) {
+    bullishZones.push({
+      id: 'bull-sr-flip',
+      side: 'LONG',
+      kind: 'SR_FLIP',
+      label: 'Key Support / S-R Flip Retest',
+      zoneLow: roundSig(Math.max(supports[0] - atr * 0.4, safePrice * 0.5)),
+      zoneHigh: roundSig(Math.min(supports[0] + atr * 0.15, safePrice)),
+      entryPrice: roundSig(Math.max(supports[0], safePrice * 0.6)),
+      invalidationPrice: roundSig(Math.max(supports[0] - atr * 0.95, safePrice * 0.45)),
+      distancePercent: Number((((supports[0] - safePrice) / safePrice) * 100).toFixed(2)),
+      strength: 84,
+    });
+  }
 
-  bullishZones.push({
-    id: 'bull-dynamic',
-    side: 'LONG',
-    kind: bullDynamicRef.kind,
-    label: bullDynamicRef.label,
-    zoneLow: roundSig(Math.max(bullDynamicRef.low, safePrice * 0.5)),
-    zoneHigh: roundSig(Math.min(bullDynamicRef.high, safePrice)),
-    entryPrice: roundSig(Math.max(bullDynamicRef.entry, safePrice * 0.6)),
-    invalidationPrice: roundSig(Math.max(bullDynamicRef.inv, safePrice * 0.45)),
-    distancePercent: Number((((bullDynamicRef.entry - safePrice) / safePrice) * 100).toFixed(2)),
-    strength: bullDynamicRef.str,
-  });
-
-  const bearDynamicRef =
+  if (
     resistances[0] &&
-    resistances[0] > safePrice * 1.003 &&
-    (resistances[0] - safePrice) / safePrice <= 0.045
-      ? {
-          kind: 'SR_FLIP' as PoiZoneKind,
-          label: 'Key Resistance / S-R Flip Retest',
-          entry: resistances[0],
-          low: resistances[0] - atr * 0.15,
-          high: resistances[0] + atr * 0.4,
-          inv: resistances[0] + atr * 0.9,
-          str: 76,
-        }
-      : {
-          kind: 'EMA_VWAP' as PoiZoneKind,
-          label: 'Pullback Dinamis EMA20 / VWAP',
-          entry: Math.max(ema20, vwap, safePrice + atr * 0.45),
-          low: Math.max(ema20, vwap, safePrice + atr * 0.45) - atr * 0.15,
-          high: Math.max(ema20, vwap, safePrice + atr * 0.45) + atr * 0.5,
-          inv: Math.max(ema20, vwap, safePrice + atr * 0.45) + atr * 1.35,
-          str: 70,
-        };
+    resistances[0] > safePrice * 1.002 &&
+    (resistances[0] - safePrice) / safePrice <= 0.058
+  ) {
+    bearishZones.push({
+      id: 'bear-sr-flip',
+      side: 'SHORT',
+      kind: 'SR_FLIP',
+      label: 'Key Resistance / S-R Flip Retest',
+      zoneLow: roundSig(Math.max(resistances[0] - atr * 0.15, safePrice)),
+      zoneHigh: roundSig(resistances[0] + atr * 0.4),
+      entryPrice: roundSig(resistances[0]),
+      invalidationPrice: roundSig(resistances[0] + atr * 0.95),
+      distancePercent: Number((((resistances[0] - safePrice) / safePrice) * 100).toFixed(2)),
+      strength: 84,
+    });
+  }
 
-  bearishZones.push({
-    id: 'bear-dynamic',
-    side: 'SHORT',
-    kind: bearDynamicRef.kind,
-    label: bearDynamicRef.label,
-    zoneLow: roundSig(Math.max(bearDynamicRef.low, safePrice)),
-    zoneHigh: roundSig(bearDynamicRef.high),
-    entryPrice: roundSig(bearDynamicRef.entry),
-    invalidationPrice: roundSig(bearDynamicRef.inv),
-    distancePercent: Number((((bearDynamicRef.entry - safePrice) / safePrice) * 100).toFixed(2)),
-    strength: bearDynamicRef.str,
+  // 4B. Dynamic EMA20 / VWAP Pullback Zones (always available for strong-trend pullbacks)
+  const bullEmaEntry = Math.min(ema20, vwap, safePrice - atr * 0.35);
+  bullishZones.push({
+    id: 'bull-ema-vwap',
+    side: 'LONG',
+    kind: 'EMA_VWAP',
+    label: 'Pullback Dinamis EMA20 / VWAP',
+    zoneLow: roundSig(Math.max(bullEmaEntry - atr * 0.5, safePrice * 0.5)),
+    zoneHigh: roundSig(Math.min(bullEmaEntry + atr * 0.15, safePrice)),
+    entryPrice: roundSig(Math.max(bullEmaEntry, safePrice * 0.6)),
+    invalidationPrice: roundSig(Math.max(bullEmaEntry - atr * 1.4, safePrice * 0.45)),
+    distancePercent: Number((((bullEmaEntry - safePrice) / safePrice) * 100).toFixed(2)),
+    strength: 74,
   });
 
-  // Sort zones by strength (favoring OB+FVG > OB > FVG > OTE > S/R > EMA) while penalizing overly distant zones
-  const rankPoi = (z: PoiZone) => z.strength - Math.abs(z.distancePercent) * 2.2;
+  const bearEmaEntry = Math.max(ema20, vwap, safePrice + atr * 0.35);
+  bearishZones.push({
+    id: 'bear-ema-vwap',
+    side: 'SHORT',
+    kind: 'EMA_VWAP',
+    label: 'Pullback Dinamis EMA20 / VWAP',
+    zoneLow: roundSig(Math.max(bearEmaEntry - atr * 0.15, safePrice)),
+    zoneHigh: roundSig(bearEmaEntry + atr * 0.5),
+    entryPrice: roundSig(bearEmaEntry),
+    invalidationPrice: roundSig(bearEmaEntry + atr * 1.4),
+    distancePercent: Number((((bearEmaEntry - safePrice) / safePrice) * 100).toFixed(2)),
+    strength: 74,
+  });
+
+  // Sort zones by proven live edge (OB+FVG > OB > SR_FLIP > OTE > EMA_VWAP > FVG Only) while penalizing overly distant zones
+  const rankPoi = (z: PoiZone) => z.strength - Math.abs(z.distancePercent) * 2.0;
   bullishZones.sort((a, b) => rankPoi(b) - rankPoi(a));
   bearishZones.sort((a, b) => rankPoi(b) - rankPoi(a));
 

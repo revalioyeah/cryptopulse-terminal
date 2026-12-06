@@ -18,7 +18,9 @@ import type {
   AutoSignalMode,
   AutoSignalRule,
   BacktestGrade,
+  FuturesSignalTier,
   ScannerDirectionFilter,
+  ScannerSensitivity,
   ScannerUniverseScope,
 } from '../../types';
 import { useAutoScanner } from '../../hooks/useAutoScanner';
@@ -60,6 +62,53 @@ const MIN_VOLUME_OPTIONS = [
 
 const GRADE_OPTIONS: BacktestGrade[] = ['B', 'B+', 'A', 'A+'];
 
+const SENSITIVITY_OPTIONS: Array<{
+  id: ScannerSensitivity;
+  label: string;
+  desc: string;
+  minScore: number;
+  minPf: number;
+  minGrade: BacktestGrade;
+}> = [
+  {
+    id: 'STRICT',
+    label: 'Strict',
+    desc: 'Ketat (A+ ≥82, A ≥72)',
+    minScore: 72,
+    minPf: 1.25,
+    minGrade: 'A',
+  },
+  {
+    id: 'BALANCED',
+    label: 'Balanced',
+    desc: 'Default (A+ ≥78, A ≥65, B ≥55)',
+    minScore: 65,
+    minPf: 1.05,
+    minGrade: 'B+',
+  },
+  {
+    id: 'AGGRESSIVE',
+    label: 'Aggressive',
+    desc: 'Luas (A+ ≥74, A ≥60, B ≥50)',
+    minScore: 60,
+    minPf: 0.95,
+    minGrade: 'B',
+  },
+];
+
+type AuditTierFilter = 'ALL' | FuturesSignalTier;
+
+function formatPatternTag(pattern?: string): string | null {
+  if (!pattern) return null;
+  if (pattern === 'OB_FVG') return 'OB+FVG';
+  if (pattern === 'SR_FLIP') return 'S-R Flip';
+  if (pattern === 'EMA_VWAP_PULLBACK') return 'EMA/VWAP';
+  if (pattern === 'OB') return 'Order Block';
+  if (pattern === 'OTE') return 'Fib OTE';
+  if (pattern === 'FVG_ONLY') return 'FVG Only';
+  return pattern;
+}
+
 export function AutoSignalBotPanel() {
   const {
     scannerConfig,
@@ -80,11 +129,19 @@ export function AutoSignalBotPanel() {
   const openAnalysis = useAppStore((s) => s.openAnalysis);
   const openSetupForCoin = useAppStore((s) => s.openSetupForCoin);
   const [showAuditList, setShowAuditList] = useState(true);
+  const [auditTierFilter, setAuditTierFilter] = useState<AuditTierFilter>('ALL');
 
+  const activeSensitivity: ScannerSensitivity = scannerConfig.sensitivity ?? 'BALANCED';
   const isBoth = scannerConfig.mode === 'BOTH';
   const showFutures = scannerConfig.mode === 'FUTURES' || isBoth;
   const showSpot = scannerConfig.mode === 'SPOT_DCA' || isBoth;
   const isFutures = showFutures;
+
+  const filteredAudits = lastFuturesReport
+    ? lastFuturesReport.audits.filter((a) =>
+        auditTierFilter === 'ALL' ? true : a.tier === auditTierFilter,
+      )
+    : [];
 
   return (
     <section aria-label="Auto-Signal Scanner Bot" className="cp-card p-4">
@@ -117,9 +174,9 @@ export function AutoSignalBotPanel() {
             </div>
             <p className="text-xs text-[#848E9C]">
               {isBoth
-                ? 'Dual Engine Aktif: Scan Futures Pro 8-Layer (Kline 500b + Funding/OI + RS BTC + Directional BT) + Spot Funnel 100 Coin dalam 1 siklus.'
+                ? 'Dual Engine Aktif: Tiered Futures Pro (40 Pair · 1000b 4H · OB+FVG/S-R Flip/EMA · Skor 0-100) + Spot Funnel 100 Coin.'
                 : showFutures
-                  ? '8-Layer Institutional Futures (Long & Short): 24 Kandidat Likuid · Funding/OI Anti-Squeeze · RS vs BTC · ATR% & Wick Guard · Directional Backtest 500b.'
+                  ? 'Tiered Weighted Futures Pro (40 Pair · 1000b 4H): Tier A+ (≥78), Tier A (65-77), Watchlist B (55-64) + HTF Mode Range Guard.'
                   : 'Spot Funnel 100 Coin: Outperformance vs BTC → Tokenomic MCap/FDV → Trend 1D/4H Real → Layak Watchlist + 3-Layer DCA.'}
             </p>
           </div>
@@ -605,6 +662,47 @@ export function AutoSignalBotPanel() {
         </div>
       </div>
 
+      {/* Sensitivity Preset Bar for Futures (Strict / Balanced Default / Aggressive) */}
+      {isFutures && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#848E9C]">
+              Sensitivitas Filter:
+            </span>
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
+              {SENSITIVITY_OPTIONS.map((opt) => {
+                const selected = activeSensitivity === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    id={`btn-sensitivity-${opt.id.toLowerCase()}`}
+                    type="button"
+                    onClick={() =>
+                      updateScannerConfig({
+                        sensitivity: opt.id,
+                        minConfluenceScore: opt.minScore,
+                        minProfitFactor: opt.minPf,
+                        minBacktestGrade: opt.minGrade,
+                      })
+                    }
+                    className={`min-h-[30px] rounded-md px-2.5 text-[11px] font-semibold transition ${
+                      selected
+                        ? 'bg-[#F0B90B] text-[#0B0E11]'
+                        : 'text-[#848E9C] hover:text-[#EAECEF]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <span className="text-[11px] text-[#848E9C]">
+            {SENSITIVITY_OPTIONS.find((o) => o.id === activeSensitivity)?.desc} · Telegram &amp; Auto-Save: Tier A+ &amp; A
+          </span>
+        </div>
+      )}
+
       {/* Mode-Specific Diagnostic Output */}
       {isFutures && lastFuturesReport && (
         <div className="mt-4 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
@@ -616,11 +714,17 @@ export function AutoSignalBotPanel() {
             <div className="flex flex-wrap items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-[#F0B90B]" />
               <span className="text-xs font-semibold text-[#EAECEF]">
-                Audit Quality Gate Futures ({lastFuturesReport.timeframe.toUpperCase()} / HTF{' '}
-                {lastFuturesReport.htfTimeframe.toUpperCase()})
+                Audit Tiered Futures ({lastFuturesReport.timeframe.toUpperCase()} / HTF{' '}
+                {lastFuturesReport.htfTimeframe.toUpperCase()} · {lastFuturesReport.sensitivity})
               </span>
-              <span className="font-mono tabular-nums rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] text-[#EAECEF]">
-                Lolos {lastFuturesReport.passedCount} / {lastFuturesReport.evaluatedCount} koin
+              <span className="font-mono tabular-nums rounded bg-[#00C087]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#00C087]">
+                A+: {lastFuturesReport.tierAPlusCount}
+              </span>
+              <span className="font-mono tabular-nums rounded bg-[#38BDF8]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#38BDF8]">
+                A: {lastFuturesReport.tierACount}
+              </span>
+              <span className="font-mono tabular-nums rounded bg-[#F0B90B]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
+                Watchlist B: {lastFuturesReport.tierBCount}
               </span>
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -644,125 +748,218 @@ export function AutoSignalBotPanel() {
             </span>
           </button>
 
+          {/* Compact Filter Funnel Counter Strip */}
+          {lastFuturesReport.funnel && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.06] bg-[#161A1E] px-2.5 py-1.5 font-mono tabular-nums text-[10px] text-[#848E9C]">
+              <span className="font-semibold text-[#EAECEF]">
+                {lastFuturesReport.funnel.evaluated} Pair
+              </span>
+              <span>→</span>
+              <span>{lastFuturesReport.funnel.volatilityOk} Volatilitas OK</span>
+              <span>→</span>
+              <span>{lastFuturesReport.funnel.structureValid} Struktur Valid</span>
+              <span>→</span>
+              <span>{lastFuturesReport.funnel.poiReady} POI Siap</span>
+              <span>→</span>
+              <span className="font-bold text-[#00C087]">
+                {lastFuturesReport.funnel.tierAPlus + lastFuturesReport.funnel.tierA} Setup Lolos
+              </span>
+              {lastFuturesReport.funnel.tierBWatchlist > 0 && (
+                <span className="font-semibold text-[#F0B90B]">
+                  (+{lastFuturesReport.funnel.tierBWatchlist} Watchlist B)
+                </span>
+              )}
+            </div>
+          )}
+
           {showAuditList && (
-            <div className="cp-scrollbar mt-2.5 max-h-56 space-y-1.5 overflow-y-auto pr-1">
-              {lastFuturesReport.audits.map((a) => (
-                <div
-                  key={a.symbol}
-                  className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${
-                    a.passed
-                      ? 'border-[#00C087]/40 bg-[#00C087]/5'
-                      : 'border-[#2B3139] bg-[#161A1E]/80'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {a.passed ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#00C087]" />
-                      ) : (
-                        <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F6465D]" />
-                      )}
-                      <CoinLogo symbol={a.baseAsset} size={18} />
-                      <span className="font-bold text-[#EAECEF]">{a.baseAsset}</span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          a.direction === 'LONG'
-                            ? 'bg-[#00C087]/15 text-[#00C087]'
-                            : 'bg-[#F6465D]/15 text-[#F6465D]'
+            <>
+              {/* Audit Tier Filter Pills */}
+              <div className="mt-2.5 flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: 'ALL', label: `Semua (${lastFuturesReport.audits.length})` },
+                    { id: 'A+', label: `Tier A+ (${lastFuturesReport.tierAPlusCount})` },
+                    { id: 'A', label: `Tier A (${lastFuturesReport.tierACount})` },
+                    { id: 'B', label: `Watchlist B (${lastFuturesReport.tierBCount})` },
+                    {
+                      id: 'REJECTED',
+                      label: `Ditolak (${lastFuturesReport.audits.filter((x) => x.tier === 'REJECTED').length})`,
+                    },
+                  ] as const
+                ).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setAuditTierFilter(pill.id)}
+                    className={`font-mono tabular-nums min-h-[28px] rounded-lg px-2 text-[10px] font-semibold transition ${
+                      auditTierFilter === pill.id
+                        ? 'bg-[#F0B90B] text-[#0B0E11]'
+                        : 'bg-[#161A1E] text-[#848E9C] hover:text-[#EAECEF]'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="cp-scrollbar mt-2 max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                {filteredAudits.length === 0 ? (
+                  <p className="py-3 text-center text-[11px] text-[#5E6673]">
+                    Tidak ada kandidat pada kategori tier ini.
+                  </p>
+                ) : (
+                  filteredAudits.map((a) => {
+                    const tierBadgeClass =
+                      a.tier === 'A+'
+                        ? 'bg-[#00C087] text-[#0B0E11]'
+                        : a.tier === 'A'
+                          ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
+                          : a.tier === 'B'
+                            ? 'bg-[#F0B90B]/15 text-[#F0B90B] border border-[#F0B90B]/40'
+                            : 'bg-[#1E2329] text-[#848E9C]';
+                    const patternTag = formatPatternTag(a.patternType);
+
+                    return (
+                      <div
+                        key={a.symbol}
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+                          a.tier === 'A+'
+                            ? 'border-[#00C087]/50 bg-[#00C087]/8'
+                            : a.tier === 'A'
+                              ? 'border-[#38BDF8]/40 bg-[#38BDF8]/5'
+                              : a.tier === 'B'
+                                ? 'border-[#F0B90B]/35 bg-[#F0B90B]/5'
+                                : 'border-[#2B3139] bg-[#161A1E]/80'
                         }`}
                       >
-                        {a.direction}
-                      </span>
-                      <span className="font-mono tabular-nums text-[11px] text-[#F0B90B]">
-                        Skor {a.confluenceScore} · Grade {a.backtestGrade} (PF {a.profitFactor})
-                      </span>
-                      <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
-                        RSI {a.rsi14} · ADX {a.adx14} · Vol {a.volumeRatio}x · HTF {a.htfTrend}
-                        {a.atrPercent !== undefined ? ` · ATR ${a.atrPercent}%` : ''}
-                      </span>
-                      {a.fundingRate8h !== undefined && (
-                        <span
-                          className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] ${
-                            Math.abs(a.fundingRate8h) >= 0.05
-                              ? 'bg-[#F6465D]/15 text-[#F6465D]'
-                              : 'bg-[#1E2329] text-[#EAECEF]'
-                          }`}
-                        >
-                          Fund {a.fundingRate8h >= 0 ? '+' : ''}
-                          {a.fundingRate8h.toFixed(3)}%
-                        </span>
-                      )}
-                      {a.rsVsBtc24h !== undefined && (
-                        <span
-                          className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] ${
-                            (a.direction === 'LONG' && a.rsVsBtc24h >= 0) ||
-                            (a.direction === 'SHORT' && a.rsVsBtc24h <= 0)
-                              ? 'bg-[#00C087]/15 text-[#00C087]'
-                              : 'bg-[#1E2329] text-[#848E9C]'
-                          }`}
-                        >
-                          RS {a.rsVsBtc24h >= 0 ? '+' : ''}
-                          {a.rsVsBtc24h}%
-                        </span>
-                      )}
-                      {a.poiLabel && a.poiEntryPrice && (
-                        <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] text-[#38BDF8]">
-                          Limit {a.poiLabel} @ {formatPrice(a.poiEntryPrice)} ({(a.poiDistancePercent ?? 0) >= 0 ? '+' : ''}
-                          {a.poiDistancePercent ?? 0}%)
-                        </span>
-                      )}
-                      {a.whaleNote && (
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                            a.whaleAligned === 'ALIGNED'
-                              ? 'bg-[#00C087]/15 text-[#00C087]'
-                              : 'bg-[#F6465D]/15 text-[#F6465D]'
-                          }`}
-                        >
-                          {a.whaleNote}
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className={`mt-0.5 text-[11px] ${
-                        a.passed ? 'text-[#00C087]' : 'text-[#848E9C]'
-                      }`}
-                    >
-                      {a.passed
-                        ? `LOLOS: ${a.reasons.join(' · ')} (Ruang S/R 1:${a.rrToResistance})`
-                        : `Ditolak: ${a.rejectReason}`}
-                    </p>
-                  </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {a.passed ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#00C087]" />
+                            ) : a.tier === 'B' ? (
+                              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#F0B90B]" />
+                            ) : (
+                              <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F6465D]" />
+                            )}
+                            <span className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${tierBadgeClass}`}>
+                              {a.tier === 'B' ? 'Watch B' : a.tier === 'REJECTED' ? 'Skip' : `Tier ${a.tier}`}
+                            </span>
+                            <CoinLogo symbol={a.baseAsset} size={18} />
+                            <span className="font-bold text-[#EAECEF]">{a.baseAsset}</span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                a.direction === 'LONG'
+                                  ? 'bg-[#00C087]/15 text-[#00C087]'
+                                  : 'bg-[#F6465D]/15 text-[#F6465D]'
+                              }`}
+                            >
+                              {a.direction}
+                            </span>
+                            {patternTag && (
+                              <span className="rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] font-semibold text-[#EAECEF]">
+                                {patternTag}
+                              </span>
+                            )}
+                            <span className="font-mono tabular-nums text-[11px] text-[#F0B90B]">
+                              Skor {a.confluenceScore} · BT {a.backtestGrade} (PF {a.profitFactor}
+                              {a.backtestTrades !== undefined ? `, ${a.backtestTrades}t` : ''})
+                            </span>
+                            {a.oosVerdict && (
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                  a.oosVerdict === 'ROBUST'
+                                    ? 'bg-[#00C087]/15 text-[#00C087]'
+                                    : a.oosVerdict === 'LIMITED'
+                                      ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                                      : a.oosVerdict === 'OVERFIT'
+                                        ? 'bg-[#F6465D]/15 text-[#F6465D]'
+                                        : 'bg-[#1E2329] text-[#848E9C]'
+                                }`}
+                              >
+                                OOS {a.oosVerdict}
+                              </span>
+                            )}
+                            {a.slPercent !== undefined && (
+                              <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
+                                SL {a.slPercent}%
+                              </span>
+                            )}
+                            <span className="font-mono tabular-nums text-[10px] text-[#848E9C]">
+                              RSI {a.rsi14} · ADX {a.adx14} · HTF {a.htfTrend}
+                            </span>
+                            {a.poiLabel && a.poiEntryPrice && (
+                              <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] text-[#38BDF8]">
+                                Limit @ {formatPrice(a.poiEntryPrice)} ({(a.poiDistancePercent ?? 0) >= 0 ? '+' : ''}
+                                {a.poiDistancePercent ?? 0}%)
+                              </span>
+                            )}
+                            {a.regimeWarning && (
+                              <span className="rounded bg-[#F0B90B]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#F0B90B]">
+                                ⚠️ {a.regimeWarning}
+                              </span>
+                            )}
+                            {a.whaleNote && (
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                  a.whaleAligned === 'ALIGNED'
+                                    ? 'bg-[#00C087]/15 text-[#00C087]'
+                                    : 'bg-[#F6465D]/15 text-[#F6465D]'
+                                }`}
+                              >
+                                {a.whaleNote}
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className={`mt-0.5 text-[11px] ${
+                              a.passed
+                                ? 'text-[#00C087]'
+                                : a.tier === 'B'
+                                  ? 'text-[#F0B90B]'
+                                  : 'text-[#848E9C]'
+                            }`}
+                          >
+                            {a.passed
+                              ? `LOLOS (${a.tier}): ${a.reasons.join(' · ')}${a.warnings && a.warnings.length > 0 ? ` · ⚠️ ${a.warnings[0]}` : ''}`
+                              : a.tier === 'B'
+                                ? `WATCHLIST: ${a.reasons.join(' · ')}${a.warnings && a.warnings.length > 0 ? ` · ${a.warnings[0]}` : ''}`
+                                : `Ditolak: ${a.rejectReason}`}
+                          </p>
+                        </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openAnalysis(a.symbol)}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] text-[#EAECEF] hover:border-[#F0B90B]/60 hover:text-[#F0B90B]"
-                    >
-                      <CandlestickChart className="h-3 w-3" />
-                      Chart
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openSetupForCoin(a.symbol, 'FUTURES', {
-                          direction: a.direction,
-                          timeframe: lastFuturesReport.timeframe,
-                          entryMode: 'LAYERING',
-                          entryPrice: a.poiEntryPrice,
-                          poiLabel: a.poiLabel,
-                        })
-                      }
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#F0B90B]/15 px-2.5 text-[11px] font-semibold text-[#F0B90B] hover:bg-[#F0B90B] hover:text-[#0B0E11]"
-                    >
-                      <ShieldCheck className="h-3 w-3" />
-                      POI
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openAnalysis(a.symbol)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 text-[11px] text-[#EAECEF] hover:border-[#F0B90B]/60 hover:text-[#F0B90B]"
+                          >
+                            <CandlestickChart className="h-3 w-3" />
+                            Chart
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openSetupForCoin(a.symbol, 'FUTURES', {
+                                direction: a.direction,
+                                timeframe: lastFuturesReport.timeframe,
+                                entryMode: 'LAYERING',
+                                entryPrice: a.poiEntryPrice,
+                                poiLabel: a.poiLabel,
+                              })
+                            }
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#F0B90B]/15 px-2.5 text-[11px] font-semibold text-[#F0B90B] hover:bg-[#F0B90B] hover:text-[#0B0E11]"
+                          >
+                            <ShieldCheck className="h-3 w-3" />
+                            POI
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
           )}
         </div>
       )}

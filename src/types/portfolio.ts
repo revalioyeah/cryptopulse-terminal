@@ -19,14 +19,17 @@ export type ActivityAction =
   | 'SPOT_DCA'
   | 'SPOT_EDIT'
   | 'SPOT_SELL_TP'
+  | 'SPOT_CUT_LOSS'
   | 'USDT_DEPOSIT'
   | 'USDT_WITHDRAW'
   | 'USDT_SET_BALANCE'
   | 'FUTURES_HIT_TP'
+  | 'FUTURES_BREAKEVEN'
   | 'FUTURES_HIT_SL';
 
 export interface ActivityLog {
   id: string;
+  setupId?: string;
   category: ActivityCategory;
   action: ActivityAction;
   symbol?: string;

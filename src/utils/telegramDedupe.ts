@@ -69,7 +69,7 @@ export function getDuplicateBlockReason(
     const recentClosedFut = ctx.futuresSetups.find((s) => {
       if (s.symbol !== log.symbol) return false;
       if (s.direction !== log.direction) return false;
-      if (s.status !== 'Hit TP' && s.status !== 'Hit SL') return false;
+      if (s.status !== 'Hit TP' && s.status !== 'Breakeven' && s.status !== 'Hit SL') return false;
       const closedTime = s.closedAt ?? s.updatedAt ?? s.createdAt;
       return nowMs - closedTime < closedCooloffMs;
     });
@@ -89,7 +89,7 @@ export function getDuplicateBlockReason(
 
     const recentClosedSpot = ctx.spotSetups.find((s) => {
       if (s.symbol !== log.symbol) return false;
-      if (s.status !== 'Hit TP' && s.status !== 'Hit SL') return false;
+      if (s.status !== 'Hit TP' && s.status !== 'Breakeven' && s.status !== 'Hit SL') return false;
       const closedTime = s.updatedAt ?? s.createdAt;
       return nowMs - closedTime < closedCooloffMs;
     });

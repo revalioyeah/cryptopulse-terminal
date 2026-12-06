@@ -128,9 +128,12 @@ export function PortfolioPage() {
     const totalCostBasis = enriched.reduce((acc, item) => acc + item.totalCostUsdt, 0);
     const totalRealizedSpot = enriched.reduce((acc, item) => acc + item.realizedPnlUsdt, 0);
 
-    // Use SPOT_SELL_TP ledger as source of truth so 100%-closed coins & negative cut-losses are never dropped
+    // Use SPOT_SELL_TP + SPOT_CUT_LOSS ledger as source of truth so 100%-closed coins & negative cut-losses are never dropped
     const spotSellLogs = activityLogs.filter(
-      (l) => l.action === 'SPOT_SELL_TP' && l.pnlUsdt !== undefined && Number.isFinite(l.pnlUsdt),
+      (l) =>
+        (l.action === 'SPOT_SELL_TP' || l.action === 'SPOT_CUT_LOSS') &&
+        l.pnlUsdt !== undefined &&
+        Number.isFinite(l.pnlUsdt),
     );
     const closedSpotRealized = spotSellLogs.reduce((acc, l) => acc + (l.pnlUsdt ?? 0), 0);
     const realizedTp = spotSellLogs.length > 0 ? closedSpotRealized : totalRealizedSpot;
@@ -863,10 +866,16 @@ export function PortfolioPage() {
                   log.category === 'FUTURES'
                     ? log.action === 'FUTURES_HIT_TP'
                       ? 'bg-[#00C087]/15 text-[#00C087]'
-                      : 'bg-[#F6465D]/15 text-[#F6465D]'
+                      : log.action === 'FUTURES_BREAKEVEN'
+                        ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                        : 'bg-[#F6465D]/15 text-[#F6465D]'
                     : log.category === 'USDT_CASH'
                       ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
-                      : 'bg-[#38BDF8]/15 text-[#38BDF8]';
+                      : log.action === 'SPOT_CUT_LOSS'
+                        ? 'bg-[#F6465D]/15 text-[#F6465D]'
+                        : log.action === 'SPOT_SELL_TP'
+                          ? 'bg-[#00C087]/15 text-[#00C087]'
+                          : 'bg-[#38BDF8]/15 text-[#38BDF8]';
 
                 return (
                   <div

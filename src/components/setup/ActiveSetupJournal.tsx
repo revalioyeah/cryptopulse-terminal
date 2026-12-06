@@ -5,6 +5,8 @@ import {
   CandlestickChart,
   CheckCircle2,
   Download,
+  Lock,
+  Pencil,
   Play,
   Send,
   SlidersHorizontal,
@@ -23,21 +25,27 @@ import { formatFuturesSetupTelegram, formatSpotSetupTelegram } from '../../utils
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { CoinLogo } from '../ui/CoinLogo';
 
-const STATUS_OPTIONS: SetupStatus[] = ['Waiting', 'Running', 'Hit TP', 'Hit SL'];
+const STATUS_OPTIONS: SetupStatus[] = ['Waiting', 'Running', 'Hit TP', 'Breakeven', 'Hit SL'];
+const SPOT_STATUS_OPTIONS: SetupStatus[] = ['Waiting', 'Running', 'Hit TP', 'Hit SL'];
 type JournalStatusFilter = 'ALL' | 'RUNNING' | 'WAITING' | 'CLOSED';
 
 const STATUS_SORT_ORDER: Record<SetupStatus, number> = {
   Running: 0,
   Waiting: 1,
   'Hit TP': 2,
-  'Hit SL': 3,
+  Breakeven: 3,
+  'Hit SL': 4,
 };
+
+function isClosedStatus(status: SetupStatus): boolean {
+  return status === 'Hit TP' || status === 'Breakeven' || status === 'Hit SL';
+}
 
 function matchesStatusFilter(status: SetupStatus, filter: JournalStatusFilter): boolean {
   if (filter === 'ALL') return true;
   if (filter === 'RUNNING') return status === 'Running';
   if (filter === 'WAITING') return status === 'Waiting';
-  return status === 'Hit TP' || status === 'Hit SL';
+  return isClosedStatus(status);
 }
 
 function getFuturesLiveTriggerBadge(
@@ -126,7 +134,10 @@ export function ActiveSetupJournal() {
   const pushToast = useAppStore((s) => s.pushToast);
   const openSettingsModal = useAppStore((s) => s.openSettingsModal);
 
-  const addActivityLog = usePortfolioStore((s) => s.addActivityLog);
+  const upsertFuturesActivityLog = usePortfolioStore((s) => s.upsertFuturesActivityLog);
+  const removeFuturesActivityLogBySetupId = usePortfolioStore(
+    (s) => s.removeFuturesActivityLogBySetupId,
+  );
   const buyOrDcaSpot = usePortfolioStore((s) => s.buyOrDcaSpot);
   const activityLogs = usePortfolioStore((s) => s.activityLogs);
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
@@ -135,6 +146,7 @@ export function ActiveSetupJournal() {
   const [statusFilter, setStatusFilter] = useState<JournalStatusFilter>('ALL');
   const [customPnlId, setCustomPnlId] = useState<string | null>(null);
   const [customPnlInput, setCustomPnlInput] = useState<string>('');
+  const [editingClosedId, setEditingClosedId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     type: 'FUTURES' | 'SPOT';
     id: string;
@@ -180,14 +192,22 @@ export function ActiveSetupJournal() {
       );
   }, [spotSetups, statusFilter]);
 
-  // Upgraded Summary Statistics + Strategy Optimizer (True Win vs BEP vs Loss, Payoff Ratio, Avg SL%, Leak Detector)
+  // Upgraded Summary Statistics + Strategy Optimizer (True Win vs Breakeven vs Loss, Payoff Ratio, Avg SL%, Leak Detector)
   const stats = useMemo(() => {
-    const closed = futuresSetups.filter((s) => s.status === 'Hit TP' || s.status === 'Hit SL');
-    const wins = closed.filter((s) => (s.realizedPnlUsdt ?? 0) > 0);
-    const beps = closed.filter((s) => (s.realizedPnlUsdt ?? 0) === 0);
-    const losses = closed.filter((s) => (s.realizedPnlUsdt ?? 0) < 0);
+    const closed = futuresSetups.filter((s) => isClosedStatus(s.status));
+    const beps = closed.filter(
+      (s) => s.status === 'Breakeven' || (s.realizedPnlUsdt ?? 0) === 0,
+    );
+    const wins = closed.filter(
+      (s) => s.status !== 'Breakeven' && (s.realizedPnlUsdt ?? 0) > 0,
+    );
+    const losses = closed.filter(
+      (s) => s.status !== 'Breakeven' && (s.realizedPnlUsdt ?? 0) < 0,
+    );
 
     const winRate = closed.length > 0 ? (wins.length / closed.length) * 100 : 0;
+    const decidedCount = wins.length + losses.length;
+    const decidedWinRate = decidedCount > 0 ? (wins.length / decidedCount) * 100 : 0;
     const nonLossRate = closed.length > 0 ? ((wins.length + beps.length) / closed.length) * 100 : 0;
     const activeRiskUsdt = futuresSetups
       .filter((s) => s.status === 'Waiting' || s.status === 'Running')
@@ -325,6 +345,7 @@ export function ActiveSetupJournal() {
       bepCount: beps.length,
       lossCount: losses.length,
       winRate,
+      decidedWinRate,
       nonLossRate,
       profitFactor,
       payoffRatio,
@@ -349,38 +370,88 @@ export function ActiveSetupJournal() {
     nextStatus: SetupStatus,
     customPnlUsdt?: number,
     outcomeLabel?: string,
+    allowLockedOverride = false,
   ) => {
     const prev = setup.status;
-    updateFuturesSetupStatus(setup.id, nextStatus, customPnlUsdt);
+    const prevClosed = isClosedStatus(prev);
+    const nextClosed = isClosedStatus(nextStatus);
 
-    if ((nextStatus === 'Hit TP' || nextStatus === 'Hit SL') && (prev !== nextStatus || customPnlUsdt !== undefined)) {
+    // Status-lock idempotency guard: prevent accidental duplicate triggers on already-closed setups
+    if (prevClosed && !allowLockedOverride) {
+      pushToast(
+        `Status ${setup.baseAsset} Terkunci`,
+        'Klik tombol "Koreksi Hasil" terlebih dahulu untuk mengubah hasil trade tanpa menduplikasi log.',
+        'info',
+      );
+      return;
+    }
+
+    // Normalize explicit Breakeven status whenever realized PnL === 0
+    const effectiveStatus: SetupStatus =
+      nextClosed && customPnlUsdt === 0 ? 'Breakeven' : nextStatus;
+
+    updateFuturesSetupStatus(setup.id, effectiveStatus, customPnlUsdt);
+
+    if (effectiveStatus === 'Waiting' || effectiveStatus === 'Running') {
+      removeFuturesActivityLogBySetupId(setup.id);
+      pushToast(
+        `${setup.baseAsset} Dibuka Kembali (${effectiveStatus})`,
+        'Log hasil penutupan sebelumnya dibersihkan agar tidak terjadi duplikasi.',
+        'info',
+      );
+    } else if (isClosedStatus(effectiveStatus)) {
       const pnl =
-        customPnlUsdt !== undefined
-          ? customPnlUsdt
-          : nextStatus === 'Hit TP'
-            ? computeFuturesOutcomePnl(setup, 'BLENDED_TP')
-            : computeFuturesOutcomePnl(setup, 'SL');
+        effectiveStatus === 'Breakeven'
+          ? 0
+          : customPnlUsdt !== undefined
+            ? customPnlUsdt
+            : effectiveStatus === 'Hit TP'
+              ? computeFuturesOutcomePnl(setup, 'BLENDED_TP')
+              : computeFuturesOutcomePnl(setup, 'SL');
 
-      addActivityLog({
+      const action =
+        effectiveStatus === 'Hit TP'
+          ? 'FUTURES_HIT_TP'
+          : effectiveStatus === 'Breakeven'
+            ? 'FUTURES_BREAKEVEN'
+            : 'FUTURES_HIT_SL';
+      const exitRefPrice =
+        effectiveStatus === 'Hit TP'
+          ? setup.takeProfits[1]?.price
+          : effectiveStatus === 'Breakeven'
+            ? setup.avgEntry
+            : setup.stopLoss;
+      const finalLabel = outcomeLabel ?? effectiveStatus;
+      const signedPnlNote = pnl >= 0 ? `+${formatUsd(pnl)}` : formatUsd(pnl);
+
+      // Idempotent upsert: strictly 1 LOG_FUTURES entry per setupId (never duplicates!)
+      upsertFuturesActivityLog(setup.id, {
+        setupId: setup.id,
         category: 'FUTURES',
-        action: nextStatus === 'Hit TP' ? 'FUTURES_HIT_TP' : 'FUTURES_HIT_SL',
+        action,
         symbol: setup.symbol,
         baseAsset: setup.baseAsset,
-        price: nextStatus === 'Hit TP' ? setup.takeProfits[1]?.price : setup.stopLoss,
+        price: exitRefPrice,
         amountUsdt: setup.positionSizeUsdt,
         pnlUsdt: pnl,
-        note: `Futures ${setup.direction} ${setup.symbol} ${outcomeLabel ?? nextStatus} (${pnl >= 0 ? '+' : ''}${formatUsd(pnl)})`,
+        note: `Futures ${setup.direction} ${setup.symbol} ${finalLabel} (${signedPnlNote})`,
         timestamp: Date.now(),
       });
 
       pushToast(
-        `${setup.baseAsset} ditutup (${outcomeLabel ?? nextStatus})`,
-        `Hasil PnL ${formatUsd(pnl, true)} tercatat otomatis di Rekap Historis.`,
-        pnl >= 0 ? 'success' : 'warning',
+        prevClosed
+          ? `Hasil ${setup.baseAsset} Dikoreksi (${finalLabel})`
+          : `${setup.baseAsset} ditutup (${finalLabel})`,
+        prevClosed
+          ? `Log tunggal diperbarui ke ${formatUsd(pnl, true)} (anti-duplikat aktif).`
+          : `Hasil PnL ${formatUsd(pnl, true)} tercatat otomatis di Rekap Historis.`,
+        pnl > 0 ? 'success' : pnl === 0 ? 'info' : 'warning',
       );
     }
+
     setCustomPnlId(null);
     setCustomPnlInput('');
+    setEditingClosedId(null);
   };
 
   const handleSendTelegram = async (item: TradeSetup | SpotSetup, type: 'FUTURES' | 'SPOT') => {
@@ -436,12 +507,15 @@ export function ActiveSetupJournal() {
             </span>
           </div>
           <div className="cp-card p-3.5">
-            <span className="text-[11px] text-[#848E9C]">Win Rate Asli</span>
+            <span className="text-[11px] text-[#848E9C]">Win Rate Murni</span>
             <p className="font-mono tabular-nums mt-1 text-xl font-bold text-[#00C087]">
               {stats.winRate.toFixed(1)}%
             </p>
-            <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
-              PF {stats.profitFactor.toFixed(2)} · Payoff {stats.payoffRatio.toFixed(1)}x
+            <span
+              title="W/(W+L) mengabaikan Breakeven; Win Rate Murni = W/(W+BE+L)"
+              className="font-mono tabular-nums text-[10px] text-[#5E6673]"
+            >
+              PF {stats.profitFactor.toFixed(2)} · Excl.BE {stats.decidedWinRate.toFixed(0)}%
             </span>
           </div>
           <div className="cp-card p-3.5">
@@ -579,7 +653,7 @@ export function ActiveSetupJournal() {
               },
               {
                 id: 'CLOSED',
-                label: 'Close (TP/SL)',
+                label: 'Close (TP/BE/SL)',
                 count: statusCounts.closed,
                 activeClass: 'border-[#848E9C]/60 bg-[#1E2329] text-[#EAECEF]',
                 dotClass: 'bg-[#848E9C]',
@@ -684,7 +758,9 @@ export function ActiveSetupJournal() {
                                 ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
                                 : item.status === 'Hit TP'
                                   ? 'bg-[#00C087]/10 text-[#00C087]'
-                                  : 'bg-[#F6465D]/10 text-[#F6465D]'
+                                  : item.status === 'Breakeven'
+                                    ? 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                                    : 'bg-[#F6465D]/10 text-[#F6465D]'
                           }`}
                         >
                           {item.status}
@@ -770,15 +846,28 @@ export function ActiveSetupJournal() {
                         </div>
                       )}
 
-                      {/* Quick Exact-Outcome Buttons when Running */}
-                      {item.status === 'Running' && (
+                      {/* Quick Exact-Outcome Buttons when Running OR explicitly unlocked for Correction */}
+                      {(item.status === 'Running' || editingClosedId === item.id) && (
                         <div className="space-y-1.5 pt-1">
+                          {editingClosedId === item.id && (
+                            <p className="text-[10px] font-medium text-[#F0B90B]">
+                              Mode Koreksi Hasil (anti-duplikat: menimpa log lama untuk setup ini):
+                            </p>
+                          )}
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] text-[#848E9C]">Tutup cepat:</span>
+                            <span className="text-[10px] text-[#848E9C]">
+                              {editingClosedId === item.id ? 'Pilih hasil benar:' : 'Tutup cepat:'}
+                            </span>
                             <button
                               type="button"
                               onClick={() =>
-                                closeFuturesWithOutcome(item, 'Hit TP', tp1NetPnl, 'Hit TP1')
+                                closeFuturesWithOutcome(
+                                  item,
+                                  'Hit TP',
+                                  tp1NetPnl,
+                                  'Hit TP1',
+                                  editingClosedId === item.id,
+                                )
                               }
                               className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
                             >
@@ -787,7 +876,13 @@ export function ActiveSetupJournal() {
                             <button
                               type="button"
                               onClick={() =>
-                                closeFuturesWithOutcome(item, 'Hit TP', tp2NetPnl, 'Hit TP2')
+                                closeFuturesWithOutcome(
+                                  item,
+                                  'Hit TP',
+                                  tp2NetPnl,
+                                  'Hit TP2',
+                                  editingClosedId === item.id,
+                                )
                               }
                               className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
                             >
@@ -796,7 +891,13 @@ export function ActiveSetupJournal() {
                             <button
                               type="button"
                               onClick={() =>
-                                closeFuturesWithOutcome(item, 'Hit TP', tp3NetPnl, 'Hit TP3')
+                                closeFuturesWithOutcome(
+                                  item,
+                                  'Hit TP',
+                                  tp3NetPnl,
+                                  'Hit TP3',
+                                  editingClosedId === item.id,
+                                )
                               }
                               className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#00C087]/40 bg-[#00C087]/10 px-2 text-[10px] font-semibold text-[#00C087] hover:bg-[#00C087] hover:text-[#0B0E11]"
                             >
@@ -810,6 +911,7 @@ export function ActiveSetupJournal() {
                                   'Hit TP',
                                   blendedNetPnl,
                                   'Split TP Blended',
+                                  editingClosedId === item.id,
                                 )
                               }
                               title="Tutup sesuai bobot split TP1/TP2/TP3"
@@ -825,6 +927,7 @@ export function ActiveSetupJournal() {
                                   'Hit TP',
                                   tp1BeNetPnl,
                                   `TP1 ${item.takeProfits[0]?.allocationPercent ?? 40}%+BE`,
+                                  editingClosedId === item.id,
                                 )
                               }
                               title="Ambil profit sebagian di TP1 lalu sisa posisi kena Stop Loss Breakeven"
@@ -835,15 +938,29 @@ export function ActiveSetupJournal() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => closeFuturesWithOutcome(item, 'Hit TP', 0, 'Breakeven')}
-                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#2B3139] bg-[#161A1E] px-2 text-[10px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]"
+                              onClick={() =>
+                                closeFuturesWithOutcome(
+                                  item,
+                                  'Breakeven',
+                                  0,
+                                  'Breakeven',
+                                  editingClosedId === item.id,
+                                )
+                              }
+                              className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#F0B90B]/40 bg-[#F0B90B]/10 px-2 text-[10px] font-semibold text-[#F0B90B] hover:bg-[#F0B90B] hover:text-[#0B0E11]"
                             >
                               BE (0R)
                             </button>
                             <button
                               type="button"
                               onClick={() =>
-                                closeFuturesWithOutcome(item, 'Hit SL', slNetPnl, 'Hit SL')
+                                closeFuturesWithOutcome(
+                                  item,
+                                  'Hit SL',
+                                  slNetPnl,
+                                  'Hit SL',
+                                  editingClosedId === item.id,
+                                )
                               }
                               className="font-mono tabular-nums min-h-[30px] rounded-md border border-[#F6465D]/40 bg-[#F6465D]/10 px-2 text-[10px] font-semibold text-[#F6465D] hover:bg-[#F6465D] hover:text-white"
                             >
@@ -857,7 +974,11 @@ export function ActiveSetupJournal() {
                                 } else {
                                   setCustomPnlId(item.id);
                                   setCustomPnlInput(
-                                    livePnlUsdt !== null ? livePnlUsdt.toFixed(2) : '0',
+                                    item.realizedPnlUsdt !== undefined
+                                      ? item.realizedPnlUsdt.toFixed(2)
+                                      : livePnlUsdt !== null
+                                        ? livePnlUsdt.toFixed(2)
+                                        : '0',
                                   );
                                 }
                               }}
@@ -865,6 +986,17 @@ export function ActiveSetupJournal() {
                             >
                               PnL Custom
                             </button>
+                            {editingClosedId === item.id && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  closeFuturesWithOutcome(item, 'Running', undefined, undefined, true)
+                                }
+                                className="min-h-[30px] rounded-md border border-[#2B3139] bg-[#161A1E] px-2 text-[10px] font-semibold text-[#EAECEF] hover:border-[#38BDF8]"
+                              >
+                                Buka ke Running
+                              </button>
+                            )}
                           </div>
 
                           {customPnlId === item.id && (
@@ -885,11 +1017,15 @@ export function ActiveSetupJournal() {
                                     pushToast('Nominal PnL Tidak Valid', 'Masukkan angka USDT.', 'error');
                                     return;
                                   }
+                                  const rounded = Number(val.toFixed(2));
+                                  const nextSt: SetupStatus =
+                                    rounded > 0 ? 'Hit TP' : rounded < 0 ? 'Hit SL' : 'Breakeven';
                                   closeFuturesWithOutcome(
                                     item,
-                                    val >= 0 ? 'Hit TP' : 'Hit SL',
-                                    Number(val.toFixed(2)),
-                                    'Manual Close',
+                                    nextSt,
+                                    rounded,
+                                    rounded === 0 ? 'Breakeven' : 'Manual Close',
+                                    editingClosedId === item.id,
                                   );
                                 }}
                                 className="inline-flex min-h-[32px] items-center gap-1 rounded-md bg-[#F0B90B] px-2.5 text-[11px] font-bold text-[#0B0E11]"
@@ -906,20 +1042,47 @@ export function ActiveSetupJournal() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <select
-                        aria-label={`Status setup ${item.symbol}`}
-                        value={item.status}
-                        onChange={(e) =>
-                          closeFuturesWithOutcome(item, e.target.value as SetupStatus)
-                        }
-                        className="min-h-[40px] rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-xs font-semibold text-[#EAECEF]"
-                      >
-                        {STATUS_OPTIONS.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
+                      {isClosedStatus(item.status) ? (
+                        <div className="flex items-center gap-1">
+                          <span
+                            title="Status terkunci untuk mencegah pencatatan ganda di LOG_FUTURES"
+                            className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-xs font-semibold text-[#848E9C]"
+                          >
+                            <Lock className="h-3 w-3" />
+                            {item.status}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingClosedId((cur) => (cur === item.id ? null : item.id))
+                            }
+                            title="Koreksi hasil trade ini (menimpa log tunggal tanpa duplikat)"
+                            className={`inline-flex min-h-[40px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+                              editingClosedId === item.id
+                                ? 'border-[#F0B90B] bg-[#F0B90B]/15 text-[#F0B90B]'
+                                : 'border-[#2B3139] bg-[#161A1E] text-[#EAECEF] hover:border-[#F0B90B]/60 hover:text-[#F0B90B]'
+                            }`}
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>{editingClosedId === item.id ? 'Batal' : 'Koreksi'}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <select
+                          aria-label={`Status setup ${item.symbol}`}
+                          value={item.status}
+                          onChange={(e) =>
+                            closeFuturesWithOutcome(item, e.target.value as SetupStatus)
+                          }
+                          className="min-h-[40px] rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-xs font-semibold text-[#EAECEF]"
+                        >
+                          {STATUS_OPTIONS.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      )}
 
                       <button
                         type="button"
@@ -1123,7 +1286,7 @@ export function ActiveSetupJournal() {
                       }
                       className="min-h-[40px] rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 text-xs font-semibold text-[#EAECEF]"
                     >
-                      {STATUS_OPTIONS.map((st) => (
+                      {SPOT_STATUS_OPTIONS.map((st) => (
                         <option key={st} value={st}>
                           {st}
                         </option>

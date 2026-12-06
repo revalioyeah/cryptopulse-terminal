@@ -12,6 +12,7 @@ import type {
   TradeDirection,
 } from '../types';
 import { calculateATR, calculateEMA, calculateMACD, calculateRSI, type MacdPoint } from './indicators';
+import { getMinSlPercent, getRecommendedAtrMultiplier } from '../utils/riskCalc';
 
 function buildMapByTime(points: Array<{ time: number; value: number }>): Map<number, number> {
   return new Map(points.map((p) => [p.time, p.value]));
@@ -208,8 +209,11 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
   let peakEquity = 100;
   let maxDrawdownPercent = 0;
 
-  const isMajor = params.symbol === 'BTCUSDT' || params.symbol === 'ETHUSDT';
-  const minSlPct = isMajor ? 0.012 : 0.016;
+  const minSlPct = getMinSlPercent(params.symbol, params.timeframe) / 100;
+  const effectiveAtrMul = Math.max(
+    params.atrMultiplier,
+    params.timeframe === '1h' ? 1.8 : 1.5,
+  );
   const riskPerTradePct = 1.0; // 1% account risk per backtest trade
   const feeRate = params.feeRate || 0.001; // 0.1%
   const slippageRate = params.slippageRate ?? 0.0004; // 0.04% realistic perp execution slippage per side
@@ -367,7 +371,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     if (signal) {
       const atr = atrMap.get(bar.time) ?? bar.close * 0.015;
       const entryPrice = nextBar.open;
-      const stopDistance = Math.max(atr * params.atrMultiplier, entryPrice * minSlPct);
+      const stopDistance = Math.max(atr * effectiveAtrMul, entryPrice * minSlPct);
       const stopLoss = signal === 'LONG' ? entryPrice - stopDistance : entryPrice + stopDistance;
       const tp1Price =
         signal === 'LONG'
@@ -460,9 +464,24 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
   const profitFactor = calcProfitFactor(trades);
   const netPnlPercent = equity - 100;
 
-  // Walk-Forward Out-of-Sample Validation (70% In-Sample vs 30% Recent Out-of-Sample)
-  const isTrades = trades.filter((t) => t.entryTime < oosSplitTime);
-  const oosTrades = trades.filter((t) => t.entryTime >= oosSplitTime);
+  // Walk-Forward Out-of-Sample Validation:
+  // Primary: 70% In-Sample vs 30% Recent Chronological Window.
+  // Adaptive fallback: when 4H sparse strategies have >=4 total trades but <2 inside the final 30% time slice,
+  // split proportionally by trade sequence (~65% older IS vs ~35% newest OOS, min 2 OOS trades) so validation stays fair.
+  let isTrades = trades.filter((t) => t.entryTime < oosSplitTime);
+  let oosTrades = trades.filter((t) => t.entryTime >= oosSplitTime);
+  let splitMode: BacktestOosSummary['splitMode'] = 'CHRONO_70_30';
+
+  if ((oosTrades.length < 2 || isTrades.length < 2) && trades.length >= 4) {
+    const oosCount = Math.max(2, Math.round(trades.length * 0.35));
+    const isCount = trades.length - oosCount;
+    if (isCount >= 2) {
+      isTrades = trades.slice(0, isCount);
+      oosTrades = trades.slice(isCount);
+      splitMode = 'TRADE_PROPORTIONAL';
+    }
+  }
+
   const isWinRate =
     isTrades.length > 0
       ? (isTrades.filter((t) => t.netPnlPercent > 0).length / isTrades.length) * 100
@@ -490,6 +509,8 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     } else {
       oosVerdict = 'OVERFIT';
     }
+  } else if (totalTrades >= 3 && profitFactor >= 1.1 && expectancyR > 0) {
+    oosVerdict = 'LIMITED';
   }
 
   const oos: BacktestOosSummary = {
@@ -501,6 +522,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     outOfSampleProfitFactor: oosPf,
     outOfSampleExpectancyR: Number(oosExpR.toFixed(2)),
     verdict: oosVerdict,
+    splitMode,
   };
 
   let grade: BacktestGrade = 'C';
@@ -593,7 +615,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
     liveSignalNote = `Trend EMA ${trendDir === 'LONG' ? 'Bullish (20>50)' : 'Bearish (20<50)'} — tunggu pullback ke zona POI.`;
   }
 
-  const slDist = Math.max(latestAtr * params.atrMultiplier, latestClose * minSlPct);
+  const slDist = Math.max(latestAtr * effectiveAtrMul, latestClose * minSlPct);
   const suggestedStopLoss =
     suggestedDirection === 'LONG' ? latestClose - slDist : latestClose + slDist;
   const suggestedTp1 =
@@ -676,7 +698,8 @@ export function optimizeBacktestSetup(
     'rsi_reversal',
   ];
   const rrGrid = [2.2, 2.5, 2.8, 3.2];
-  const atrGrid = [1.6, 1.85, 2.1, 2.5];
+  const minGridAtr = getRecommendedAtrMultiplier(timeframe);
+  const atrGrid = timeframe === '1h' ? [1.85, 2.0, 2.2, 2.5] : [minGridAtr, 2.1, 2.4];
 
   let best: OptimizedBacktestPick | null = null;
 
@@ -701,9 +724,11 @@ export function optimizeBacktestSetup(
             ? 14
             : res.oos.verdict === 'MODERATE'
               ? 6
-              : res.oos.verdict === 'OVERFIT'
-                ? -10
-                : 0;
+              : res.oos.verdict === 'LIMITED'
+                ? 2
+                : res.oos.verdict === 'OVERFIT'
+                  ? -10
+                  : 0;
         const ddPenalty = Math.max(0, res.maxDrawdownPercent - 8) * 0.9;
         const robustScore =
           sampleWeight *

@@ -1,7 +1,7 @@
 import type { Timeframe } from './market';
 
 export type TradeDirection = 'LONG' | 'SHORT';
-export type SetupStatus = 'Waiting' | 'Running' | 'Hit TP' | 'Hit SL';
+export type SetupStatus = 'Waiting' | 'Running' | 'Hit TP' | 'Breakeven' | 'Hit SL';
 export type EntryMode = 'SINGLE' | 'LAYERING';
 
 export interface EntryLeg {
@@ -140,7 +140,8 @@ export interface BacktestOosSummary {
   outOfSampleWinRate: number;
   outOfSampleProfitFactor: number;
   outOfSampleExpectancyR: number;
-  verdict: 'ROBUST' | 'MODERATE' | 'OVERFIT' | 'INSUFFICIENT';
+  verdict: 'ROBUST' | 'MODERATE' | 'LIMITED' | 'OVERFIT' | 'INSUFFICIENT';
+  splitMode?: 'CHRONO_70_30' | 'TRADE_PROPORTIONAL';
 }
 
 export interface EquityPoint {
@@ -212,12 +213,22 @@ export type AutoSignalRule =
   | 'HIGH_CONVICTION';
 export type ScannerDirectionFilter = 'BOTH' | 'LONG_ONLY' | 'SHORT_ONLY';
 export type ScannerUniverseScope = 'ALL_LIQUID' | 'TOP_100' | 'WATCHLIST';
+export type ScannerSensitivity = 'STRICT' | 'BALANCED' | 'AGGRESSIVE';
+export type FuturesSignalTier = 'A+' | 'A' | 'B' | 'REJECTED';
+export type FuturesSetupPattern =
+  | 'OB_FVG'
+  | 'OB'
+  | 'SR_FLIP'
+  | 'EMA_VWAP_PULLBACK'
+  | 'OTE'
+  | 'FVG_ONLY';
 
 export interface AutoSignalConfig {
   enabled: boolean;
   intervalSeconds: number; // e.g., 45, 60, 180, 300, 900
   mode: AutoSignalMode;
   rule: AutoSignalRule;
+  sensitivity?: ScannerSensitivity;
   timeframe: '15m' | '1h' | '4h';
   directionFilter: ScannerDirectionFilter;
   universeScope: ScannerUniverseScope;
@@ -257,6 +268,10 @@ export interface AutoSignalLog {
   tp3?: number;
   rrTp1?: number;
   rrRatio?: number;
+  tier?: 'A+' | 'A' | 'B';
+  patternType?: FuturesSetupPattern;
+  oosVerdict?: BacktestOosSummary['verdict'];
+  regimeWarning?: string;
   confluenceScore?: number;
   rsiReal?: number;
   adxReal?: number;
@@ -282,10 +297,16 @@ export interface FuturesScanCandidateAudit {
   baseAsset: string;
   direction: TradeDirection;
   passed: boolean;
+  tier: FuturesSignalTier;
+  patternType?: FuturesSetupPattern;
+  oosVerdict?: BacktestOosSummary['verdict'];
+  regimeWarning?: string;
+  slPercent?: number;
   confluenceScore: number;
   backtestGrade: BacktestGrade;
   profitFactor: number;
   winRate: number;
+  backtestTrades?: number;
   rsi14: number;
   adx14: number;
   volumeRatio: number;
@@ -303,7 +324,19 @@ export interface FuturesScanCandidateAudit {
   whaleAligned?: 'ALIGNED' | 'CONFLICT';
   whaleNote?: string;
   reasons: string[];
+  warnings?: string[];
   rejectReason?: string;
+}
+
+export interface FuturesScanFunnel {
+  universeLiquid: number;
+  evaluated: number;
+  volatilityOk: number;
+  structureValid: number;
+  poiReady: number;
+  tierAPlus: number;
+  tierA: number;
+  tierBWatchlist: number;
 }
 
 export interface FuturesScanReport {
@@ -311,9 +344,14 @@ export interface FuturesScanReport {
   timeframe: '15m' | '1h' | '4h';
   htfTimeframe: '1h' | '4h' | '1d';
   rule: AutoSignalRule;
+  sensitivity: ScannerSensitivity;
   universeCount: number;
   evaluatedCount: number;
   passedCount: number;
+  tierAPlusCount: number;
+  tierACount: number;
+  tierBCount: number;
+  funnel: FuturesScanFunnel;
   btcHtfTrend: 'Bullish' | 'Bearish' | 'Sideways';
   audits: FuturesScanCandidateAudit[];
 }

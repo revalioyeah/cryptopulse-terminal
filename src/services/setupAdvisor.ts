@@ -8,6 +8,7 @@ import type {
 } from '../types';
 import { runBacktest } from './backtestEngine';
 import {
+  type HtfRegimeAnalysis,
   type PoiAnalysisResult,
   type PoiZone,
   calculateADX,
@@ -22,8 +23,10 @@ import {
   detectPoiZones,
   detectRsiDivergence,
   detectSupportResistance,
+  evaluateHtfRegime,
   evaluateSingleTimeframeTrend,
 } from './indicators';
+import { getMinSlPercent, getRecommendedAtrMultiplier } from '../utils/riskCalc';
 
 export type EntryExecutionStyle = 'POI_LIMIT' | 'MARKET';
 
@@ -53,7 +56,9 @@ export interface SmartFuturesLevels {
   tp3: number;
   recommendedLeverage: number;
   atrValue: number;
+  slPercent: number;
   slBasisLabel: string;
+  hasFvgConfluence: boolean;
 }
 
 export interface DirectionReadinessSnapshot {
@@ -72,6 +77,7 @@ export interface FuturesSetupReadiness {
   longReadiness: DirectionReadinessSnapshot;
   shortReadiness: DirectionReadinessSnapshot;
   htfTrend: 'Bullish' | 'Bearish' | 'Sideways';
+  htfRegime: HtfRegimeAnalysis;
   btcHtfTrend: 'Bullish' | 'Bearish' | 'Sideways';
   rsi14: number;
   adx14: number;
@@ -112,15 +118,20 @@ export function buildSmartFuturesLevels(
   closedCandles: Candle[],
   livePrice: number,
   direction: TradeDirection,
-  atrMultiplier = 1.85,
+  atrMultiplier?: number,
   entryStyle: EntryExecutionStyle = 'POI_LIMIT',
   customPoi?: PoiZone,
   symbol?: string,
+  timeframe: Timeframe = '4h',
 ): SmartFuturesLevels {
   const safePrice = Math.max(livePrice, 1e-8);
   const isMajor = symbol === 'BTCUSDT' || symbol === 'ETHUSDT';
-  const minSlPct = isMajor ? 0.014 : 0.019;
-  const maxSlPct = 0.058;
+  const effectiveAtrMul = Math.max(
+    atrMultiplier ?? getRecommendedAtrMultiplier(timeframe),
+    timeframe === '1h' ? 1.85 : 1.75,
+  );
+  const minSlPct = getMinSlPercent(symbol, timeframe) / 100;
+  const maxSlPct = timeframe === '4h' || timeframe === '1d' ? 0.068 : 0.055;
 
   const atrArr = calculateATR(closedCandles, 14);
   const { supports, resistances } = detectSupportResistance(closedCandles);
@@ -133,7 +144,7 @@ export function buildSmartFuturesLevels(
   let entry1 = safePrice;
   let entry2 = isLong ? safePrice - atr * 0.55 : safePrice + atr * 0.55;
   let entry3 = isLong ? safePrice - atr * 1.1 : safePrice + atr * 1.1;
-  let slBasisLabel = `${atrMultiplier.toFixed(2)}× ATR (Anti-Wick)`;
+  let slBasisLabel = `${effectiveAtrMul.toFixed(2)}× ATR (Anti-Wick ${timeframe.toUpperCase()})`;
   let poiLabel = 'Market Execution';
 
   if (entryStyle === 'POI_LIMIT') {
@@ -172,18 +183,21 @@ export function buildSmartFuturesLevels(
       ? entry1 * 0.4 + entry2 * 0.35 + entry3 * 0.25
       : entry1;
 
-  // Stop Loss: anchored beyond POI invalidation with anti-wick ATR buffer & asset-aware floor
-  const rawAtrDist = Math.max(atr * atrMultiplier, avgEntry * minSlPct);
+  // Stop Loss: anchored beyond POI invalidation with anti-wick ATR buffer & timeframe-aware minSLPercent floor
+  const rawAtrDist = Math.max(atr * effectiveAtrMul, avgEntry * minSlPct);
   let slDist = rawAtrDist;
 
   if (entryStyle === 'POI_LIMIT' && targetPoi.invalidationPrice > 0) {
     const basePoiSlDist = isLong
       ? avgEntry - targetPoi.invalidationPrice
       : targetPoi.invalidationPrice - avgEntry;
-    const bufferedPoiSlDist = basePoiSlDist + atr * 0.4;
+    const bufferedPoiSlDist = basePoiSlDist + atr * 0.45;
     if (bufferedPoiSlDist >= avgEntry * minSlPct && bufferedPoiSlDist <= avgEntry * maxSlPct) {
-      slDist = Math.max(bufferedPoiSlDist, rawAtrDist * 0.92);
+      slDist = Math.max(bufferedPoiSlDist, rawAtrDist * 0.95);
       slBasisLabel = `Invalidasi ${targetPoi.kind} + Buffer Wick ATR`;
+    } else if (bufferedPoiSlDist < avgEntry * minSlPct) {
+      slDist = rawAtrDist;
+      slBasisLabel = `Guardrail Min SL ${(minSlPct * 100).toFixed(1)}% (${timeframe.toUpperCase()})`;
     }
   } else if (isLong && supports[0] && supports[0] < avgEntry) {
     const structDist = avgEntry - supports[0] + atr * 0.45;
@@ -199,7 +213,7 @@ export function buildSmartFuturesLevels(
     }
   }
 
-  // Ensure SL strictly clears entry3 with wick buffer and respects asset-aware floor/cap
+  // Ensure SL strictly clears entry3 with wick buffer and respects asset + timeframe floor/cap
   const minClearanceFromLeg3 = isLong
     ? Math.max(0, avgEntry - entry3) + atr * 0.45
     : Math.max(0, entry3 - avgEntry) + atr * 0.45;
@@ -252,7 +266,9 @@ export function buildSmartFuturesLevels(
     if (tp2 < minTp2) tp2 = minTp2;
 
     const minTp3 = Math.max(tp2 + effSlDist * 1.1, avgEntry + effSlDist * 3.6);
+    const maxTp3Cap = avgEntry + effSlDist * 5.8;
     if (tp3 < minTp3) tp3 = minTp3;
+    if (tp3 > maxTp3Cap) tp3 = maxTp3Cap;
   } else {
     if (
       opposingPoi.entryPrice <= avgEntry - effSlDist * minGrossRrTp1 &&
@@ -280,7 +296,9 @@ export function buildSmartFuturesLevels(
     if (tp2 > maxTp2) tp2 = maxTp2;
 
     const maxTp3 = Math.min(tp2 - effSlDist * 1.1, avgEntry - effSlDist * 3.6);
+    const minTp3Cap = avgEntry - effSlDist * 5.8;
     if (tp3 > maxTp3) tp3 = maxTp3;
+    if (tp3 < minTp3Cap) tp3 = minTp3Cap;
   }
 
   const slPct = effSlDist / avgEntry;
@@ -309,7 +327,9 @@ export function buildSmartFuturesLevels(
     tp3: roundPrice(Math.max(tp3, safePrice * 0.05)),
     recommendedLeverage,
     atrValue: atr,
+    slPercent: Number((slPct * 100).toFixed(2)),
     slBasisLabel,
+    hasFvgConfluence: Boolean(targetPoi.hasFvgConfluence),
   };
 }
 
@@ -319,6 +339,7 @@ function evaluateSingleDirectionReadiness(params: {
   livePrice: number;
   htfTf: string;
   htfTrend: 'Bullish' | 'Bearish' | 'Sideways';
+  htfRegime: HtfRegimeAnalysis;
   btcHtfTrend: 'Bullish' | 'Bearish' | 'Sideways';
   lastClose: number;
   ema20: number;
@@ -345,6 +366,7 @@ function evaluateSingleDirectionReadiness(params: {
     livePrice,
     htfTf,
     htfTrend,
+    htfRegime,
     btcHtfTrend,
     lastClose,
     ema20,
@@ -373,39 +395,73 @@ function evaluateSingleDirectionReadiness(params: {
   const strengths: string[] = [];
   const warnings: string[] = [];
 
-  // 1. HTF Trend Alignment (20 pts)
+  // 1. HTF Trend Alignment & Sideways Mode Range Guard (20 pts)
   const htfAligned = (isLong && htfTrend === 'Bullish') || (!isLong && htfTrend === 'Bearish');
+  const atRangeExtreme =
+    (isLong && htfRegime.isAtRangeBottom) || (!isLong && htfRegime.isAtRangeTop);
   if (htfAligned) {
     score += 20;
     autoChecklist.push('Struktur HTF Searah');
     strengths.push(`HTF ${htfTf.toUpperCase()} ${htfTrend} searah ${direction}`);
-  } else if (htfTrend === 'Sideways') {
-    score += 11;
+  } else if (htfRegime.isSideways) {
+    if (atRangeExtreme) {
+      score += 12;
+      strengths.push(
+        `Mode Range: Ekstrem ${isLong ? 'Support' : 'Resistance'} HTF (${htfRegime.rangePositionPct}%)`,
+      );
+      warnings.push(
+        `HTF ${htfTf.toUpperCase()} Sideways (ADX ${htfRegime.adx}) — Mode Range: ambil cepat di ekstrem S/R saja.`,
+      );
+    } else {
+      score += 2;
+      warnings.push(
+        `HTF ${htfTf.toUpperCase()} Sideways — Mode Range: harga di tengah range (${htfRegime.rangePositionPct}%), hindari trend-following.`,
+      );
+    }
   } else {
     warnings.push(
       `Arah ${direction} melawan HTF ${htfTf.toUpperCase()} (${htfTrend}) — gunakan Limit POI di zona ekstrem saja.`,
     );
   }
 
-  // 2. Institutional POI Quality: OB / FVG / OTE / Liquidity Sweep (20 pts)
-  if (bestPoi.kind === 'OB' || bestPoi.kind === 'FVG' || bestPoi.kind === 'OTE') {
+  // 2. Institutional POI Quality: OB+FVG > OB > SR_FLIP > OTE > EMA_VWAP > FVG Only (20 pts)
+  const hasSweepConfirm =
+    (isLong && poiAnalysis.liquiditySweep === 'BULLISH_SWEEP') ||
+    (!isLong && poiAnalysis.liquiditySweep === 'BEARISH_SWEEP');
+  const hasDivConfirm =
+    (isLong && divergence === 'BULLISH') || (!isLong && divergence === 'BEARISH');
+
+  if (bestPoi.kind === 'OB') {
     score += bestPoi.hasFvgConfluence ? 18 : 15;
     autoChecklist.push('Harga di Key Support / Resistance');
     strengths.push(
       `${bestPoi.label} (${bestPoi.distancePercent >= 0 ? '+' : ''}${bestPoi.distancePercent}% dari live)`,
     );
   } else if (bestPoi.kind === 'SR_FLIP') {
+    score += 14;
+    autoChecklist.push('Harga di Key Support / Resistance');
+    strengths.push(`${bestPoi.label} terdeteksi`);
+  } else if (bestPoi.kind === 'OTE') {
     score += 12;
     autoChecklist.push('Harga di Key Support / Resistance');
     strengths.push(`${bestPoi.label} terdeteksi`);
-  } else {
-    score += 7;
+  } else if (bestPoi.kind === 'EMA_VWAP') {
+    score += 10;
+    strengths.push('Pullback Dinamis EMA20 / VWAP');
+  } else if (bestPoi.kind === 'FVG') {
+    if (hasSweepConfirm || hasDivConfirm) {
+      score += 11;
+      autoChecklist.push('Harga di Key Support / Resistance');
+      strengths.push(`${bestPoi.label} + Konfirmasi ${hasSweepConfirm ? 'Sweep' : 'RSI Div'}`);
+    } else {
+      score = Math.max(0, score - 10);
+      warnings.push(
+        'FVG Only tanpa konfluensi OB / S-R Flip (penalti -10) — tunggu konfirmasi Liquidity Sweep atau RSI Divergence.',
+      );
+    }
   }
 
-  if (
-    (isLong && poiAnalysis.liquiditySweep === 'BULLISH_SWEEP') ||
-    (!isLong && poiAnalysis.liquiditySweep === 'BEARISH_SWEEP')
-  ) {
+  if (hasSweepConfirm) {
     score += 4;
     strengths.push(isLong ? 'Bullish Liquidity Sweep Reclaim' : 'Bearish Liquidity Sweep Reclaim');
   }
@@ -527,7 +583,8 @@ export function analyzeFuturesSetupReadiness(params: {
   const htfClosed = htfCandles.length > 35 ? htfCandles.slice(0, -1) : htfCandles;
   const btcClosed = btcHtfCandles.length > 35 ? btcHtfCandles.slice(0, -1) : btcHtfCandles;
 
-  const htfTrend = evaluateSingleTimeframeTrend(htfClosed, htfTf).trend;
+  const htfRegime = evaluateHtfRegime(htfClosed, htfTf);
+  const htfTrend = htfRegime.trend;
   const btcHtfTrend = evaluateSingleTimeframeTrend(btcClosed, htfTf).trend;
   const poiAnalysis = detectPoiZones(closed, livePrice);
 
@@ -535,19 +592,21 @@ export function analyzeFuturesSetupReadiness(params: {
     closed,
     livePrice,
     'LONG',
-    1.85,
+    undefined,
     'POI_LIMIT',
     undefined,
     symbol,
+    timeframe,
   );
   const smartShortLevels = buildSmartFuturesLevels(
     closed,
     livePrice,
     'SHORT',
-    1.85,
+    undefined,
     'POI_LIMIT',
     undefined,
     symbol,
+    timeframe,
   );
 
   if (closed.length < 35) {
@@ -566,6 +625,7 @@ export function analyzeFuturesSetupReadiness(params: {
       longReadiness: emptySnap('LONG'),
       shortReadiness: emptySnap('SHORT'),
       htfTrend,
+      htfRegime,
       btcHtfTrend,
       rsi14: 50,
       adx14: 18,
@@ -618,6 +678,7 @@ export function analyzeFuturesSetupReadiness(params: {
     livePrice,
     htfTf,
     htfTrend,
+    htfRegime,
     btcHtfTrend,
     lastClose,
     ema20,
@@ -661,6 +722,7 @@ export function analyzeFuturesSetupReadiness(params: {
     longReadiness,
     shortReadiness,
     htfTrend,
+    htfRegime,
     btcHtfTrend,
     rsi14: Number(rsi14.toFixed(1)),
     adx14: adxRes.adx,

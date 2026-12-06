@@ -56,6 +56,9 @@ export async function executeScannerCycle(manual = false): Promise<void> {
 
     let futuresSignalsCount = 0;
     let futuresEvaluated = 0;
+    let futuresTierAPlus = 0;
+    let futuresTierA = 0;
+    let futuresTierB = 0;
     let spotSignalsCount = 0;
     let spotWatchlistReady = 0;
     let skippedDuplicateCount = 0;
@@ -77,6 +80,9 @@ export async function executeScannerCycle(manual = false): Promise<void> {
       );
 
       futuresEvaluated = report.evaluatedCount;
+      futuresTierAPlus = report.tierAPlusCount;
+      futuresTierA = report.tierACount;
+      futuresTierB = report.tierBCount;
       const minFutCdSec = Math.max(3600, config.cooldownSeconds);
 
       for (const item of signals) {
@@ -239,21 +245,23 @@ export async function executeScannerCycle(manual = false): Promise<void> {
       if (manual || futuresSignalsCount > 0 || spotSignalsCount > 0) {
         appState.pushToast(
           `Scan Futures + Spot Selesai`,
-          `Futures: ${futuresSignalsCount}/${futuresEvaluated} lolos 6-Layer · Spot 100 Funnel: ${spotWatchlistReady} layak Watchlist (${spotSignalsCount} sinyal baru).`,
+          `Futures: ${futuresTierAPlus} A+ · ${futuresTierA} A · ${futuresTierB} Watch B (dari ${futuresEvaluated}) · Spot: ${spotWatchlistReady} layak Watchlist.`,
           futuresSignalsCount > 0 || spotSignalsCount > 0 ? 'success' : 'info',
         );
       }
     } else if (runFutures) {
       if (futuresSignalsCount > 0) {
         appState.pushToast(
-          `Scanner Pro Futures: ${futuresSignalsCount} Sinyal Terverifikasi`,
-          `${futuresSignalsCount}/${futuresEvaluated} kandidat lolos 6-Layer Quality Gate (TF ${config.timeframe.toUpperCase()}).`,
+          `Scanner Pro Futures: ${futuresTierAPlus} Tier A+ · ${futuresTierA} Tier A`,
+          `${futuresSignalsCount} sinyal eksekusi baru (+${futuresTierB} Watchlist B) dari ${futuresEvaluated} pair di TF ${config.timeframe.toUpperCase()}.`,
           'success',
         );
       } else if (manual) {
         appState.pushToast(
-          'Scan Selesai — 0 Sinyal Lolos Filter Ketat',
-          `Diperiksa ${futuresEvaluated} koin di TF ${config.timeframe.toUpperCase()}. Semua ditolak Quality Gate untuk mencegah entry berisiko.`,
+          futuresTierB > 0
+            ? `Scan Selesai — ${futuresTierB} Koin di Watchlist B`
+            : 'Scan Selesai — Belum Ada Setup Tier A/A+',
+          `Diperiksa ${futuresEvaluated} pair (${config.sensitivity ?? 'BALANCED'} · ${config.timeframe.toUpperCase()}). ${futuresTierB > 0 ? `${futuresTierB} koin mendekati POI di Watchlist B.` : 'Coba ubah sensitivitas atau arah scan.'}`,
           'info',
         );
       }
