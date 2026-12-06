@@ -286,3 +286,48 @@ export function computeHyperliquidConsensus(
     .sort((a, b) => b.longUsd + b.shortUsd - (a.longUsd + a.shortUsd))
     .slice(0, 10);
 }
+
+/**
+ * Mencari agregasi konsensus Hyperliquid Whale khusus untuk satu symbol (mis. BTCUSDT / FILUSDT)
+ * tanpa dibatasi top-10 global, sehingga halaman Analisa selalu menampilkan data whale koin aktif.
+ */
+export function findHyperliquidConsensusForSymbol(
+  snapshots: HyperliquidWhaleSnapshot[],
+  symbol: string,
+): HyperliquidConsensusRow | null {
+  const target = symbol.trim().toUpperCase();
+  let coin = '';
+  let longUsd = 0;
+  let shortUsd = 0;
+  let longCount = 0;
+  let shortCount = 0;
+
+  for (const snap of snapshots) {
+    for (const pos of snap.positions) {
+      if (pos.symbol.toUpperCase() !== target) continue;
+      if (!coin) coin = pos.coin;
+      if (pos.direction === 'LONG') {
+        longUsd += pos.positionValueUsd;
+        longCount += 1;
+      } else {
+        shortUsd += pos.positionValueUsd;
+        shortCount += 1;
+      }
+    }
+  }
+
+  const total = longUsd + shortUsd;
+  if (total <= 0) return null;
+  const dominantSide: 'LONG' | 'SHORT' = longUsd >= shortUsd ? 'LONG' : 'SHORT';
+  const dominantVal = dominantSide === 'LONG' ? longUsd : shortUsd;
+  return {
+    coin: coin || target.replace(/USDT$/, ''),
+    symbol: target,
+    longUsd,
+    shortUsd,
+    longCount,
+    shortCount,
+    dominantSide,
+    dominancePct: Number(((dominantVal / total) * 100).toFixed(1)),
+  };
+}

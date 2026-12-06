@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Bell, Layers, ShieldCheck, Star } from 'lucide-react';
 import type { MtfTrendItem, Timeframe } from '../types';
@@ -8,6 +8,11 @@ import {
   computeLiquidationClusters,
   fetchDerivativesSnapshot,
 } from '../services/adapters/derivativesAdapter';
+import {
+  fetchHyperliquidWhaleSnapshots,
+  findHyperliquidConsensusForSymbol,
+} from '../services/adapters/hyperliquidWhaleAdapter';
+import { buildCoinMarketBriefing } from '../services/coinBriefing';
 import { buildTechnicalSummary, evaluateSingleTimeframeTrend } from '../services/indicators';
 import { getHigherTimeframeForSetup } from '../services/setupAdvisor';
 import { useAppStore } from '../store/useAppStore';
@@ -20,10 +25,10 @@ import { CoinCompareCard } from '../components/analysis/CoinCompareCard';
 import { OrderbookCvdCard } from '../components/analysis/OrderbookCvdCard';
 import { CryptoNewsFeed } from '../components/dashboard/CryptoNewsFeed';
 import {
-  DerivativesSnapshotCard,
+  AnalysisBriefingSidebar,
   LiquidationClustersCard,
+  MarketBriefingStrip,
   MtfTrendMatrixCard,
-  TechnicalSummaryCard,
 } from '../components/analysis/AnalysisPanels';
 
 const MTF_TIMEFRAMES: Array<'15m' | '1h' | '4h' | '1d'> = ['15m', '1h', '4h', '1d'];
@@ -41,9 +46,17 @@ export function AnalysisPage() {
   const toggleWatchlist = useTradingStore((s) => s.toggleWatchlist);
   const futuresSetups = useTradingStore((s) => s.futuresSetups);
   const spotSetups = useTradingStore((s) => s.spotSetups);
+  const trackedWhaleWallets = useTradingStore((s) => s.trackedWhaleWallets);
 
   const [timeframe, setTimeframe] = useState<Timeframe>('4h');
+  const [sidebarTab, setSidebarTab] = useState<'DECISION' | 'LEVELS' | 'DERIVATIVES'>('DECISION');
   const [detailTab, setDetailTab] = useState<'ORDERBOOK' | 'MTF_LIQ' | 'COMPARE' | 'NEWS'>('ORDERBOOK');
+  const sidebarRef = useRef<HTMLDivElement>(null);
+
+  const customHlWallets = useMemo(
+    () => trackedWhaleWallets.filter((w) => w.kind === 'HYPERLIQUID'),
+    [trackedWhaleWallets],
+  );
 
   const coin = coinsMap[selectedSymbol] ?? coins[0];
   const btcCoin = coinsMap.BTCUSDT;
@@ -110,11 +123,65 @@ export function AnalysisPage() {
 
   const candles4h = mtfQueries[2]?.data?.candles;
   const candles1d = mtfQueries[3]?.data?.candles;
+  const htfIndex = MTF_TIMEFRAMES.indexOf(htfTf);
+  const htfCandles = useMemo(
+    () => (htfIndex >= 0 ? (mtfQueries[htfIndex]?.data?.candles ?? []) : []),
+    [htfIndex, mtfQueries],
+  );
+
+  const hlWhalesQuery = useQuery({
+    queryKey: ['hyperliquid', 'whales', customHlWallets.map((w) => w.address).join(',')],
+    queryFn: () => fetchHyperliquidWhaleSnapshots(customHlWallets),
+    staleTime: 60_000,
+    retry: 1,
+  });
+
+  const hlConsensus = useMemo(
+    () => findHyperliquidConsensusForSymbol(hlWhalesQuery.data ?? [], coin.symbol),
+    [hlWhalesQuery.data, coin.symbol],
+  );
 
   const liqClusters = useMemo(
     () => computeLiquidationClusters(coin, derivativesQuery.data?.openInterestUsd),
     [coin, derivativesQuery.data?.openInterestUsd],
   );
+
+  const briefing = useMemo(
+    () =>
+      buildCoinMarketBriefing({
+        coin,
+        timeframe,
+        candles,
+        htfCandles,
+        candles1d,
+        candles4h,
+        btcHtfTrend,
+        btc1dCandles,
+        mtfItems,
+        summary,
+        rsVsBtc24h,
+        derivatives: derivativesQuery.data,
+        liqClusters,
+        hlConsensus,
+      }),
+    [
+      coin,
+      timeframe,
+      candles,
+      htfCandles,
+      candles1d,
+      candles4h,
+      btcHtfTrend,
+      btc1dCandles,
+      mtfItems,
+      summary,
+      rsVsBtc24h,
+      derivativesQuery.data,
+      liqClusters,
+      hlConsensus,
+    ],
+  );
+
   const pos = coin.priceChangePercent24h >= 0;
 
   return (
@@ -233,7 +300,18 @@ export function AnalysisPage() {
         </div>
       </div>
 
-      {/* Main Chart + Technical Summary Grid */}
+      {/* Executive Market Direction & Watchpoints Strip */}
+      <MarketBriefingStrip
+        briefing={briefing}
+        mtfItems={mtfItems}
+        isLoading={klinesQuery.isLoading}
+        onSelectWatchpointsTab={() => {
+          setSidebarTab('DECISION');
+          sidebarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }}
+      />
+
+      {/* Main Chart + 3-Tab Briefing Sidebar Grid */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="min-w-0 xl:col-span-8">
           <InteractiveCandleChart
@@ -248,24 +326,19 @@ export function AnalysisPage() {
             activeSpotSetup={activeSpotSetup}
           />
         </div>
-        <div className="min-w-0 space-y-4 xl:col-span-4">
-          <TechnicalSummaryCard
+        <div ref={sidebarRef} className="min-w-0 xl:col-span-4">
+          <AnalysisBriefingSidebar
             summary={summary}
-            candles={candles}
-            mtfItems={mtfItems}
-            baseAsset={coin.baseAsset}
-            symbol={coin.symbol}
-            timeframe={timeframe}
-            hasFutures={coin.hasFutures}
-            btcHtfTrend={btcHtfTrend}
-            candles1d={candles1d}
-            candles4h={candles4h}
-            btc1dCandles={btc1dCandles}
+            briefing={briefing}
             derivatives={derivativesQuery.data}
+            hlConsensus={hlConsensus}
+            hlLoading={hlWhalesQuery.isLoading}
+            hasFutures={coin.hasFutures}
+            activeTab={sidebarTab}
+            onChangeTab={setSidebarTab}
             onOpenFuturesSetup={(draft) => openSetupForCoin(coin.symbol, 'FUTURES', draft)}
             onOpenSpotSetup={(draft) => openSetupForCoin(coin.symbol, 'SPOT', draft)}
           />
-          {derivativesQuery.data && <DerivativesSnapshotCard data={derivativesQuery.data} />}
         </div>
       </div>
 
@@ -310,10 +383,16 @@ export function AnalysisPage() {
           {detailTab === 'MTF_LIQ' && (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
               <div className="min-w-0 xl:col-span-7">
-                <MtfTrendMatrixCard items={mtfItems} />
+                <MtfTrendMatrixCard
+                  items={mtfItems}
+                  plainSummary={briefing?.plainSummaries.mtf}
+                />
               </div>
               <div className="min-w-0 xl:col-span-5">
-                <LiquidationClustersCard clusters={liqClusters} />
+                <LiquidationClustersCard
+                  clusters={liqClusters}
+                  plainSummary={briefing?.plainSummaries.liquidation}
+                />
               </div>
             </div>
           )}

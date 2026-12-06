@@ -1,54 +1,290 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Activity, Compass, Crosshair, Layers, ShieldCheck, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  Compass,
+  Crosshair,
+  Layers,
+  MapPin,
+  ShieldAlert,
+  ShieldCheck,
+  Waves,
+  Zap,
+} from 'lucide-react';
 import type {
-  Candle,
   DerivativesSnapshot,
+  HyperliquidConsensusRow,
   LiquidationCluster,
   MtfTrendItem,
   SetupDraftPayload,
   TechnicalSummary,
-  Timeframe,
 } from '../../types';
-import {
-  calculateADX,
-  calculateCandleVolumeRatio,
-  calculateRSI,
-  detectMarketStructure,
-  detectPoiZones,
-  detectRsiDivergence,
-} from '../../services/indicators';
-import { buildSmartFuturesLevels } from '../../services/setupAdvisor';
-import { evaluateSpotEntryRegime } from '../../services/spotScoring';
+import type {
+  CoinMarketBriefing,
+  PriceLadderItem,
+  WatchpointTone,
+} from '../../services/coinBriefing';
 import { formatCompactUsd, formatCountdown, formatPercent, formatPrice } from '../../utils/format';
 
-export function TechnicalSummaryCard({
-  summary,
-  candles,
+function watchpointToneClasses(tone: WatchpointTone): {
+  pill: string;
+  card: string;
+  dot: string;
+  title: string;
+} {
+  if (tone === 'danger') {
+    return {
+      pill: 'border-[#F6465D]/35 bg-[#F6465D]/12 text-[#F6465D]',
+      card: 'border-[#F6465D]/30 bg-[#F6465D]/[0.06]',
+      dot: 'bg-[#F6465D]',
+      title: 'text-[#FFD1D8]',
+    };
+  }
+  if (tone === 'warn') {
+    return {
+      pill: 'border-[#F0B90B]/35 bg-[#F0B90B]/12 text-[#F0B90B]',
+      card: 'border-[#F0B90B]/30 bg-[#F0B90B]/[0.06]',
+      dot: 'bg-[#F0B90B]',
+      title: 'text-[#FDE68A]',
+    };
+  }
+  return {
+    pill: 'border-[#00C087]/35 bg-[#00C087]/12 text-[#00C087]',
+    card: 'border-[#00C087]/25 bg-[#00C087]/[0.05]',
+    dot: 'bg-[#00C087]',
+    title: 'text-[#A7F3D0]',
+  };
+}
+
+function WatchpointIcon({ tone, className }: { tone: WatchpointTone; className?: string }) {
+  if (tone === 'danger') return <ShieldAlert className={className ?? 'h-3.5 w-3.5 shrink-0'} />;
+  if (tone === 'warn') return <AlertTriangle className={className ?? 'h-3.5 w-3.5 shrink-0'} />;
+  return <CheckCircle2 className={className ?? 'h-3.5 w-3.5 shrink-0'} />;
+}
+
+function ladderKindStyle(kind: PriceLadderItem['kind']): {
+  tag: string;
+  badge: string;
+  row: string;
+  priceColor: string;
+} {
+  switch (kind) {
+    case 'LIVE':
+      return {
+        tag: 'LIVE',
+        badge: 'bg-[#F0B90B] text-[#0B0E11]',
+        row: 'border-[#F0B90B]/55 bg-[#F0B90B]/12',
+        priceColor: 'text-[#F0B90B]',
+      };
+    case 'RESISTANCE':
+      return {
+        tag: 'R1',
+        badge: 'bg-[#F6465D]/18 text-[#F6465D]',
+        row: 'border-[#2B3139] bg-[#0B0E11]',
+        priceColor: 'text-[#F6465D]',
+      };
+    case 'LIQ_SHORT':
+      return {
+        tag: 'LIQ ↑',
+        badge: 'bg-[#F6465D]/15 text-[#F6465D]',
+        row: 'border-[#2B3139] bg-[#0B0E11]',
+        priceColor: 'text-[#F6465D]',
+      };
+    case 'SUPPORT':
+      return {
+        tag: 'S1',
+        badge: 'bg-[#00C087]/18 text-[#00C087]',
+        row: 'border-[#2B3139] bg-[#0B0E11]',
+        priceColor: 'text-[#00C087]',
+      };
+    case 'LIQ_LONG':
+      return {
+        tag: 'LIQ ↓',
+        badge: 'bg-[#00C087]/15 text-[#00C087]',
+        row: 'border-[#2B3139] bg-[#0B0E11]',
+        priceColor: 'text-[#00C087]',
+      };
+    case 'POI':
+      return {
+        tag: 'POI',
+        badge: 'bg-[#38BDF8]/18 text-[#38BDF8]',
+        row: 'border-[#38BDF8]/35 bg-[#38BDF8]/[0.06]',
+        priceColor: 'text-[#38BDF8]',
+      };
+    case 'TP':
+      return {
+        tag: 'TP1',
+        badge: 'bg-[#00C087]/20 text-[#00C087]',
+        row: 'border-[#00C087]/30 bg-[#00C087]/[0.05]',
+        priceColor: 'text-[#00C087]',
+      };
+    case 'SL':
+      return {
+        tag: 'SL',
+        badge: 'bg-[#F6465D]/20 text-[#F6465D]',
+        row: 'border-[#F6465D]/30 bg-[#F6465D]/[0.05]',
+        priceColor: 'text-[#F6465D]',
+      };
+  }
+}
+
+export function MarketBriefingStrip({
+  briefing,
   mtfItems,
-  baseAsset,
-  symbol,
-  timeframe = '4h',
-  hasFutures = true,
-  btcHtfTrend,
-  candles1d,
-  candles4h,
-  btc1dCandles,
+  isLoading,
+  onSelectWatchpointsTab,
+}: {
+  briefing: CoinMarketBriefing | null;
+  mtfItems: MtfTrendItem[];
+  isLoading?: boolean;
+  onSelectWatchpointsTab?: () => void;
+}) {
+  if (!briefing) {
+    return (
+      <div className="cp-card p-3.5 sm:p-4">
+        <div className="flex items-center gap-2 text-xs text-[#848E9C]">
+          <Compass className="h-4 w-4 animate-pulse text-[#F0B90B]" />
+          <span>
+            {isLoading
+              ? 'Menyusun ringkasan arahan market & checklist risiko...'
+              : 'Menunggu data candle untuk menyusun ringkasan arahan market.'}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  const toneBorder =
+    briefing.actionTone === 'bull'
+      ? 'border-[#00C087]/35 bg-gradient-to-r from-[#00C087]/[0.07] via-[#12161C] to-[#12161C]'
+      : briefing.actionTone === 'bear'
+        ? 'border-[#F6465D]/35 bg-gradient-to-r from-[#F6465D]/[0.07] via-[#12161C] to-[#12161C]'
+        : 'border-[#F0B90B]/35 bg-gradient-to-r from-[#F0B90B]/[0.07] via-[#12161C] to-[#12161C]';
+
+  const stateBadgeStyle =
+    briefing.marketStateTone === 'bull'
+      ? 'border-[#00C087]/35 bg-[#00C087]/15 text-[#00C087]'
+      : briefing.marketStateTone === 'bear'
+        ? 'border-[#F6465D]/35 bg-[#F6465D]/15 text-[#F6465D]'
+        : 'border-[#F0B90B]/35 bg-[#F0B90B]/15 text-[#F0B90B]';
+
+  const actionBadgeStyle =
+    briefing.actionTone === 'bull'
+      ? 'bg-[#00C087] text-[#0B0E11]'
+      : briefing.actionTone === 'bear'
+        ? 'bg-[#F6465D] text-white'
+        : 'bg-[#F0B90B] text-[#0B0E11]';
+
+  const extraWatchpoints = Math.max(0, briefing.watchpoints.length - 3);
+
+  return (
+    <div className={`cp-card border p-3.5 sm:p-4 ${toneBorder}`}>
+      {/* Top Row: Direction & Action Badges + Compact 4-TF Strip */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#848E9C]">
+            Ringkasan Arahan Market
+          </span>
+          <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${stateBadgeStyle}`}>
+            {briefing.marketStateBadge}
+          </span>
+          <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${actionBadgeStyle}`}>
+            {briefing.actionBadge}
+          </span>
+        </div>
+
+        {/* Compact 4-TF Alignment Strip */}
+        <div className="flex flex-wrap items-center gap-1">
+          {mtfItems.map((m) => {
+            const isBull = m.trend === 'Bullish';
+            const isBear = m.trend === 'Bearish';
+            const cls = isBull
+              ? 'border-[#00C087]/30 bg-[#00C087]/12 text-[#00C087]'
+              : isBear
+                ? 'border-[#F6465D]/30 bg-[#F6465D]/12 text-[#F6465D]'
+                : 'border-white/10 bg-white/[0.04] text-[#8B949E]';
+            return (
+              <span
+                key={m.timeframe}
+                title={`Timeframe ${m.timeframe.toUpperCase()}: ${m.trend} (RSI ${m.rsi.toFixed(0)})`}
+                className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 font-mono tabular-nums text-[10px] font-bold uppercase ${cls}`}
+              >
+                <span>{m.timeframe}</span>
+                {isBull ? (
+                  <ArrowUpRight className="h-3 w-3" />
+                ) : isBear ? (
+                  <ArrowDownRight className="h-3 w-3" />
+                ) : (
+                  <ArrowRight className="h-3 w-3" />
+                )}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main Plain-Language Headline & One-Liner */}
+      <div className="mt-2.5">
+        <h2 className="text-sm font-bold text-[#EAECEF] sm:text-[15px]">
+          {briefing.actionHeadline}
+        </h2>
+        <p className="mt-1 text-xs leading-relaxed text-[#B7BDC6]">{briefing.actionOneLiner}</p>
+      </div>
+
+      {/* Top 3 Color-Coded Watchpoints */}
+      {briefing.topBadges.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {briefing.topBadges.map((item) => {
+            const toneStyle = watchpointToneClasses(item.tone);
+            return (
+              <span
+                key={item.label}
+                className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${toneStyle.pill}`}
+              >
+                <WatchpointIcon tone={item.tone} className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
+            );
+          })}
+          {extraWatchpoints > 0 && onSelectWatchpointsTab && (
+            <button
+              type="button"
+              onClick={onSelectWatchpointsTab}
+              className="inline-flex items-center rounded-lg border border-white/10 bg-[#0B0E11] px-2 py-1 text-[11px] font-semibold text-[#B7BDC6] transition hover:border-[#F0B90B]/50 hover:text-[#F0B90B]"
+            >
+              +{extraWatchpoints} detail lainnya
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AnalysisBriefingSidebar({
+  summary,
+  briefing,
   derivatives,
+  hlConsensus,
+  hlLoading,
+  hasFutures,
+  activeTab,
+  onChangeTab,
   onOpenFuturesSetup,
   onOpenSpotSetup,
 }: {
   summary: TechnicalSummary;
-  candles?: Candle[];
-  mtfItems?: MtfTrendItem[];
-  baseAsset?: string;
-  symbol?: string;
-  timeframe?: Timeframe;
-  hasFutures?: boolean;
-  btcHtfTrend?: 'Bullish' | 'Bearish' | 'Sideways';
-  candles1d?: Candle[];
-  candles4h?: Candle[];
-  btc1dCandles?: Candle[];
+  briefing: CoinMarketBriefing | null;
   derivatives?: DerivativesSnapshot;
+  hlConsensus?: HyperliquidConsensusRow | null;
+  hlLoading?: boolean;
+  hasFutures: boolean;
+  activeTab: 'DECISION' | 'LEVELS' | 'DERIVATIVES';
+  onChangeTab: (tab: 'DECISION' | 'LEVELS' | 'DERIVATIVES') => void;
   onOpenFuturesSetup?: (draft: Omit<SetupDraftPayload, 'symbol' | 'mode'>) => void;
   onOpenSpotSetup?: (draft: Omit<SetupDraftPayload, 'symbol' | 'mode'>) => void;
 }) {
@@ -61,467 +297,494 @@ export function TechnicalSummaryCard({
   }[summary.bias];
 
   const gaugePct = Math.round(((summary.score + 100) / 200) * 100);
-
-  const deepInsight = useMemo(() => {
-    if (!candles || candles.length < 32) return null;
-    const closed = candles.slice(0, -1);
-    const livePrice = candles[candles.length - 1]?.close ?? 0;
-    if (closed.length < 30 || livePrice <= 0) return null;
-
-    const structure = detectMarketStructure(closed);
-    const adxRes = calculateADX(closed, 14);
-    const volRatio = calculateCandleVolumeRatio(closed, 20);
-    const rsiSeries = calculateRSI(closed, 14);
-    const divergence = detectRsiDivergence(closed, rsiSeries);
-    const poi = detectPoiZones(closed, livePrice);
-    const atrPct = (summary.atr14 / livePrice) * 100;
-    const distFromEma20Atr =
-      summary.atr14 > 0 ? Math.abs(livePrice - summary.ema20) / summary.atr14 : 0;
-
-    const bullMtf = (mtfItems ?? []).filter((m) => m.trend === 'Bullish').length;
-    const bearMtf = (mtfItems ?? []).filter((m) => m.trend === 'Bearish').length;
-
-    const structureLabel =
-      structure.structure === 'UPTREND_HH_HL'
-        ? structure.bosBullish
-          ? 'Uptrend HH/HL + BOS ↑'
-          : 'Uptrend HH/HL'
-        : structure.structure === 'DOWNTREND_LH_LL'
-          ? structure.bosBearish
-            ? 'Downtrend LH/LL + BOS ↓'
-            : 'Downtrend LH/LL'
-          : structure.structure === 'SQUEEZE'
-            ? 'Squeeze (Siap Breakout)'
-            : 'Sideways / Range';
-
-    const structureTone =
-      structure.structure === 'UPTREND_HH_HL'
-        ? 'text-[#00C087] bg-[#00C087]/10 border-[#00C087]/30'
-        : structure.structure === 'DOWNTREND_LH_LL'
-          ? 'text-[#F6465D] bg-[#F6465D]/10 border-[#F6465D]/30'
-          : 'text-[#F0B90B] bg-[#F0B90B]/10 border-[#F0B90B]/30';
-
-    const adxLabel =
-      adxRes.adx >= 25
-        ? `Tren Kuat (${adxRes.adx})`
-        : adxRes.adx >= 18
-          ? `Tren Sedang (${adxRes.adx})`
-          : `Sideways (${adxRes.adx})`;
-
-    const adxTone =
-      adxRes.adx >= 25
-        ? 'text-[#00C087]'
-        : adxRes.adx >= 18
-          ? 'text-[#F0B90B]'
-          : 'text-[#848E9C]';
-
-    const volTone =
-      volRatio >= 1.4 ? 'text-[#00C087]' : volRatio >= 0.8 ? 'text-[#EAECEF]' : 'text-[#848E9C]';
-
-    // Determine primary Futures direction & anti-drawdown risk flags
-    const leanDirection: 'LONG' | 'SHORT' = summary.score >= 0 ? 'LONG' : 'SHORT';
-    const isChop = adxRes.adx < 18 && !structure.bosBullish && !structure.bosBearish;
-    const isOverextended = distFromEma20Atr >= 1.85 || summary.rsi14 > 72 || summary.rsi14 < 28;
-    const btcMacro = btcHtfTrend ?? 'Sideways';
-    const counterBtc =
-      symbol !== 'BTCUSDT' &&
-      ((leanDirection === 'LONG' && btcMacro === 'Bearish') ||
-        (leanDirection === 'SHORT' && btcMacro === 'Bullish'));
-    const fundingPct = derivatives ? derivatives.fundingRate8h : 0;
-    const fundingCrowded =
-      (leanDirection === 'LONG' && fundingPct >= 0.04) ||
-      (leanDirection === 'SHORT' && fundingPct <= -0.03);
-
-    const riskFlags: string[] = [];
-    if (isChop) riskFlags.push(`ADX ${adxRes.adx} (<18) — market choppy, rawan kena SL bolak-balik`);
-    if (counterBtc) riskFlags.push(`Melawan tren HTF BTC (${btcMacro}) — rawan terseret balik`);
-    if (isOverextended)
-      riskFlags.push(`Harga jauh dari EMA20 (${distFromEma20Atr.toFixed(1)}× ATR) — jangan kejar Market`);
-    if (fundingCrowded)
-      riskFlags.push(`Funding ${fundingPct.toFixed(3)}% ekstrem — waspada squeeze`);
-
-    const smartFutures = buildSmartFuturesLevels(
-      closed,
-      livePrice,
-      leanDirection,
-      1.85,
-      'POI_LIMIT',
-      undefined,
-      symbol,
-    );
-    const futuresSlPct =
-      smartFutures.avgEntry > 0
-        ? Number(((Math.abs(smartFutures.avgEntry - smartFutures.stopLoss) / smartFutures.avgEntry) * 100).toFixed(2))
-        : 0;
-
-    // Decision Gate for Futures
-    let futuresGate: 'LAYAK_LIMIT' | 'TUNGGU_PULLBACK' | 'SKIP' = 'TUNGGU_PULLBACK';
-    let futuresGateLabel = 'TUNGGU LIMIT POI';
-    if (isChop || counterBtc) {
-      futuresGate = 'SKIP';
-      futuresGateLabel = isChop ? 'SKIP · MARKET SIDEWAYS' : 'SKIP · LAWAN TREN BTC';
-    } else if (
-      Math.abs(summary.score) >= 22 &&
-      ((leanDirection === 'LONG' && (bullMtf >= 3 || structure.structure === 'UPTREND_HH_HL')) ||
-        (leanDirection === 'SHORT' && (bearMtf >= 3 || structure.structure === 'DOWNTREND_LH_LL'))) &&
-      !isOverextended &&
-      !fundingCrowded
-    ) {
-      futuresGate = 'LAYAK_LIMIT';
-      futuresGateLabel = `LAYAK ${leanDirection} (LIMIT POI)`;
-    }
-
-    // Spot Regime Strategy (uses real 1D + 4H + BTC 1D candles when available, else falls back to active candles)
-    const spotRegime = evaluateSpotEntryRegime(
-      livePrice,
-      candles1d && candles1d.length > 35 ? candles1d : candles,
-      candles4h && candles4h.length > 35 ? candles4h : candles,
-      btc1dCandles ?? [],
-    );
-
-    const assetLabel = baseAsset ?? 'koin ini';
-    let verdictTone: 'bull' | 'bear' | 'warn' = 'warn';
-    let verdictTitle = 'Tunggu Konfirmasi — Jangan Kejar Harga';
-    let verdictBody = `Struktur ${assetLabel} masih sideways/transisi (ADX ${adxRes.adx}). Hindari FOMO breakout; tunggu harga menyentuh Support ${formatPrice(summary.supports[0] ?? livePrice)} atau Resistance ${formatPrice(summary.resistances[0] ?? livePrice)}.`;
-
-    if (isChop) {
-      verdictTone = 'warn';
-      verdictTitle = 'SKIP Futures · Market Sideways (Rawan SL)';
-      verdictBody = `ADX ${adxRes.adx} (<18) menandakan tren belum kuat. Jangan paksakan entry Futures; tunggu breakout tegas atau antre Spot di Demand ${formatPrice(poi.bestLongPoi.entryPrice)}.`;
-    } else if (counterBtc) {
-      verdictTone = 'warn';
-      verdictTitle = `Hati-hati: Melawan Tren BTC (${btcMacro})`;
-      verdictBody = `Arah ${leanDirection} ${assetLabel} berlawanan dengan tren besar BTC (${btcMacro}). Untuk melindungi PnL, skip Futures atau pangkas risk 0.5% dan tunggu searah BTC.`;
-    } else if (summary.score >= 22 && (bullMtf >= 3 || structure.structure === 'UPTREND_HH_HL')) {
-      verdictTone = 'bull';
-      verdictTitle =
-        divergence === 'BEARISH' || isOverextended
-          ? 'Bias Bullish — Wajib Tunggu Pullback (Jangan FOMO)'
-          : 'Arahan: Fokus LONG Limit POI / Cicil Spot';
-      verdictBody = `Struktur naik searah momentum (ADX ${adxRes.adx}). Pasang antrean Limit di ${smartFutures.poiLabel} (${formatPrice(smartFutures.entry1)}), SL Anti-Wick ${formatPrice(smartFutures.stopLoss)} (${futuresSlPct}%), ambil 40% di TP1 lalu geser SL ke BEP.`;
-    } else if (summary.score <= -22 && (bearMtf >= 3 || structure.structure === 'DOWNTREND_LH_LL')) {
-      verdictTone = 'bear';
-      verdictTitle =
-        divergence === 'BULLISH' || isOverextended
-          ? 'Bias Bearish — Tunggu Pantulan ke Supply POI'
-          : 'Arahan: Fokus SHORT saat Retest Supply POI';
-      verdictBody = `Tekanan jual dominan (ADX ${adxRes.adx}). Antre Limit SHORT di ${smartFutures.poiLabel} (${formatPrice(smartFutures.entry1)}), SL Anti-Wick ${formatPrice(smartFutures.stopLoss)} (${futuresSlPct}%), tunda beli Spot sampai tren 4H berbalik.`;
-    }
-
-    return {
-      structureLabel,
-      structureTone,
-      adxLabel,
-      adxTone,
-      atrPct,
-      volRatio,
-      volTone,
-      divergence,
-      verdictTone,
-      verdictTitle,
-      verdictBody,
-      leanDirection,
-      riskFlags,
-      smartFutures,
-      futuresSlPct,
-      futuresGate,
-      futuresGateLabel,
-      spotRegime,
-    };
-  }, [
-    candles,
-    candles1d,
-    candles4h,
-    btc1dCandles,
-    btcHtfTrend,
-    derivatives,
-    mtfItems,
-    summary.atr14,
-    summary.ema20,
-    summary.rsi14,
-    summary.score,
-    summary.supports,
-    summary.resistances,
-    baseAsset,
-    symbol,
-  ]);
+  const dangerCount = briefing?.watchpoints.filter((w) => w.tone === 'danger').length ?? 0;
 
   return (
-    <div className="cp-card p-4">
+    <div className="cp-card p-3.5 sm:p-4">
+      {/* Header + Bias Pill */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-[#F0B90B]" />
-          <h2 className="text-sm font-semibold text-[#EAECEF]">Analisa &amp; Keputusan Trade</h2>
+          <h2 className="text-sm font-semibold text-[#EAECEF]">Detail Analisa Koin</h2>
         </div>
-        <span className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${biasStyles}`}>
+        <span className={`rounded-lg border px-2.5 py-0.5 text-xs font-bold ${biasStyles}`}>
           {summary.bias}
         </span>
       </div>
 
-      {/* Bias Spectrum Bar */}
-      <div className="mt-3">
-        <div className="mb-1 flex justify-between text-[11px] text-[#848E9C]">
-          <span>Strong Sell</span>
-          <span className="font-mono tabular-nums font-semibold text-[#EAECEF]">
-            Skor: {summary.score >= 0 ? `+${summary.score}` : summary.score}
-          </span>
-          <span>Strong Buy</span>
-        </div>
-        <div className="relative h-2 w-full rounded-full bg-gradient-to-r from-[#F6465D] via-[#F0B90B] to-[#00C087]">
-          <div
-            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0B0E11] bg-[#EAECEF] shadow"
-            style={{ left: `${gaugePct}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Kualitas Tren, Filter Anti-SL & Rencana Eksekusi Spot + Futures */}
-      {deepInsight && (
-        <div className="mt-4 space-y-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${deepInsight.structureTone}`}>
-              {deepInsight.structureLabel}
-            </span>
-            {btcHtfTrend && symbol !== 'BTCUSDT' && (
-              <span
-                className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
-                  btcHtfTrend === 'Bullish'
-                    ? 'border-[#00C087]/30 bg-[#00C087]/10 text-[#00C087]'
-                    : btcHtfTrend === 'Bearish'
-                      ? 'border-[#F6465D]/30 bg-[#F6465D]/10 text-[#F6465D]'
-                      : 'border-white/10 bg-white/5 text-[#8B949E]'
-                }`}
-              >
-                BTC HTF: {btcHtfTrend}
-              </span>
-            )}
-            {deepInsight.divergence !== 'NONE' && (
-              <span
-                className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
-                  deepInsight.divergence === 'BULLISH'
-                    ? 'border-[#00C087]/35 bg-[#00C087]/15 text-[#00C087]'
-                    : 'border-[#F6465D]/35 bg-[#F6465D]/15 text-[#F6465D]'
-                }`}
-              >
-                {deepInsight.divergence === 'BULLISH' ? 'RSI Bullish Div ↑' : 'RSI Bearish Div ↓'}
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5 text-center">
-            <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
-              <span className="block text-[10px] text-[#848E9C]">ADX 14</span>
-              <span className={`font-mono tabular-nums text-[11px] font-bold ${deepInsight.adxTone}`}>
-                {deepInsight.adxLabel}
-              </span>
-            </div>
-            <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
-              <span className="block text-[10px] text-[#848E9C]">Volatilitas ATR</span>
-              <span className="font-mono tabular-nums text-[11px] font-bold text-[#EAECEF]">
-                {deepInsight.atrPct.toFixed(2)}%
-              </span>
-            </div>
-            <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
-              <span className="block text-[10px] text-[#848E9C]">Vol Ratio</span>
-              <span className={`font-mono tabular-nums text-[11px] font-bold ${deepInsight.volTone}`}>
-                {deepInsight.volRatio.toFixed(2)}x
-              </span>
-            </div>
-          </div>
-
-          {/* Main Verdict Box */}
-          <div
-            className={`rounded-xl border p-2.5 text-xs ${
-              deepInsight.verdictTone === 'bull'
-                ? 'border-[#00C087]/35 bg-[#00C087]/8'
-                : deepInsight.verdictTone === 'bear'
-                  ? 'border-[#F6465D]/35 bg-[#F6465D]/8'
-                  : 'border-[#F0B90B]/35 bg-[#F0B90B]/8'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 font-bold text-[#EAECEF]">
-              <Compass
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  deepInsight.verdictTone === 'bull'
-                    ? 'text-[#00C087]'
-                    : deepInsight.verdictTone === 'bear'
-                      ? 'text-[#F6465D]'
-                      : 'text-[#F0B90B]'
-                }`}
-              />
-              <span>{deepInsight.verdictTitle}</span>
-            </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
-              {deepInsight.verdictBody}
-            </p>
-            {deepInsight.riskFlags.length > 0 && (
-              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] text-[#F0B90B]">
-                {deepInsight.riskFlags.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {/* Dual Actionable Strategy Cards: Futures Limit POI & Spot Regime DCA */}
-          <div className="space-y-2">
-            {hasFutures && (
-              <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-[#848E9C]">
-                    Strategi Futures ({timeframe.toUpperCase()} · Anti-Wick)
-                  </span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                      deepInsight.futuresGate === 'LAYAK_LIMIT'
-                        ? deepInsight.leanDirection === 'LONG'
-                          ? 'bg-[#00C087]/18 text-[#00C087]'
-                          : 'bg-[#F6465D]/18 text-[#F6465D]'
-                        : deepInsight.futuresGate === 'SKIP'
-                          ? 'bg-[#F6465D]/15 text-[#F6465D]'
-                          : 'bg-[#F0B90B]/15 text-[#F0B90B]'
-                    }`}
-                  >
-                    {deepInsight.futuresGateLabel}
-                  </span>
-                </div>
-                <div className="font-mono tabular-nums mt-1.5 grid grid-cols-3 gap-1.5 text-[10px]">
-                  <div className="rounded bg-[#161A1E] px-2 py-1">
-                    <span className="block text-[#848E9C]">Limit POI</span>
-                    <strong className="text-[#EAECEF]">{formatPrice(deepInsight.smartFutures.entry1)}</strong>
-                  </div>
-                  <div className="rounded bg-[#161A1E] px-2 py-1">
-                    <span className="block text-[#848E9C]">SL ({deepInsight.futuresSlPct}%)</span>
-                    <strong className="text-[#F6465D]">{formatPrice(deepInsight.smartFutures.stopLoss)}</strong>
-                  </div>
-                  <div className="rounded bg-[#161A1E] px-2 py-1">
-                    <span className="block text-[#848E9C]">TP1 (40%+BE)</span>
-                    <strong className="text-[#00C087]">{formatPrice(deepInsight.smartFutures.tp1)}</strong>
-                  </div>
-                </div>
-                {onOpenFuturesSetup && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenFuturesSetup({
-                        direction: deepInsight.leanDirection,
-                        timeframe: timeframe === '5m' || timeframe === '15m' ? '1h' : timeframe,
-                        entryMode: 'LAYERING',
-                        entryPrice: deepInsight.smartFutures.entry1,
-                        entry2: deepInsight.smartFutures.entry2,
-                        entry3: deepInsight.smartFutures.entry3,
-                        stopLoss: deepInsight.smartFutures.stopLoss,
-                        tp1: deepInsight.smartFutures.tp1,
-                        tp2: deepInsight.smartFutures.tp2,
-                        tp3: deepInsight.smartFutures.tp3,
-                        poiLabel: deepInsight.smartFutures.poiLabel,
-                        notes: `Analisa ${timeframe.toUpperCase()} (${deepInsight.futuresGateLabel}) · ${deepInsight.smartFutures.poiLabel} · SL ${deepInsight.smartFutures.slBasisLabel}`,
-                      })
-                    }
-                    className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#F0B90B] px-3 text-[11px] font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Kirim Rencana {deepInsight.leanDirection} ke Setup Futures</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wide text-[#848E9C]">
-                  Strategi Spot (3-Layer DCA)
-                </span>
+      {/* 3 Anti-Tumpuk Sub-Tabs */}
+      <div
+        role="tablist"
+        aria-label="Detail analisa sidebar"
+        className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#0B0E11] p-1"
+      >
+        {(
+          [
+            { id: 'DECISION', label: 'Keputusan', badge: dangerCount > 0 ? dangerCount : null },
+            { id: 'LEVELS', label: 'Level Kunci', badge: null },
+            { id: 'DERIVATIVES', label: 'Derivatif', badge: null },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChangeTab(tab.id)}
+              className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-bold transition active:scale-95 ${
+                active
+                  ? 'bg-[#F0B90B] text-[#0B0E11]'
+                  : 'text-[#8B949E] hover:bg-white/[0.04] hover:text-[#EAECEF]'
+              }`}
+            >
+              <span className="truncate">{tab.label}</span>
+              {tab.badge !== null && (
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                    deepInsight.spotRegime.regime === 'AKUMULASI_IDEAL'
-                      ? 'bg-[#00C087]/18 text-[#00C087]'
-                      : deepInsight.spotRegime.regime === 'MODE_BERTAHAN'
-                        ? 'bg-[#F6465D]/18 text-[#F6465D]'
-                        : 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                  className={`font-mono tabular-nums rounded-full px-1.5 py-0.2 text-[9px] font-extrabold ${
+                    active ? 'bg-[#0B0E11]/20 text-[#0B0E11]' : 'bg-[#F6465D]/20 text-[#F6465D]'
                   }`}
                 >
-                  {deepInsight.spotRegime.badgeLabel}
+                  {tab.badge}
                 </span>
-              </div>
-              <p className="mt-1 text-[10px] leading-relaxed text-[#8B949E]">
-                {deepInsight.spotRegime.headline}
-              </p>
-              {onOpenSpotSetup && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenSpotSetup({
-                      notes: `Analisa Spot (${deepInsight.spotRegime.badgeLabel}) · 1D ${deepInsight.spotRegime.trend1d} / 4H ${deepInsight.spotRegime.trend4h} · Demand ${deepInsight.spotRegime.demandPoiLabel}`,
-                    })
-                  }
-                  className="mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#38BDF8]/45 bg-[#38BDF8]/12 px-3 text-[11px] font-semibold text-[#38BDF8] transition hover:bg-[#38BDF8] hover:text-[#0B0E11]"
-                >
-                  <Layers className="h-3.5 w-3.5" />
-                  <span>Kirim ke Setup Spot DCA ({deepInsight.spotRegime.recommendedProfile === 'BALANCED' ? '30/35/35' : '20/30/50'})</span>
-                </button>
               )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: KEPUTUSAN & POI */}
+      {activeTab === 'DECISION' && (
+        <div className="mt-3.5 space-y-3 cp-fade-in">
+          {/* Compact Bias Spectrum Bar */}
+          <div>
+            <div className="mb-1 flex justify-between text-[11px] text-[#848E9C]">
+              <span>Strong Sell</span>
+              <span className="font-mono tabular-nums font-semibold text-[#EAECEF]">
+                Skor: {summary.score >= 0 ? `+${summary.score}` : summary.score}
+              </span>
+              <span>Strong Buy</span>
+            </div>
+            <div className="relative h-2 w-full rounded-full bg-gradient-to-r from-[#F6465D] via-[#F0B90B] to-[#00C087]">
+              <div
+                className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0B0E11] bg-[#EAECEF] shadow"
+                style={{ left: `${gaugePct}%` }}
+              />
             </div>
           </div>
+
+          {!briefing ? (
+            <div className="rounded-xl border border-dashed border-[#2B3139] bg-[#0B0E11] p-4 text-center text-xs text-[#848E9C]">
+              Memuat struktur harga dan zona POI...
+            </div>
+          ) : (
+            <>
+              {/* Structure & Key Metric Chips */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${briefing.structureTone}`}>
+                  {briefing.structureLabel}
+                </span>
+                {briefing.divergence !== 'NONE' && (
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                      briefing.divergence === 'BULLISH'
+                        ? 'border-[#00C087]/35 bg-[#00C087]/15 text-[#00C087]'
+                        : 'border-[#F6465D]/35 bg-[#F6465D]/15 text-[#F6465D]'
+                    }`}
+                  >
+                    {briefing.divergence === 'BULLISH' ? 'RSI Bullish Div ↑' : 'RSI Bearish Div ↓'}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
+                  <span className="block text-[10px] text-[#848E9C]">Tren ADX</span>
+                  <span className={`font-mono tabular-nums text-[11px] font-bold ${briefing.adxTone}`}>
+                    {briefing.adxLabel}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
+                  <span className="block text-[10px] text-[#848E9C]">Volatilitas</span>
+                  <span className="font-mono tabular-nums text-[11px] font-bold text-[#EAECEF]">
+                    {briefing.atrPct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2 py-1.5">
+                  <span className="block text-[10px] text-[#848E9C]">Volume</span>
+                  <span className={`font-mono tabular-nums text-[11px] font-bold ${briefing.volTone}`}>
+                    {briefing.volRatio.toFixed(2)}x
+                  </span>
+                </div>
+              </div>
+
+              {/* Color-Coded Watchpoints Checklist */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#848E9C]">
+                    Hal yang Perlu Diperhatikan ({briefing.watchpoints.length})
+                  </span>
+                  <span className="text-[10px] text-[#5E6673]">Merah · Kuning · Hijau</span>
+                </div>
+                <div className="space-y-1.5">
+                  {briefing.watchpoints.map((w) => {
+                    const cls = watchpointToneClasses(w.tone);
+                    return (
+                      <div key={w.id} className={`rounded-xl border p-2.5 ${cls.card}`}>
+                        <div className="flex items-start gap-2">
+                          <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${cls.dot}`} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[9px] font-bold uppercase tracking-wide text-[#848E9C]">
+                                {w.category}
+                              </span>
+                            </div>
+                            <p className={`mt-0.5 text-[11px] font-bold leading-snug ${cls.title}`}>
+                              {w.title}
+                            </p>
+                            <p className="mt-0.5 text-[10px] leading-relaxed text-[#B7BDC6]">
+                              {w.detail}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Actionable Futures & Spot Strategy Cards */}
+              <div className="space-y-2">
+                {hasFutures && (
+                  <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wide text-[#848E9C]">
+                        Rencana Futures ({briefing.timeframe.toUpperCase()} · SL ≥{' '}
+                        {briefing.minSafeSlPct.toFixed(1)}%)
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                          briefing.futuresGate === 'LAYAK_LIMIT'
+                            ? briefing.leanDirection === 'LONG'
+                              ? 'bg-[#00C087]/18 text-[#00C087]'
+                              : 'bg-[#F6465D]/18 text-[#F6465D]'
+                            : briefing.futuresGate === 'SKIP'
+                              ? 'bg-[#F6465D]/15 text-[#F6465D]'
+                              : 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                        }`}
+                      >
+                        {briefing.futuresGateLabel}
+                      </span>
+                    </div>
+                    <div className="font-mono tabular-nums mt-1.5 grid grid-cols-3 gap-1.5 text-[10px]">
+                      <div className="rounded bg-[#161A1E] px-2 py-1">
+                        <span className="block text-[#848E9C]">Limit POI</span>
+                        <strong className="text-[#EAECEF]">
+                          {formatPrice(briefing.smartFutures.entry1)}
+                        </strong>
+                      </div>
+                      <div className="rounded bg-[#161A1E] px-2 py-1">
+                        <span className="block text-[#848E9C]">
+                          SL ({briefing.smartFutures.slPercent}%)
+                        </span>
+                        <strong className="text-[#F6465D]">
+                          {formatPrice(briefing.smartFutures.stopLoss)}
+                        </strong>
+                      </div>
+                      <div className="rounded bg-[#161A1E] px-2 py-1">
+                        <span className="block text-[#848E9C]">TP1 (40%+BE)</span>
+                        <strong className="text-[#00C087]">
+                          {formatPrice(briefing.smartFutures.tp1)}
+                        </strong>
+                      </div>
+                    </div>
+                    <p className="mt-1.5 text-[10px] text-[#8B949E]">
+                      {briefing.smartFutures.poiLabel} · SL {briefing.smartFutures.slBasisLabel} ·
+                      Rekomendasi Lev ≤{' '}
+                      <span className="font-mono tabular-nums font-semibold text-[#EAECEF]">
+                        {briefing.smartFutures.recommendedLeverage}x
+                      </span>
+                    </p>
+                    {onOpenFuturesSetup && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenFuturesSetup({
+                            direction: briefing.leanDirection,
+                            timeframe:
+                              briefing.timeframe === '5m' || briefing.timeframe === '15m'
+                                ? '1h'
+                                : briefing.timeframe,
+                            entryMode: 'LAYERING',
+                            entryPrice: briefing.smartFutures.entry1,
+                            entry2: briefing.smartFutures.entry2,
+                            entry3: briefing.smartFutures.entry3,
+                            stopLoss: briefing.smartFutures.stopLoss,
+                            tp1: briefing.smartFutures.tp1,
+                            tp2: briefing.smartFutures.tp2,
+                            tp3: briefing.smartFutures.tp3,
+                            poiLabel: briefing.smartFutures.poiLabel,
+                            notes: `Analisa ${briefing.timeframe.toUpperCase()} (${briefing.futuresGateLabel}) · ${briefing.smartFutures.poiLabel} · SL ${briefing.smartFutures.slBasisLabel}`,
+                          })
+                        }
+                        className="mt-2 inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#F0B90B] px-3 text-[11px] font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 active:scale-[0.99]"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span>Kirim Rencana {briefing.leanDirection} ke Setup Futures</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-[#848E9C]">
+                      Rencana Spot (3-Layer DCA)
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                        briefing.spotRegime.regime === 'AKUMULASI_IDEAL'
+                          ? 'bg-[#00C087]/18 text-[#00C087]'
+                          : briefing.spotRegime.regime === 'MODE_BERTAHAN'
+                            ? 'bg-[#F6465D]/18 text-[#F6465D]'
+                            : 'bg-[#F0B90B]/15 text-[#F0B90B]'
+                      }`}
+                    >
+                      {briefing.spotRegime.badgeLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-[#8B949E]">
+                    {briefing.spotRegime.headline}
+                  </p>
+                  {onOpenSpotSetup && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenSpotSetup({
+                          notes: `Analisa Spot (${briefing.spotRegime.badgeLabel}) · 1D ${briefing.spotRegime.trend1d} / 4H ${briefing.spotRegime.trend4h} · Demand ${briefing.spotRegime.demandPoiLabel}`,
+                        })
+                      }
+                      className="mt-2 inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#38BDF8]/45 bg-[#38BDF8]/12 px-3 text-[11px] font-semibold text-[#38BDF8] transition hover:bg-[#38BDF8] hover:text-[#0B0E11] active:scale-[0.99]"
+                    >
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Kirim ke Setup Spot DCA (
+                        {briefing.spotRegime.recommendedProfile === 'BALANCED'
+                          ? '30/35/35'
+                          : '20/30/50'}
+                        )
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* Patterns */}
-      <div className="mt-4">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-[#848E9C]">
-          Pola &amp; Struktur Terdeteksi
-        </span>
-        <ul className="mt-1.5 space-y-1.5">
-          {summary.patterns.map((pat) => (
-            <li
-              key={pat}
-              className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 py-2 text-xs text-[#EAECEF]"
-            >
-              {pat}
-            </li>
-          ))}
-        </ul>
-      </div>
+      {/* TAB 2: LEVEL KUNCI & SKENARIO */}
+      {activeTab === 'LEVELS' && (
+        <div className="mt-3.5 space-y-3 cp-fade-in">
+          {!briefing ? (
+            <div className="rounded-xl border border-dashed border-[#2B3139] bg-[#0B0E11] p-4 text-center text-xs text-[#848E9C]">
+              Menunggu data harga untuk menyusun peta level kunci...
+            </div>
+          ) : (
+            <>
+              {/* Plain-Language Scenarios */}
+              <div className="space-y-2">
+                <div
+                  className={`rounded-xl border p-2.5 ${
+                    briefing.leanDirection === 'LONG'
+                      ? 'border-[#00C087]/35 bg-[#00C087]/[0.06]'
+                      : 'border-[#F6465D]/35 bg-[#F6465D]/[0.06]'
+                  }`}
+                >
+                  <p className="text-[11px] font-bold text-[#EAECEF]">
+                    {briefing.scenarios.primaryTitle}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
+                    {briefing.scenarios.primaryText}
+                  </p>
+                </div>
 
-      {/* Key S/R Levels */}
-      <div className="mt-4 grid grid-cols-2 gap-2.5">
-        <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#00C087]">
-            Key Supports
-          </span>
-          <div className="mt-1.5 space-y-1">
-            {summary.supports.slice(0, 3).map((s, idx) => (
-              <div key={`sup-${idx}`} className="flex justify-between text-xs">
-                <span className="text-[#848E9C]">S{idx + 1}</span>
-                <span className="font-mono tabular-nums font-semibold text-[#00C087]">
-                  {formatPrice(s)}
+                <div className="rounded-xl border border-[#F6465D]/30 bg-[#F6465D]/[0.05] p-2.5">
+                  <p className="text-[11px] font-bold text-[#FFD1D8]">
+                    {briefing.scenarios.invalidationTitle}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
+                    {briefing.scenarios.invalidationText}
+                  </p>
+                </div>
+              </div>
+
+              {/* Ordered Price Ladder (High -> Low) */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#848E9C]">
+                    <MapPin className="h-3 w-3 text-[#F0B90B]" />
+                    Peta Level Harga (Atas → Bawah)
+                  </span>
+                  <span className="text-[10px] text-[#5E6673]">Jarak vs Live</span>
+                </div>
+                <div className="space-y-1.5">
+                  {briefing.keyLevels.map((item) => {
+                    const style = ladderKindStyle(item.kind);
+                    const isLive = item.kind === 'LIVE';
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${style.row}`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 font-mono tabular-nums text-[9px] font-extrabold ${style.badge}`}
+                          >
+                            {style.tag}
+                          </span>
+                          <div className="min-w-0">
+                            <p
+                              className={`truncate text-[11px] font-semibold ${
+                                isLive ? 'text-[#F0B90B]' : 'text-[#EAECEF]'
+                              }`}
+                            >
+                              {item.label}
+                            </p>
+                            <p className="truncate text-[10px] text-[#848E9C]">{item.sublabel}</p>
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right font-mono tabular-nums">
+                          <p className={`text-xs font-bold ${style.priceColor}`}>
+                            {formatPrice(item.price)}
+                          </p>
+                          <p className="text-[10px] text-[#8B949E]">
+                            {isLive
+                              ? 'SEKARANG'
+                              : `${item.distancePct >= 0 ? '+' : ''}${item.distancePct.toFixed(2)}%`}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Patterns */}
+              {summary.patterns.length > 0 && (
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#848E9C]">
+                    Pola &amp; Struktur Terdeteksi
+                  </span>
+                  <ul className="mt-1.5 space-y-1.5">
+                    {summary.patterns.map((pat) => (
+                      <li
+                        key={pat}
+                        className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-2.5 py-2 text-[11px] text-[#EAECEF]"
+                      >
+                        {pat}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: DERIVATIF & WHALE */}
+      {activeTab === 'DERIVATIVES' && (
+        <div className="mt-3.5 space-y-3 cp-fade-in">
+          {derivatives ? (
+            <DerivativesSnapshotCard
+              data={derivatives}
+              plainSummary={briefing?.plainSummaries.derivatives}
+              embedded
+            />
+          ) : (
+            <div className="rounded-xl border border-dashed border-[#2B3139] bg-[#0B0E11] p-4 text-center text-xs text-[#848E9C]">
+              Memuat data Funding Rate &amp; Open Interest live...
+            </div>
+          )}
+
+          {/* Hyperliquid Whale Consensus Panel */}
+          <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Waves className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <span className="text-xs font-semibold text-[#EAECEF]">
+                  Konsensus Whale Hyperliquid
                 </span>
               </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-2.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#F6465D]">
-            Key Resistances
-          </span>
-          <div className="mt-1.5 space-y-1">
-            {summary.resistances.slice(0, 3).map((r, idx) => (
-              <div key={`res-${idx}`} className="flex justify-between text-xs">
-                <span className="text-[#848E9C]">R{idx + 1}</span>
-                <span className="font-mono tabular-nums font-semibold text-[#F6465D]">
-                  {formatPrice(r)}
+              {hlConsensus && (
+                <span
+                  className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                    hlConsensus.dominantSide === 'LONG'
+                      ? 'bg-[#00C087]/18 text-[#00C087]'
+                      : 'bg-[#F6465D]/18 text-[#F6465D]'
+                  }`}
+                >
+                  {hlConsensus.dominantSide} {hlConsensus.dominancePct}%
                 </span>
+              )}
+            </div>
+
+            {hlLoading && !hlConsensus ? (
+              <p className="mt-2 text-[11px] text-[#848E9C]">
+                Memeriksa posisi terbuka mega-whale Hyperliquid...
+              </p>
+            ) : hlConsensus ? (
+              <div className="mt-2 space-y-2">
+                {briefing?.plainSummaries.whale && (
+                  <p className="text-[11px] leading-relaxed text-[#B7BDC6]">
+                    {briefing.plainSummaries.whale}
+                  </p>
+                )}
+                {(() => {
+                  const total = hlConsensus.longUsd + hlConsensus.shortUsd;
+                  const longPct = total > 0 ? (hlConsensus.longUsd / total) * 100 : 50;
+                  const shortPct = 100 - longPct;
+                  return (
+                    <>
+                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                        <span className="font-semibold text-[#00C087]">
+                          Long {formatCompactUsd(hlConsensus.longUsd)} ({hlConsensus.longCount})
+                        </span>
+                        <span className="font-semibold text-[#F6465D]">
+                          Short {formatCompactUsd(hlConsensus.shortUsd)} ({hlConsensus.shortCount})
+                        </span>
+                      </div>
+                      <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#1E2329]">
+                        <div className="h-full bg-[#00C087]" style={{ width: `${longPct}%` }} />
+                        <div className="h-full bg-[#F6465D]" style={{ width: `${shortPct}%` }} />
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
-            ))}
+            ) : (
+              <p className="mt-2 text-[11px] text-[#848E9C]">
+                Belum ada posisi aktif dari mega-whale Hyperliquid terpantau untuk koin ini.
+              </p>
+            )}
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
 
-export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot }) {
+export function DerivativesSnapshotCard({
+  data,
+  plainSummary,
+  embedded = false,
+}: {
+  data: DerivativesSnapshot;
+  plainSummary?: string;
+  embedded?: boolean;
+}) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -533,11 +796,11 @@ export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot })
   const oiPos = data.openInterestChange24h >= 0;
 
   return (
-    <div className="cp-card p-4">
+    <div className={embedded ? '' : 'cp-card p-4'}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Zap className="h-4 w-4 text-[#F0B90B]" />
-          <h2 className="text-sm font-semibold text-[#EAECEF]">Derivatives Snapshot</h2>
+          <h3 className="text-xs font-semibold text-[#EAECEF] sm:text-sm">Derivatives Snapshot</h3>
         </div>
         <span
           className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold ${
@@ -551,6 +814,13 @@ export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot })
         </span>
       </div>
 
+      {plainSummary && !data.isMock && (
+        <div className="mt-2.5 rounded-xl border border-[#38BDF8]/25 bg-[#38BDF8]/[0.06] px-3 py-2 text-[11px] leading-relaxed text-[#D2E8F8]">
+          <span className="font-bold text-[#38BDF8]">Bahasa Gampang: </span>
+          {plainSummary}
+        </div>
+      )}
+
       {data.isMock ? (
         <div className="mt-3 rounded-xl border border-dashed border-[#2B3139] bg-[#0B0E11] p-4 text-center text-xs text-[#848E9C]">
           Kontrak perpetual USDT untuk aset ini tidak tersedia di Gate.io / Bitget / Hyperliquid.
@@ -562,7 +832,7 @@ export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot })
             <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
               <span className="text-[11px] text-[#848E9C]">Funding Rate (8h)</span>
               <p
-                className={`font-mono tabular-nums mt-1 text-lg font-bold ${
+                className={`font-mono tabular-nums mt-1 text-base font-bold sm:text-lg ${
                   fundingPos ? 'text-[#00C087]' : 'text-[#F6465D]'
                 }`}
               >
@@ -576,7 +846,7 @@ export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot })
 
             <div className="rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
               <span className="text-[11px] text-[#848E9C]">Open Interest</span>
-              <p className="font-mono tabular-nums mt-1 text-lg font-bold text-[#EAECEF]">
+              <p className="font-mono tabular-nums mt-1 text-base font-bold text-[#EAECEF] sm:text-lg">
                 {formatCompactUsd(data.openInterestUsd)}
               </p>
               {data.oiChangeAvailable ? (
@@ -594,14 +864,14 @@ export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot })
           </div>
 
           {/* Long / Short Ratio Bar */}
-          <div className="mt-3.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
+          <div className="mt-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
             {data.longShortAvailable ? (
               <>
-                <div className="mb-1.5 flex items-center justify-between text-xs">
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
                   <span className="font-mono tabular-nums font-semibold text-[#00C087]">
                     Long {data.longRatioPercent.toFixed(1)}%
                   </span>
-                  <span className="text-[11px] text-[#848E9C]">Long / Short Account Ratio</span>
+                  <span className="truncate text-[10px] text-[#848E9C]">L/S Account Ratio</span>
                   <span className="font-mono tabular-nums font-semibold text-[#F6465D]">
                     Short {data.shortRatioPercent.toFixed(1)}%
                   </span>
@@ -656,7 +926,13 @@ export function DerivativesSnapshotCard({ data }: { data: DerivativesSnapshot })
   );
 }
 
-export function MtfTrendMatrixCard({ items }: { items: MtfTrendItem[] }) {
+export function MtfTrendMatrixCard({
+  items,
+  plainSummary,
+}: {
+  items: MtfTrendItem[];
+  plainSummary?: string;
+}) {
   const bullCount = items.filter((i) => i.trend === 'Bullish').length;
   const bearCount = items.filter((i) => i.trend === 'Bearish').length;
 
@@ -678,6 +954,13 @@ export function MtfTrendMatrixCard({ items }: { items: MtfTrendItem[] }) {
           {confluence.label}
         </span>
       </div>
+
+      {plainSummary && (
+        <div className="mt-2.5 rounded-xl border border-[#38BDF8]/25 bg-[#38BDF8]/[0.06] px-3 py-2 text-[11px] leading-relaxed text-[#D2E8F8]">
+          <span className="font-bold text-[#38BDF8]">Kesimpulan Cepat: </span>
+          {plainSummary}
+        </div>
+      )}
 
       <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {items.map((item) => {
@@ -713,7 +996,13 @@ export function MtfTrendMatrixCard({ items }: { items: MtfTrendItem[] }) {
   );
 }
 
-export function LiquidationClustersCard({ clusters }: { clusters: LiquidationCluster[] }) {
+export function LiquidationClustersCard({
+  clusters,
+  plainSummary,
+}: {
+  clusters: LiquidationCluster[];
+  plainSummary?: string;
+}) {
   return (
     <div className="cp-card p-4">
       <div className="flex items-center justify-between gap-2">
@@ -725,6 +1014,13 @@ export function LiquidationClustersCard({ clusters }: { clusters: LiquidationClu
         </div>
         <span className="text-[11px] text-[#848E9C]">Estimasi 25x &amp; 50x</span>
       </div>
+
+      {plainSummary && (
+        <div className="mt-2.5 rounded-xl border border-[#F0B90B]/25 bg-[#F0B90B]/[0.06] px-3 py-2 text-[11px] leading-relaxed text-[#FDE68A]">
+          <span className="font-bold text-[#F0B90B]">Artinya: </span>
+          {plainSummary}
+        </div>
+      )}
 
       <div className="mt-3 space-y-2">
         {clusters.map((c) => {

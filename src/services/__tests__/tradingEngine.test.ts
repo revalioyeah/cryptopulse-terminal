@@ -864,5 +864,229 @@ describe('Upgraded Futures Anti-Wick & Spot Regime Protection Strategies', () =>
   });
 });
 
+describe('Coin Market Briefing Engine (Analysis Page Upgrade)', () => {
+  it('flags HTF Sideways middle-of-range as SKIP, orders keyLevels High->Low, and honors 4H/1H minSLPercent', async () => {
+    const { buildCoinMarketBriefing } = await import('../coinBriefing');
+    const { buildTechnicalSummary } = await import('../indicators');
+    const { computeLiquidationClusters } = await import('../adapters/derivativesAdapter');
+
+    // Flat sideways candles around 100
+    const sidewaysCandles: Candle[] = Array.from({ length: 90 }, (_, i) => {
+      const mid = 100 + Math.sin(i * 0.65) * 1.6;
+      return {
+        time: 1_700_000_000 + i * 14_400,
+        open: mid - 0.3,
+        high: mid + 0.9,
+        low: mid - 0.9,
+        close: mid + 0.2,
+        volume: 2000,
+      };
+    });
+    const lastPrice = sidewaysCandles[sidewaysCandles.length - 1].close;
+    const sampleCoin = {
+      symbol: 'FILUSDT',
+      baseAsset: 'FIL',
+      name: 'Filecoin',
+      sector: 'Altcoin' as const,
+      price: lastPrice,
+      priceChange24h: 1.4,
+      priceChangePercent24h: 1.4,
+      high24h: lastPrice * 1.03,
+      low24h: lastPrice * 0.97,
+      volume24h: 5_000_000,
+      quoteVolume24h: 85_000_000,
+      rsi14: 50,
+      volumeSpikeRatio: 1.1,
+      oiChange24h: 1.2,
+      nearBreakout: false,
+      fundingRate: 0.0001,
+      marketCapRank: 40,
+      hasFutures: true,
+      lastUpdated: 1_700_000_000_000,
+    };
+
+    const summary = buildTechnicalSummary(sidewaysCandles);
+    const liqClusters = computeLiquidationClusters(sampleCoin, 25_000_000);
+    const briefing4h = buildCoinMarketBriefing({
+      coin: sampleCoin,
+      timeframe: '4h',
+      candles: sidewaysCandles,
+      htfCandles: sidewaysCandles,
+      btcHtfTrend: 'Bullish',
+      mtfItems: [
+        { timeframe: '15m', trend: 'Sideways', rsi: 51, emaAlignment: 'EMA flat' },
+        { timeframe: '1h', trend: 'Sideways', rsi: 49, emaAlignment: 'EMA flat' },
+        { timeframe: '4h', trend: 'Sideways', rsi: 50, emaAlignment: 'EMA flat' },
+        { timeframe: '1d', trend: 'Sideways', rsi: 50, emaAlignment: 'EMA flat' },
+      ],
+      summary,
+      rsVsBtc24h: 0.4,
+      liqClusters,
+    });
+
+    expect(briefing4h).not.toBeNull();
+    expect(briefing4h!.futuresGate).toBe('SKIP');
+    expect(briefing4h!.minSafeSlPct).toBe(2.5);
+    expect(briefing4h!.smartFutures.slPercent).toBeGreaterThanOrEqual(2.5);
+    expect(briefing4h!.watchpoints.some((w) => w.id === 'htf-sideways-mid' && w.tone === 'danger')).toBe(
+      true,
+    );
+
+    // keyLevels must be strictly ordered descending (High -> Low) and include LIVE at 0%
+    for (let i = 1; i < briefing4h!.keyLevels.length; i += 1) {
+      expect(briefing4h!.keyLevels[i - 1].price).toBeGreaterThanOrEqual(
+        briefing4h!.keyLevels[i].price,
+      );
+    }
+    const liveRow = briefing4h!.keyLevels.find((l) => l.kind === 'LIVE');
+    expect(liveRow?.distancePct).toBe(0);
+    expect(briefing4h!.plainSummaries.mtf.length).toBeGreaterThan(20);
+    expect(briefing4h!.plainSummaries.liquidation.length).toBeGreaterThan(20);
+
+    // 1H altcoin guardrail is 1.8%
+    const briefing1h = buildCoinMarketBriefing({
+      coin: sampleCoin,
+      timeframe: '1h',
+      candles: sidewaysCandles,
+      htfCandles: sidewaysCandles,
+      btcHtfTrend: 'Bullish',
+      mtfItems: [
+        { timeframe: '15m', trend: 'Bullish', rsi: 55, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1h', trend: 'Bullish', rsi: 55, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '4h', trend: 'Bullish', rsi: 55, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1d', trend: 'Bullish', rsi: 55, emaAlignment: 'EMA20 > EMA50' },
+      ],
+      summary,
+      rsVsBtc24h: 0.4,
+      liqClusters,
+    });
+    expect(briefing1h!.minSafeSlPct).toBe(1.8);
+    expect(briefing1h!.smartFutures.slPercent).toBeGreaterThanOrEqual(1.8);
+  });
+
+  it('sorts danger watchpoints first (counter-BTC & Whale conflict) and finds Hyperliquid consensus per symbol', async () => {
+    const { buildCoinMarketBriefing } = await import('../coinBriefing');
+    const { buildTechnicalSummary } = await import('../indicators');
+    const { findHyperliquidConsensusForSymbol } = await import(
+      '../adapters/hyperliquidWhaleAdapter'
+    );
+
+    // Steady uptrend candles
+    const upCandles: Candle[] = Array.from({ length: 90 }, (_, i) => {
+      const open = 50 + i * 0.45;
+      const close = open + 0.4;
+      return {
+        time: 1_700_000_000 + i * 14_400,
+        open,
+        high: close * 1.01,
+        low: open * 0.99,
+        close,
+        volume: 3000,
+      };
+    });
+    const lastPrice = upCandles[upCandles.length - 1].close;
+    const consensus = findHyperliquidConsensusForSymbol(
+      [
+        {
+          address: '0x1111111111111111111111111111111111111111',
+          label: 'Whale A',
+          accountValueUsd: 50_000_000,
+          totalNotionalUsd: 12_000_000,
+          totalUnrealizedPnl: 500_000,
+          positions: [
+            {
+              coin: 'SOL',
+              symbol: 'SOLUSDT',
+              direction: 'SHORT',
+              size: 50_000,
+              positionValueUsd: 8_000_000,
+              entryPx: 95,
+              leverage: 5,
+              liquidationPx: 125,
+              unrealizedPnl: 120_000,
+              returnOnEquityPct: 7.5,
+            },
+          ],
+        },
+        {
+          address: '0x2222222222222222222222222222222222222222',
+          label: 'Whale B',
+          accountValueUsd: 20_000_000,
+          totalNotionalUsd: 2_000_000,
+          totalUnrealizedPnl: -30_000,
+          positions: [
+            {
+              coin: 'SOL',
+              symbol: 'SOLUSDT',
+              direction: 'LONG',
+              size: 10_000,
+              positionValueUsd: 2_000_000,
+              entryPx: 90,
+              leverage: 3,
+              liquidationPx: 60,
+              unrealizedPnl: 40_000,
+              returnOnEquityPct: 6.0,
+            },
+          ],
+        },
+      ],
+      'SOLUSDT',
+    );
+
+    expect(consensus).not.toBeNull();
+    expect(consensus!.dominantSide).toBe('SHORT');
+    expect(consensus!.dominancePct).toBe(80);
+    expect(consensus!.shortCount).toBe(1);
+    expect(consensus!.longCount).toBe(1);
+
+    const summary = buildTechnicalSummary(upCandles);
+    const briefing = buildCoinMarketBriefing({
+      coin: {
+        symbol: 'SOLUSDT',
+        baseAsset: 'SOL',
+        name: 'Solana',
+        sector: 'Layer 1',
+        price: lastPrice,
+        priceChange24h: 4.1,
+        priceChangePercent24h: 4.5,
+        high24h: lastPrice * 1.02,
+        low24h: lastPrice * 0.96,
+        volume24h: 2_000_000,
+        quoteVolume24h: 500_000_000,
+        rsi14: 65,
+        volumeSpikeRatio: 1.5,
+        oiChange24h: 3.1,
+        nearBreakout: true,
+        fundingRate: 0.0001,
+        marketCapRank: 5,
+        hasFutures: true,
+        lastUpdated: 1_700_000_000_000,
+      },
+      timeframe: '4h',
+      candles: upCandles,
+      htfCandles: upCandles,
+      btcHtfTrend: 'Bearish',
+      mtfItems: [
+        { timeframe: '15m', trend: 'Bullish', rsi: 62, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1h', trend: 'Bullish', rsi: 64, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '4h', trend: 'Bullish', rsi: 66, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1d', trend: 'Bullish', rsi: 65, emaAlignment: 'EMA20 > EMA50' },
+      ],
+      summary,
+      rsVsBtc24h: 5.2,
+      liqClusters: [],
+      hlConsensus: consensus,
+    });
+
+    expect(briefing).not.toBeNull();
+    expect(briefing!.leanDirection).toBe('LONG');
+    expect(briefing!.watchpoints[0].tone).toBe('danger');
+    expect(briefing!.watchpoints.some((w) => w.id === 'btc-counter')).toBe(true);
+    expect(briefing!.watchpoints.some((w) => w.id === 'whale-conflict')).toBe(true);
+    expect(briefing!.plainSummaries.whale).toContain('SHORT 80%');
+  });
+});
+
+
 
 
