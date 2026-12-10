@@ -9,7 +9,7 @@ export interface AiNewsSynthesisResult {
   generatedAt: number;
 }
 
-const DEFAULT_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+const DEFAULT_GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const DEFAULT_GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
