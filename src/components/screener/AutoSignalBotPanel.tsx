@@ -24,9 +24,12 @@ import type {
   ScannerUniverseScope,
 } from '../../types';
 import { useAutoScanner } from '../../hooks/useAutoScanner';
+import { runAiScreenerRanking } from '../../services/adapters/aiCopilotAdapter';
 import { useAppStore } from '../../store/useAppStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatPrice, formatShortTime } from '../../utils/format';
+import { AiCopilotCard } from '../shared/AiCopilotCard';
 import { SpotFunnelPanel } from './SpotFunnelPanel';
 import { CoinLogo } from '../ui/CoinLogo';
 
@@ -128,6 +131,7 @@ export function AutoSignalBotPanel() {
   const clearScannerLogs = useTradingStore((s) => s.clearScannerLogs);
   const openAnalysis = useAppStore((s) => s.openAnalysis);
   const openSetupForCoin = useAppStore((s) => s.openSetupForCoin);
+  const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
   const [showAuditList, setShowAuditList] = useState(true);
   const [auditTierFilter, setAuditTierFilter] = useState<AuditTierFilter>('ALL');
 
@@ -772,6 +776,39 @@ export function AutoSignalBotPanel() {
             </div>
           )}
 
+          {/* AI Top-3 Futures Screener Ranking (1 single API call compares all Tier A+/A/B) */}
+          {lastFuturesReport.audits.some((a) => a.tier !== 'REJECTED') && (
+            <div className="mt-2.5">
+              <AiCopilotCard
+                title="AI Ranking Top 3 Setup Futures Terbaik"
+                subtitle="Bandingkan semua kandidat Tier A+/A/B + OOS + Whale HL dalam 1 klik"
+                buttonLabel="Pilih Top 3 (AI)"
+                contextKey={`bot-fut:${lastFuturesReport.scannedAt}:${lastFuturesReport.timeframe}:${lastFuturesReport.sensitivity}`}
+                compact
+                onSelectPickSymbol={(sym) => openAnalysis(sym)}
+                onRun={(forceRefresh) => {
+                  const candidates = lastFuturesReport.audits
+                    .filter((a) => a.tier !== 'REJECTED')
+                    .slice(0, 12)
+                    .map((a) => ({
+                      symbol: a.symbol,
+                      baseAsset: a.baseAsset,
+                      directionOrTier: `${a.direction} · Tier ${a.tier}`,
+                      score: a.confluenceScore,
+                      detail: `POI ${a.poiLabel ?? a.poiKind ?? 'N/A'} | SL ${a.slPercent ?? 0}% | R:R 1:${a.rrToResistance.toFixed(1)} | BT ${a.backtestGrade} (OOS ${a.oosVerdict ?? 'N/A'}, PF ${a.profitFactor}) | HTF ${a.htfTrend} | BTC ${a.btcAligned ? 'Searah' : 'Lawan'}${a.whaleNote ? ` | ${a.whaleNote}` : ''}${a.regimeWarning ? ` | Warn: ${a.regimeWarning}` : ''}`,
+                    }));
+                  return runAiScreenerRanking({
+                    config: aiNewsConfig,
+                    scopeLabel: `Futures Pro Scanner (${lastFuturesReport.timeframe.toUpperCase()} · ${lastFuturesReport.sensitivity})`,
+                    btcContext: `BTC HTF ${lastFuturesReport.btcHtfTrend}`,
+                    candidates,
+                    forceRefresh,
+                  });
+                }}
+              />
+            </div>
+          )}
+
           {showAuditList && (
             <>
               {/* Audit Tier Filter Pills */}
@@ -961,6 +998,38 @@ export function AutoSignalBotPanel() {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {showSpot && lastSpotFunnelReport && lastSpotFunnelReport.candidates.length > 0 && (
+        <div className="mt-4">
+          <AiCopilotCard
+            title="AI Ranking Top 3 Spot Akumulasi"
+            subtitle="Pilih 3 koin terbaik dari hasil Funnel Spot 100 Coin berdasarkan RS, Tokenomic & Trend"
+            buttonLabel="Pilih Top 3 Spot (AI)"
+            contextKey={`bot-spot:${lastSpotFunnelReport.scannedAt}`}
+            compact
+            onSelectPickSymbol={(sym) => openAnalysis(sym)}
+            onRun={(forceRefresh) => {
+              const candidates = lastSpotFunnelReport.candidates
+                .filter((c) => c.passedTrend || c.finalScore >= 60)
+                .slice(0, 12)
+                .map((c) => ({
+                  symbol: c.symbol,
+                  baseAsset: c.baseAsset,
+                  directionOrTier: `SPOT · ${c.tier ?? c.stageReached}`,
+                  score: c.finalScore,
+                  detail: `Sektor ${c.sector} | 7d ${c.change7d.toFixed(1)}% (RS ${c.rsVsBtc7d >= 0 ? '+' : ''}${c.rsVsBtc7d.toFixed(1)}%) | MCap/FDV ${(c.mcapFdvRatio * 100).toFixed(0)}% | 1D ${c.trend1d ?? '-'} / 4H ${c.trend4h ?? '-'}${c.whaleAccumulationUsd ? ` | Bandar +$${Math.round(c.whaleAccumulationUsd / 1000)}K` : ''}`,
+                }));
+              return runAiScreenerRanking({
+                config: aiNewsConfig,
+                scopeLabel: 'Spot 100 Coin Funnel',
+                btcContext: `BTC 7d ${lastSpotFunnelReport.btcBench7d.toFixed(1)}% / 30d ${lastSpotFunnelReport.btcBench30d.toFixed(1)}%`,
+                candidates,
+                forceRefresh,
+              });
+            }}
+          />
         </div>
       )}
 

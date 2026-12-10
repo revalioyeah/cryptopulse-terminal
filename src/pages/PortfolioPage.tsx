@@ -14,9 +14,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { SpotHolding } from '../types';
+import { runAiPortfolioAudit } from '../services/adapters/aiCopilotAdapter';
 import { useAppStore } from '../store/useAppStore';
 import { usePortfolioStore } from '../store/usePortfolioStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { useTradingStore } from '../store/useTradingStore';
 import {
   formatDateTime,
   formatPercent,
@@ -30,6 +32,7 @@ import { EditHoldingModal } from '../components/portfolio/EditHoldingModal';
 import { PnlCalendarAndRiskCard } from '../components/portfolio/PnlCalendarAndRiskCard';
 import { PortfolioPerfChart } from '../components/portfolio/PortfolioPerfChart';
 import { PartialSellModal } from '../components/portfolio/PartialSellModal';
+import { AiCopilotCard } from '../components/shared/AiCopilotCard';
 import { CoinSearchSelect } from '../components/ui/CoinSearchSelect';
 import { Modal } from '../components/ui/Modal';
 import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
@@ -44,6 +47,8 @@ export function PortfolioPage() {
 
   const privacyMode = useSettingsStore((s) => s.privacyMode);
   const togglePrivacyMode = useSettingsStore((s) => s.togglePrivacyMode);
+  const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
+  const futuresSetups = useTradingStore((s) => s.futuresSetups);
 
   const maskUsd = (val: number, signed = false) => (privacyMode ? '••••••' : formatUsd(val, signed));
   const maskQty = (val: number) => (privacyMode ? '••••' : formatQty(val));
@@ -468,6 +473,75 @@ export function PortfolioPage() {
       {/* TAB 1: Aset & Ringkasan (Performance Chart + Donut + Spot Holdings) */}
       {portfolioTab === 'OVERVIEW' && (
         <div className="cp-fade-in space-y-4">
+          {/* AI Portfolio & Journal Health Audit Co-Pilot */}
+          <AiCopilotCard
+            title="AI Audit Kondisi Portofolio &amp; Evaluasi Jurnal"
+            subtitle="Rapor alokasi aset, konsentrasi sektor, porsi kas USDT, dan evaluasi Win/BE/Loss Jurnal"
+            buttonLabel="Audit Porto AI"
+            contextKey={`porto:${Math.round(metrics.totalPortfolioUsdt)}:${metrics.enriched.length}:${futuresSetups.length}`}
+            compact
+            onRun={(forceRefresh) => {
+              const sectorTotals = new Map<string, number>();
+              for (const item of metrics.enriched) {
+                const sec = coinsMap[item.symbol]?.sector ?? 'Altcoin';
+                sectorTotals.set(sec, (sectorTotals.get(sec) ?? 0) + item.currentValue);
+              }
+              const sectorSummary = Array.from(sectorTotals.entries())
+                .sort((a, b) => b[1] - a[1])
+                .map(([sec, val]) => {
+                  const pct = metrics.coinValueUsdt > 0 ? (val / metrics.coinValueUsdt) * 100 : 0;
+                  return `${sec} ${pct.toFixed(0)}%`;
+                });
+
+              const holdingsSummary = metrics.enriched
+                .slice(0, 6)
+                .map((h) => {
+                  const pct =
+                    metrics.totalPortfolioUsdt > 0
+                      ? (h.currentValue / metrics.totalPortfolioUsdt) * 100
+                      : 0;
+                  return `${h.baseAsset} ${pct.toFixed(1)}% (ROI ${h.roiPct >= 0 ? '+' : ''}${h.roiPct.toFixed(1)}%)`;
+                });
+
+              const closedFut = futuresSetups.filter(
+                (f) => f.status === 'Hit TP' || f.status === 'Hit SL' || f.status === 'Breakeven',
+              );
+              const winCount = closedFut.filter((f) => f.status === 'Hit TP').length;
+              const beCount = closedFut.filter((f) => f.status === 'Breakeven').length;
+              const lossCount = closedFut.filter((f) => f.status === 'Hit SL').length;
+              const netPnlUsdt = closedFut.reduce((acc, f) => acc + (f.realizedPnlUsdt ?? 0), 0);
+              const activeFut = futuresSetups.filter(
+                (f) => f.status === 'Running' || f.status === 'Waiting',
+              );
+              const activeOpenRiskUsdt = activeFut.reduce((acc, f) => acc + f.riskAmountUsdt, 0);
+              const activeOpenRiskPct =
+                metrics.totalPortfolioUsdt > 0
+                  ? (activeOpenRiskUsdt / metrics.totalPortfolioUsdt) * 100
+                  : 0;
+
+              return runAiPortfolioAudit({
+                config: aiNewsConfig,
+                totalPortfolioUsdt: metrics.totalPortfolioUsdt,
+                usdtCash: usdtBalance,
+                cashPct: metrics.usdtSharePct,
+                unrealizedPnlUsdt: metrics.unrealizedPnl,
+                realizedSpotPnlUsdt: metrics.realizedTp,
+                holdingsSummary,
+                sectorSummary,
+                futuresStats: {
+                  closedCount: closedFut.length,
+                  winCount,
+                  beCount,
+                  lossCount,
+                  netPnlUsdt,
+                  activeOpenRiskPct,
+                  activeCount: activeFut.length,
+                },
+                forceRefresh,
+              });
+            }}
+          />
+
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             <div className="cp-card p-4 xl:col-span-7">
               <div className="mb-3 flex items-center justify-between gap-2">

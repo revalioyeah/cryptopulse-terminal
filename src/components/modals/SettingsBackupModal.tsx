@@ -584,7 +584,7 @@ export function SettingsBackupModal() {
               }`}
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">AI News</span>
+              <span className="truncate">AI Co-Pilot</span>
             </button>
             <button
               id="tab-settings-backup"
@@ -1132,14 +1132,14 @@ export function SettingsBackupModal() {
           {activeTab === 'AI' && (
             <div className="space-y-4">
               <div className="rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.06] p-3 text-xs text-[#D2E8F8]">
-                <p className="font-bold text-[#38BDF8]">Mode Hybrid: Engine Berita Lokal + Opsional AI</p>
+                <p className="font-bold text-[#38BDF8]">AI Co-Pilot (Analisa, Setup, Screener &amp; Portofolio)</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
-                  Tanpa API Key, mesin lokal <strong>Multi-RSS (Cointelegraph, CoinDesk, Decrypt, The Block) + Kalender Makro/Unlock</strong> sudah aktif otomatis &amp; 100% gratis. Isi API Key Gemini atau Groq di bawah jika ingin tombol ringkasan <strong>Analisa Dampak News AI</strong> di halaman Analisa &amp; Setup.
+                  Satu API Key Gemini 4 atau Groq mengaktifkan tombol <strong>AI Co-Pilot</strong> (on-demand) di seluruh terminal: <strong>Ringkasan News AI</strong>, <strong>AI Second Opinion Analisa &amp; Setup</strong>, <strong>AI Top-3 Screener</strong>, dan <strong>AI Audit Portofolio &amp; Jurnal</strong>. Tanpa API Key, seluruh engine matematis &amp; berita lokal tetap aktif 100% gratis.
                 </p>
               </div>
 
               <label className="flex min-h-[40px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3.5 py-2 text-xs text-[#EAECEF]">
-                <span>Aktifkan Ringkasan AI News (On-Demand)</span>
+                <span>Aktifkan AI Co-Pilot (On-Demand)</span>
                 <input
                   type="checkbox"
                   checked={aiNewsConfig.enabled}

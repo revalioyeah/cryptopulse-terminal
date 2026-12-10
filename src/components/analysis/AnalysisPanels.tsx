@@ -23,12 +23,15 @@ import type {
   SetupDraftPayload,
   TechnicalSummary,
 } from '../../types';
+import { runAiSetupAudit } from '../../services/adapters/aiCopilotAdapter';
 import type {
   CoinMarketBriefing,
   PriceLadderItem,
   WatchpointTone,
 } from '../../services/coinBriefing';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { formatCompactUsd, formatCountdown, formatPercent, formatPrice } from '../../utils/format';
+import { AiCopilotCard } from '../shared/AiCopilotCard';
 import { NewsConditionCard } from '../shared/NewsConditionCard';
 
 function watchpointToneClasses(tone: WatchpointTone): {
@@ -316,6 +319,7 @@ export function AnalysisBriefingSidebar({
 
   const gaugePct = Math.round(((summary.score + 100) / 200) * 100);
   const dangerCount = briefing?.watchpoints.filter((w) => w.tone === 'danger').length ?? 0;
+  const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
 
   return (
     <div className="cp-card p-3.5 sm:p-4">
@@ -445,6 +449,47 @@ export function AnalysisBriefingSidebar({
                 newsCondition={briefing.newsCondition}
                 mode="ANALYSIS"
                 compact
+              />
+
+              {/* AI Second Opinion (Combines Technical + POI + Derivatives + Whale + News) */}
+              <AiCopilotCard
+                title="AI Second Opinion Analisa"
+                subtitle="Evaluasi gabungan struktur, POI, whale & news"
+                buttonLabel="Audit AI"
+                contextKey={`analysis:${symbol}:${briefing.timeframe}:${briefing.leanDirection}:${briefing.newsCondition.regime}`}
+                compact
+                onRun={(forceRefresh) =>
+                  runAiSetupAudit({
+                    config: aiNewsConfig,
+                    symbol,
+                    baseAsset: briefing.assetLabel,
+                    mode: 'ANALYSIS',
+                    direction: briefing.leanDirection,
+                    timeframe: briefing.timeframe,
+                    livePrice: briefing.livePrice,
+                    score: Math.round(((summary.score + 100) / 200) * 100),
+                    htfTrend: `${briefing.htfTimeframe.toUpperCase()} ${briefing.htfRegime.trend}${briefing.htfRegime.isSideways ? ` (Range ${briefing.htfRegime.rangePositionPct}%)` : ''}`,
+                    btcHtfTrend: briefing.watchpoints.find((w) => w.category === 'Arah BTC')?.title ?? 'Searah',
+                    poiLabel: briefing.smartFutures.poiLabel,
+                    entryPrice: briefing.smartFutures.entry1,
+                    stopLoss: briefing.smartFutures.stopLoss,
+                    slPercent: briefing.smartFutures.slPercent,
+                    tp1: briefing.smartFutures.tp1,
+                    riskPercent: briefing.newsCondition.futuresAdjustment.recommendedRiskCap,
+                    leverage: briefing.smartFutures.recommendedLeverage,
+                    newsBadge: briefing.newsCondition.badgeLabel,
+                    newsHeadline: briefing.newsCondition.triggerHeadlines[0]?.title,
+                    whaleSummary: briefing.plainSummaries.whale,
+                    fundingPct: derivatives && !derivatives.isMock ? derivatives.fundingRate8h : null,
+                    warnings: briefing.watchpoints
+                      .filter((w) => w.tone === 'danger' || w.tone === 'warn')
+                      .map((w) => w.title),
+                    strengths: briefing.watchpoints
+                      .filter((w) => w.tone === 'good')
+                      .map((w) => w.title),
+                    forceRefresh,
+                  })
+                }
               />
 
               {/* Color-Coded Watchpoints Checklist */}

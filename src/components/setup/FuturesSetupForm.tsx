@@ -24,6 +24,7 @@ import type {
   TradeSetup,
 } from '../../types';
 import { useBinanceKlinesQuery } from '../../hooks/useMarketQueries';
+import { runAiSetupAudit } from '../../services/adapters/aiCopilotAdapter';
 import { fetchLiveCryptoNews } from '../../services/adapters/newsAdapter';
 import { sendTelegramHtmlMessage } from '../../services/adapters/telegramAdapter';
 import type { PoiZone } from '../../services/indicators';
@@ -52,6 +53,7 @@ import {
   getRecommendedAtrMultiplier,
 } from '../../utils/riskCalc';
 import { formatFuturesSetupTelegram } from '../../utils/telegramFormatters';
+import { AiCopilotCard } from '../shared/AiCopilotCard';
 import { NewsConditionCard } from '../shared/NewsConditionCard';
 import { ConfirmModal } from '../ui/ConfirmModal';
 
@@ -91,6 +93,7 @@ export function FuturesSetupForm({
   const defaultRiskPercent = useTradingStore((s) => s.scannerConfig.defaultRiskPercent);
   const updateScannerConfig = useTradingStore((s) => s.updateScannerConfig);
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
+  const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
   const pushToast = useAppStore((s) => s.pushToast);
   const openSettingsModal = useAppStore((s) => s.openSettingsModal);
   const pendingSetupDraft = useAppStore((s) => s.pendingSetupDraft);
@@ -984,6 +987,41 @@ export function FuturesSetupForm({
           >
             Adaptif News: {newsAdaptEnabled ? 'ON' : 'OFF'}
           </button>
+        }
+      />
+
+      {/* AI Co-Pilot Second Opinion for Live Futures Setup */}
+      <AiCopilotCard
+        title={`AI Audit Setup ${direction} ${coin.baseAsset}`}
+        subtitle="Cek blind-spot, kelayakan R:R, SL Anti-Wick & sinkronisasi news sebelum simpan"
+        buttonLabel="Audit Setup AI"
+        contextKey={`fut-setup:${coin.symbol}:${direction}:${timeframe}:${Math.round(readiness.readinessScore)}:${metrics.stopDistancePercent.toFixed(1)}:${newsCondition.regime}`}
+        onRun={(forceRefresh) =>
+          runAiSetupAudit({
+            config: aiNewsConfig,
+            symbol: coin.symbol,
+            baseAsset: coin.baseAsset,
+            mode: 'FUTURES',
+            direction,
+            timeframe,
+            livePrice: coin.price,
+            score: readiness.readinessScore,
+            htfTrend: `${htfTf.toUpperCase()} ${readiness.htfTrend}${readiness.htfRegime.isSideways ? ` (Range ${readiness.htfRegime.rangePositionPct}%)` : ''}`,
+            btcHtfTrend: readiness.btcHtfTrend,
+            poiLabel: activePoiLabel,
+            entryPrice: metrics.avgEntry || entry1,
+            stopLoss,
+            slPercent: metrics.stopDistancePercent,
+            tp1,
+            rrTp1: metrics.netRrTp1,
+            riskPercent,
+            leverage,
+            newsBadge: newsCondition.badgeLabel,
+            newsHeadline: newsCondition.triggerHeadlines[0]?.title,
+            warnings: readiness.warnings,
+            strengths: readiness.strengths,
+            forceRefresh,
+          })
         }
       />
 

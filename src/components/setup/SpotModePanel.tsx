@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Coin, DcaLayer, SpotSetup } from '../../types';
 import { useBinanceKlinesQuery, useTop100TokenomicsQuery } from '../../hooks/useMarketQueries';
+import { runAiSetupAudit } from '../../services/adapters/aiCopilotAdapter';
 import { fetchLiveCryptoNews } from '../../services/adapters/newsAdapter';
 import { sendTelegramHtmlMessage } from '../../services/adapters/telegramAdapter';
 import { detectSupportResistance } from '../../services/indicators';
@@ -33,6 +34,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatPercent, formatPrice, formatQty, formatUsd, generateId } from '../../utils/format';
 import { formatSpotSetupTelegram } from '../../utils/telegramFormatters';
+import { AiCopilotCard } from '../shared/AiCopilotCard';
 import { NewsConditionCard } from '../shared/NewsConditionCard';
 import { ConfirmModal } from '../ui/ConfirmModal';
 
@@ -50,6 +52,7 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
   const usdtCash = usePortfolioStore((s) => s.usdtBalance);
   const holdings = usePortfolioStore((s) => s.holdings);
   const telegramConfig = useSettingsStore((s) => s.telegramConfig);
+  const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
 
   const btcCoin = coinsMap.BTCUSDT;
   const klines1dQuery = useBinanceKlinesQuery(coin.symbol, '1d', 200, coin.price);
@@ -439,6 +442,43 @@ export function SpotModePanel({ coin }: { coin: Coin }) {
           >
             Adaptif News: {newsAdaptEnabled ? 'ON' : 'OFF'}
           </button>
+        }
+      />
+
+      {/* AI Second Opinion for Spot DCA Setup */}
+      <AiCopilotCard
+        title={`AI Audit Spot DCA ${coin.baseAsset}`}
+        subtitle="Validasi kualitas koin, profil DCA 3-layer, porsi porto & kondisi news"
+        buttonLabel="Audit Spot AI"
+        contextKey={`spot-setup:${coin.symbol}:${quality.totalScore}:${spotRegime.regime}:${newsCondition.regime}:${dcaProfile}`}
+        onRun={(forceRefresh) =>
+          runAiSetupAudit({
+            config: aiNewsConfig,
+            symbol: coin.symbol,
+            baseAsset: coin.baseAsset,
+            mode: 'SPOT',
+            direction: 'LONG',
+            timeframe: '1d',
+            livePrice: coin.price,
+            score: quality.totalScore,
+            htfTrend: `1D ${spotRegime.trend1d} / 4H ${spotRegime.trend4h}`,
+            btcHtfTrend: spotRegime.btcTrend1d,
+            poiLabel: `Spot DCA ${activeWeights.join('/')} · ${spotRegime.demandPoiLabel}`,
+            entryPrice: plan.projectedAvgEntry,
+            tp1,
+            newsBadge: newsCondition.badgeLabel,
+            newsHeadline: newsCondition.triggerHeadlines[0]?.title,
+            warnings: [
+              ...(newsCondition.regime !== 'NEUTRAL' ? [newsCondition.headline] : []),
+              ...(allocRec.status !== 'IDEAL' ? [allocRec.headline] : []),
+            ],
+            strengths: [
+              `Tier ${quality.tier} (${quality.totalScore}/100)`,
+              `Regime ${spotRegime.badgeLabel}`,
+              `Alokasi disarankan ${allocRec.targetTotalPercent}% porto`,
+            ],
+            forceRefresh,
+          })
         }
       />
 

@@ -13,10 +13,13 @@ import {
   Star,
 } from 'lucide-react';
 import type { Coin, ScreenerPreset, SectorName } from '../types';
+import { runAiScreenerRanking } from '../services/adapters/aiCopilotAdapter';
 import { useAppStore } from '../store/useAppStore';
+import { useSettingsStore } from '../store/useSettingsStore';
 import { useTradingStore } from '../store/useTradingStore';
 import { formatCompactUsd, formatPercent, formatPrice } from '../utils/format';
 import { AutoSignalBotPanel } from '../components/screener/AutoSignalBotPanel';
+import { AiCopilotCard } from '../components/shared/AiCopilotCard';
 import { SimpleGuideBanner } from '../components/ui/SimpleGuideBanner';
 import { CoinLogo } from '../components/ui/CoinLogo';
 
@@ -58,6 +61,8 @@ export function ScreenerPage() {
 
   const watchlist = useTradingStore((s) => s.watchlist);
   const toggleWatchlist = useTradingStore((s) => s.toggleWatchlist);
+  const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
+  const btcCoin = useAppStore((s) => s.coinsMap.BTCUSDT);
   const scannerEnabled = useTradingStore((s) => s.scannerConfig.enabled);
   const scannerLogsCount = useTradingStore((s) => s.scannerLogs.length);
 
@@ -340,6 +345,38 @@ export function ScreenerPage() {
           })}
         </div>
       </section>
+
+      {/* AI Top-3 Market Screener Co-Pilot */}
+      {filteredCoins.length > 0 && (
+        <AiCopilotCard
+          title="AI Pilih Top 3 Koin dari Filter Saat Ini"
+          subtitle={`Bandingkan 12 koin teratas dari ${filteredCoins.length} aset terfilter (${sectorFilter === 'ALL' ? 'Semua Narasi' : sectorFilter} · ${preset})`}
+          buttonLabel="Ranking Top 3 (AI)"
+          contextKey={`market-screen:${sectorFilter}:${preset}:${marketFilter}:${sortKey}:${filteredCoins.slice(0, 4).map((c) => c.baseAsset).join(',')}`}
+          compact
+          onSelectPickSymbol={(sym) => openAnalysis(sym)}
+          onRun={(forceRefresh) => {
+            const candidates = filteredCoins.slice(0, 12).map((c) => ({
+              symbol: c.symbol,
+              baseAsset: c.baseAsset,
+              directionOrTier: `${c.sector} · ${c.hasFutures ? 'Futures+Spot' : 'Spot Only'}`,
+              score: Math.round(
+                Math.min(100, Math.max(10, 50 + c.priceChangePercent24h * 2 + (c.volumeSpikeRatio - 1) * 15)),
+              ),
+              detail: `24h ${c.priceChangePercent24h >= 0 ? '+' : ''}${c.priceChangePercent24h.toFixed(2)}% | Vol ${formatCompactUsd(c.quoteVolume24h)} | Spike ${c.volumeSpikeRatio.toFixed(1)}x | RSI ${c.rsi14.toFixed(0)} | OI/Flow ${c.oiChange24h >= 0 ? '+' : ''}${c.oiChange24h.toFixed(1)}%`,
+            }));
+            return runAiScreenerRanking({
+              config: aiNewsConfig,
+              scopeLabel: `Market Screener (${sectorFilter === 'ALL' ? 'Semua Narasi' : sectorFilter} / ${preset})`,
+              btcContext: btcCoin
+                ? `BTC ${formatPrice(btcCoin.price)} (${btcCoin.priceChangePercent24h >= 0 ? '+' : ''}${btcCoin.priceChangePercent24h.toFixed(2)}% 24h)`
+                : 'BTC Live',
+              candidates,
+              forceRefresh,
+            });
+          }}
+        />
+      )}
 
       {/* Desktop Sortable Table (>= 1024px) */}
       <section aria-label="Tabel Screener Desktop" className="cp-card hidden overflow-hidden lg:block">

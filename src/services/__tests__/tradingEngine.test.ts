@@ -1289,6 +1289,38 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     expect(posCondition.futuresAdjustment.recommendedRiskCap).toBe(1.0);
     expect(posCondition.futuresAdjustment.blockLongWarning).toBe(false);
   });
+
+  it('parses AI Co-Pilot JSON responses (including fenced JSON & Top-3 picks) safely', async () => {
+    const { parseAiCopilotJson } = await import('../adapters/aiCopilotAdapter');
+
+    const fenced = [
+      '```json',
+      JSON.stringify({
+        verdictBadge: 'TOP PICKS AI',
+        verdictTone: 'bull',
+        headline: 'FIL dan SOL paling bersih karena searah BTC 4H.',
+        picks: [
+          { symbol: 'FIL', label: 'FIL · LONG A+', reason: 'OB+FVG bersih + OOS Robust' },
+          { symbol: 'SOLUSDT', label: 'SOL · LONG A', reason: 'RS kuat & funding sehat' },
+        ],
+        points: ['Pola dominan bullish pullback', 'Hindari FVG Only', 'Jaga risk 1%'],
+        actionPlan: 'Prioritaskan Limit Order pada FILUSDT terlebih dahulu.',
+      }),
+      '```',
+    ].join('\n');
+
+    const parsed = parseAiCopilotJson(fenced, 'Gemini (gemini-4-hydrogen)');
+    expect(parsed.verdictBadge).toBe('TOP PICKS AI');
+    expect(parsed.verdictTone).toBe('bull');
+    expect(parsed.picks).toHaveLength(2);
+    expect(parsed.picks?.[0].symbol).toBe('FILUSDT');
+    expect(parsed.picks?.[1].symbol).toBe('SOLUSDT');
+    expect(parsed.points).toHaveLength(3);
+
+    const fallback = parseAiCopilotJson('Pasar sedang sideways, sebaiknya tunggu.', 'Groq');
+    expect(fallback.verdictBadge).toBe('RINGKASAN AI');
+    expect(fallback.headline).toContain('sideways');
+  });
 });
 
 

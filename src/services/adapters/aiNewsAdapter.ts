@@ -59,10 +59,11 @@ function parseAiJsonBlock(rawText: string): {
   };
 }
 
-async function callAiProviderText(
+export async function callAiProviderText(
   config: AiNewsConfig,
   prompt: string,
-  timeoutMs = 14_000,
+  timeoutMs = 16_000,
+  maxTokens = 480,
 ): Promise<{ ok: true; text: string; providerLabel: string } | { ok: false; error: string }> {
   const apiKey = config.apiKey.trim();
   if (!apiKey) {
@@ -170,7 +171,7 @@ async function callAiProviderText(
         body: JSON.stringify({
           model,
           temperature: 0.25,
-          max_tokens: 280,
+          max_tokens: maxTokens,
           messages: [
             {
               role: 'system',
