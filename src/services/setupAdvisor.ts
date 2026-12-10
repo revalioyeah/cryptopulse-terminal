@@ -27,6 +27,7 @@ import {
   evaluateSingleTimeframeTrend,
 } from './indicators';
 import { getMinSlPercent, getRecommendedAtrMultiplier } from '../utils/riskCalc';
+import type { CoinNewsCondition } from './newsIntelligence';
 
 export type EntryExecutionStyle = 'POI_LIMIT' | 'MARKET';
 
@@ -123,15 +124,23 @@ export function buildSmartFuturesLevels(
   customPoi?: PoiZone,
   symbol?: string,
   timeframe: Timeframe = '4h',
+  newsOptions?: {
+    slBufferMultiplier?: number;
+    maxLeverageCap?: number;
+  },
 ): SmartFuturesLevels {
   const safePrice = Math.max(livePrice, 1e-8);
   const isMajor = symbol === 'BTCUSDT' || symbol === 'ETHUSDT';
-  const effectiveAtrMul = Math.max(
-    atrMultiplier ?? getRecommendedAtrMultiplier(timeframe),
-    timeframe === '1h' ? 1.85 : 1.75,
-  );
-  const minSlPct = getMinSlPercent(symbol, timeframe) / 100;
-  const maxSlPct = timeframe === '4h' || timeframe === '1d' ? 0.068 : 0.055;
+  const newsSlMul = Math.max(1, Math.min(1.4, newsOptions?.slBufferMultiplier ?? 1));
+  const effectiveAtrMul =
+    Math.max(
+      atrMultiplier ?? getRecommendedAtrMultiplier(timeframe),
+      timeframe === '1h' ? 1.85 : 1.75,
+    ) * newsSlMul;
+  const minSlPct = (getMinSlPercent(symbol, timeframe) / 100) * newsSlMul;
+  const maxSlPct =
+    (timeframe === '4h' || timeframe === '1d' ? 0.068 : 0.055) *
+    (newsSlMul > 1 ? Math.min(1.2, newsSlMul) : 1);
 
   const atrArr = calculateATR(closedCandles, 14);
   const { supports, resistances } = detectSupportResistance(closedCandles);
@@ -301,8 +310,12 @@ export function buildSmartFuturesLevels(
     if (tp3 < minTp3Cap) tp3 = minTp3Cap;
   }
 
+  if (newsSlMul > 1.02) {
+    slBasisLabel = `${slBasisLabel} + News +${Math.round((newsSlMul - 1) * 100)}%`;
+  }
+
   const slPct = effSlDist / avgEntry;
-  const maxSafeLev = isMajor ? 10 : 7;
+  const maxSafeLev = Math.min(isMajor ? 10 : 7, newsOptions?.maxLeverageCap ?? 10);
   const recommendedLeverage = Math.max(
     2,
     Math.min(maxSafeLev, Math.floor(1 / Math.max(slPct * 2.1 + 0.01, 0.08))),
@@ -359,6 +372,7 @@ function evaluateSingleDirectionReadiness(params: {
   poiAnalysis: PoiAnalysisResult;
   isLiquidationBeforeSl: boolean;
   blendedNetRR: number;
+  newsCondition?: CoinNewsCondition;
 }): DirectionReadinessSnapshot {
   const {
     direction,
@@ -386,6 +400,7 @@ function evaluateSingleDirectionReadiness(params: {
     poiAnalysis,
     isLiquidationBeforeSl,
     blendedNetRR,
+    newsCondition,
   } = params;
 
   const isLong = direction === 'LONG';
@@ -540,6 +555,30 @@ function evaluateSingleDirectionReadiness(params: {
     score = Math.max(0, score - 25);
   }
 
+  // 7. Defense-First News & Macro Catalyst Adjustment
+  if (newsCondition && newsCondition.regime !== 'NEUTRAL') {
+    const newsDelta = isLong ? newsCondition.scoreDeltaLong : newsCondition.scoreDeltaShort;
+    score += newsDelta;
+
+    if (newsCondition.regime === 'CRITICAL_RISK' && isLong) {
+      warnings.unshift(`BAHAYA NEWS: ${newsCondition.headline}`);
+    } else if (newsCondition.regime === 'EVENT_VOLATILITY') {
+      warnings.unshift(`${newsCondition.badgeLabel}: ${newsCondition.futuresAdjustment.summaryTag}`);
+    } else if (newsCondition.regime === 'CAUTION_NEWS') {
+      if (isLong || newsDelta < 0) {
+        warnings.unshift(`${newsCondition.badgeLabel}: ${newsCondition.futuresAdjustment.summaryTag}`);
+      } else {
+        strengths.push(`Sentimen News Negatif mendukung arah SHORT`);
+      }
+    } else if (newsCondition.regime === 'POSITIVE_CATALYST') {
+      if (isLong) {
+        strengths.unshift(`${newsCondition.badgeLabel} (+${newsDelta} skor)`);
+      } else {
+        warnings.unshift(`Melawan ${newsCondition.badgeLabel} — hati-hati Short Squeeze`);
+      }
+    }
+  }
+
   const finalScore = Math.max(0, Math.min(100, Math.round(score)));
   return {
     direction,
@@ -565,6 +604,7 @@ export function analyzeFuturesSetupReadiness(params: {
   btcHtfCandles: Candle[];
   isLiquidationBeforeSl: boolean;
   blendedNetRR: number;
+  newsCondition?: CoinNewsCondition;
 }): FuturesSetupReadiness {
   const {
     symbol,
@@ -576,6 +616,7 @@ export function analyzeFuturesSetupReadiness(params: {
     btcHtfCandles,
     isLiquidationBeforeSl,
     blendedNetRR,
+    newsCondition,
   } = params;
 
   const htfTf = getHigherTimeframeForSetup(timeframe);
@@ -588,6 +629,13 @@ export function analyzeFuturesSetupReadiness(params: {
   const btcHtfTrend = evaluateSingleTimeframeTrend(btcClosed, htfTf).trend;
   const poiAnalysis = detectPoiZones(closed, livePrice);
 
+  const newsLevelOpts = newsCondition
+    ? {
+        slBufferMultiplier: newsCondition.futuresAdjustment.slBufferMultiplier,
+        maxLeverageCap: newsCondition.futuresAdjustment.maxLeverageCap,
+      }
+    : undefined;
+
   const smartLongLevels = buildSmartFuturesLevels(
     closed,
     livePrice,
@@ -597,6 +645,7 @@ export function analyzeFuturesSetupReadiness(params: {
     undefined,
     symbol,
     timeframe,
+    newsLevelOpts,
   );
   const smartShortLevels = buildSmartFuturesLevels(
     closed,
@@ -607,6 +656,7 @@ export function analyzeFuturesSetupReadiness(params: {
     undefined,
     symbol,
     timeframe,
+    newsLevelOpts,
   );
 
   if (closed.length < 35) {
@@ -698,6 +748,7 @@ export function analyzeFuturesSetupReadiness(params: {
     poiAnalysis,
     isLiquidationBeforeSl,
     blendedNetRR,
+    newsCondition,
   };
 
   const longReadiness = evaluateSingleDirectionReadiness({ ...common, direction: 'LONG' });

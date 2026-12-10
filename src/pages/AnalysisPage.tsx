@@ -12,6 +12,7 @@ import {
   fetchHyperliquidWhaleSnapshots,
   findHyperliquidConsensusForSymbol,
 } from '../services/adapters/hyperliquidWhaleAdapter';
+import { fetchLiveCryptoNews } from '../services/adapters/newsAdapter';
 import { buildCoinMarketBriefing } from '../services/coinBriefing';
 import { buildTechnicalSummary, evaluateSingleTimeframeTrend } from '../services/indicators';
 import { getHigherTimeframeForSetup } from '../services/setupAdvisor';
@@ -136,6 +137,13 @@ export function AnalysisPage() {
     retry: 1,
   });
 
+  const newsQuery = useQuery({
+    queryKey: ['crypto-news-live'],
+    queryFn: () => fetchLiveCryptoNews(false),
+    staleTime: 240_000,
+    refetchInterval: 300_000,
+  });
+
   const hlConsensus = useMemo(
     () => findHyperliquidConsensusForSymbol(hlWhalesQuery.data ?? [], coin.symbol),
     [hlWhalesQuery.data, coin.symbol],
@@ -163,6 +171,7 @@ export function AnalysisPage() {
         derivatives: derivativesQuery.data,
         liqClusters,
         hlConsensus,
+        newsItems: newsQuery.data,
       }),
     [
       coin,
@@ -179,6 +188,7 @@ export function AnalysisPage() {
       derivativesQuery.data,
       liqClusters,
       hlConsensus,
+      newsQuery.data,
     ],
   );
 
@@ -328,6 +338,7 @@ export function AnalysisPage() {
         </div>
         <div ref={sidebarRef} className="min-w-0 xl:col-span-4">
           <AnalysisBriefingSidebar
+            symbol={coin.symbol}
             summary={summary}
             briefing={briefing}
             derivatives={derivativesQuery.data}

@@ -1,12 +1,19 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { AlertCondition, CloudSyncConfig, PriceAlert, TelegramConfig } from '../types';
+import type {
+  AiNewsConfig,
+  AlertCondition,
+  CloudSyncConfig,
+  PriceAlert,
+  TelegramConfig,
+} from '../types';
 import { generateId } from '../utils/format';
 
 export interface SettingsPersistedData {
   priceAlerts: PriceAlert[];
   telegramConfig: TelegramConfig;
   cloudSyncConfig?: CloudSyncConfig;
+  aiNewsConfig?: AiNewsConfig;
   beginnerMode?: boolean;
   privacyMode?: boolean;
   watchedWallets?: WatchedWallet[];
@@ -28,6 +35,7 @@ export interface WatchedWallet {
 
 interface SettingsState extends SettingsPersistedData {
   cloudSyncConfig: CloudSyncConfig;
+  aiNewsConfig: AiNewsConfig;
   beginnerMode: boolean;
   privacyMode: boolean;
   watchedWallets: WatchedWallet[];
@@ -46,6 +54,7 @@ interface SettingsState extends SettingsPersistedData {
   deletePriceAlert: (id: string) => void;
   updateTelegramConfig: (partial: Partial<TelegramConfig>) => void;
   updateCloudSyncConfig: (partial: Partial<CloudSyncConfig>) => void;
+  updateAiNewsConfig: (partial: Partial<AiNewsConfig>) => void;
   toggleBeginnerMode: () => void;
   togglePrivacyMode: () => void;
   addWatchedWallet: (address: string, label: string, snapshot?: WatchedWalletSnapshot) => void;
@@ -80,6 +89,13 @@ const DEFAULT_CLOUD_SYNC: CloudSyncConfig = {
   includeSecrets: true,
 };
 
+const DEFAULT_AI_NEWS: AiNewsConfig = {
+  enabled: false,
+  provider: 'GEMINI',
+  apiKey: '',
+  model: '',
+};
+
 const LEGACY_DEMO_ALERT_IDS = new Set(['alert_seed_btc', 'alert_seed_sol']);
 
 export const useSettingsStore = create<SettingsState>()(
@@ -88,6 +104,7 @@ export const useSettingsStore = create<SettingsState>()(
       priceAlerts: [],
       telegramConfig: DEFAULT_TELEGRAM,
       cloudSyncConfig: DEFAULT_CLOUD_SYNC,
+      aiNewsConfig: DEFAULT_AI_NEWS,
       beginnerMode: true,
       privacyMode: false,
       watchedWallets: DEFAULT_WATCHED_WALLETS,
@@ -158,6 +175,11 @@ export const useSettingsStore = create<SettingsState>()(
           cloudSyncConfig: { ...state.cloudSyncConfig, ...partial },
         })),
 
+      updateAiNewsConfig: (partial) =>
+        set((state) => ({
+          aiNewsConfig: { ...state.aiNewsConfig, ...partial },
+        })),
+
       toggleBeginnerMode: () =>
         set((state) => ({
           beginnerMode: !state.beginnerMode,
@@ -213,6 +235,9 @@ export const useSettingsStore = create<SettingsState>()(
           cloudSyncConfig: data.cloudSyncConfig
             ? { ...state.cloudSyncConfig, ...data.cloudSyncConfig }
             : state.cloudSyncConfig,
+          aiNewsConfig: data.aiNewsConfig
+            ? { ...DEFAULT_AI_NEWS, ...state.aiNewsConfig, ...data.aiNewsConfig }
+            : state.aiNewsConfig,
         })),
     }),
     {
@@ -231,6 +256,10 @@ export const useSettingsStore = create<SettingsState>()(
           cloudSyncConfig: {
             ...DEFAULT_CLOUD_SYNC,
             ...(persisted.cloudSyncConfig ?? {}),
+          },
+          aiNewsConfig: {
+            ...DEFAULT_AI_NEWS,
+            ...(persisted.aiNewsConfig ?? {}),
           },
           demoCleanedV2: true,
         };
@@ -269,6 +298,10 @@ export const useSettingsStore = create<SettingsState>()(
           cloudSyncConfig: {
             ...DEFAULT_CLOUD_SYNC,
             ...(persisted.cloudSyncConfig ?? {}),
+          },
+          aiNewsConfig: {
+            ...DEFAULT_AI_NEWS,
+            ...(persisted.aiNewsConfig ?? {}),
           },
           demoCleanedV2: true,
           defaultWhalesSeededV1: true,

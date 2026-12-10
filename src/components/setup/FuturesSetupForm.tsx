@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -23,8 +24,10 @@ import type {
   TradeSetup,
 } from '../../types';
 import { useBinanceKlinesQuery } from '../../hooks/useMarketQueries';
+import { fetchLiveCryptoNews } from '../../services/adapters/newsAdapter';
 import { sendTelegramHtmlMessage } from '../../services/adapters/telegramAdapter';
 import type { PoiZone } from '../../services/indicators';
+import { evaluateCoinNewsCondition } from '../../services/newsIntelligence';
 import {
   type EntryExecutionStyle,
   analyzeFuturesSetupReadiness,
@@ -49,6 +52,7 @@ import {
   getRecommendedAtrMultiplier,
 } from '../../utils/riskCalc';
 import { formatFuturesSetupTelegram } from '../../utils/telegramFormatters';
+import { NewsConditionCard } from '../shared/NewsConditionCard';
 import { ConfirmModal } from '../ui/ConfirmModal';
 
 const CONFLUENCE_ITEMS = [
@@ -123,12 +127,28 @@ export function FuturesSetupForm({
   ]);
   const [notes, setNotes] = useState('');
   const [source, setSource] = useState<'Manual' | 'Backtest'>('Manual');
+  const [newsAdaptEnabled, setNewsAdaptEnabled] = useState<boolean>(true);
 
   // Real multi-timeframe Binance Klines via TanStack Query for Live SMC POI + Dual-Bias Audit
   const htfTf = getHigherTimeframeForSetup(timeframe);
   const primaryKlinesQuery = useBinanceKlinesQuery(coin.symbol, timeframe, 240, coin.price);
   const htfKlinesQuery = useBinanceKlinesQuery(coin.symbol, htfTf, 120, coin.price);
   const btcHtfKlinesQuery = useBinanceKlinesQuery('BTCUSDT', htfTf, 120, btcCoin?.price);
+  const newsQuery = useQuery({
+    queryKey: ['crypto-news-live'],
+    queryFn: () => fetchLiveCryptoNews(false),
+    staleTime: 240_000,
+    refetchInterval: 300_000,
+  });
+
+  const newsCondition = useMemo(
+    () =>
+      evaluateCoinNewsCondition({
+        coin,
+        newsItems: newsQuery.data ?? [],
+      }),
+    [coin, newsQuery.data],
+  );
 
   const primaryCandles = useMemo(
     () => primaryKlinesQuery.data?.candles ?? [],
@@ -225,7 +245,7 @@ export function FuturesSetupForm({
     ],
   );
 
-  // Live Dual-Bias (LONG & SHORT) Setup Readiness & SMC POI Analysis
+  // Live Dual-Bias (LONG & SHORT) Setup Readiness & SMC POI Analysis (News-Aware)
   const readiness = useMemo(
     () =>
       analyzeFuturesSetupReadiness({
@@ -238,6 +258,7 @@ export function FuturesSetupForm({
         btcHtfCandles,
         isLiquidationBeforeSl: metrics.isLiquidationBeforeSl,
         blendedNetRR: metrics.blendedNetRR,
+        newsCondition: newsAdaptEnabled ? newsCondition : undefined,
       }),
     [
       coin.symbol,
@@ -249,6 +270,8 @@ export function FuturesSetupForm({
       btcHtfCandles,
       metrics.isLiquidationBeforeSl,
       metrics.blendedNetRR,
+      newsAdaptEnabled,
+      newsCondition,
     ],
   );
 
@@ -269,8 +292,12 @@ export function FuturesSetupForm({
     styleOverride?: EntryExecutionStyle,
     customPoi?: PoiZone,
     silent = false,
+    adaptOverride?: boolean,
   ) => {
-    const useStyle = styleOverride ?? entryStyle;
+    const adaptNews = adaptOverride ?? newsAdaptEnabled;
+    const useStyle =
+      styleOverride ??
+      (adaptNews && newsCondition.futuresAdjustment.preferLimitOnly ? 'POI_LIMIT' : entryStyle);
     const closed = primaryCandles.length > 60 ? primaryCandles.slice(0, -1) : primaryCandles;
     const smart = buildSmartFuturesLevels(
       closed,
@@ -281,7 +308,18 @@ export function FuturesSetupForm({
       customPoi,
       coin.symbol,
       timeframe,
+      adaptNews
+        ? {
+            slBufferMultiplier: newsCondition.futuresAdjustment.slBufferMultiplier,
+            maxLeverageCap: newsCondition.futuresAdjustment.maxLeverageCap,
+          }
+        : undefined,
     );
+
+    const baseRisk = defaultRiskPercent > 0 ? defaultRiskPercent : 1.0;
+    const adaptedRisk = adaptNews
+      ? Math.min(baseRisk, newsCondition.futuresAdjustment.recommendedRiskCap)
+      : baseRisk;
 
     setDirection(targetDir);
     setEntryStyle(useStyle);
@@ -299,6 +337,7 @@ export function FuturesSetupForm({
     setTp2(Number(formatRawPrice(smart.tp2)));
     setTp3(Number(formatRawPrice(smart.tp3)));
     setLeverage(smart.recommendedLeverage);
+    setRiskPercent(adaptedRisk);
 
     const dirChecklist =
       targetDir === 'LONG'
@@ -308,14 +347,18 @@ export function FuturesSetupForm({
       setConfluences(dirChecklist);
     }
 
+    const newsNoteTag =
+      adaptNews && newsCondition.regime !== 'NEUTRAL'
+        ? ` · News: ${newsCondition.badgeLabel}`
+        : '';
     setNotes(
-      `${useStyle === 'POI_LIMIT' ? 'Limit POI' : 'Market'} ${targetDir} (${timeframe.toUpperCase()} / HTF ${htfTf.toUpperCase()} ${readiness.htfTrend}) · ${smart.poiLabel} · SL ${smart.slBasisLabel}`,
+      `${useStyle === 'POI_LIMIT' ? 'Limit POI' : 'Market'} ${targetDir} (${timeframe.toUpperCase()} / HTF ${htfTf.toUpperCase()} ${readiness.htfTrend}) · ${smart.poiLabel} · SL ${smart.slBasisLabel}${newsNoteTag}`,
     );
 
     if (!silent) {
       pushToast(
         `${useStyle === 'POI_LIMIT' ? 'Limit POI' : 'Market'} ${targetDir} ${coin.baseAsset} Diterapkan`,
-        `${smart.poiLabel} @ ${formatPrice(smart.entry1)} · SL ${formatPrice(smart.stopLoss)} · Safe Lev ${smart.recommendedLeverage}x`,
+        `${smart.poiLabel} @ ${formatPrice(smart.entry1)} · SL ${formatPrice(smart.stopLoss)} · Risk ${adaptedRisk}% · Lev ${smart.recommendedLeverage}x`,
         'success',
       );
     }
@@ -328,7 +371,7 @@ export function FuturesSetupForm({
   const [prevAppliedBacktest, setPrevAppliedBacktest] = useState<BacktestResult | null>(null);
 
   const candlesReady = primaryCandles.length > 40;
-  const autoInitKey = `${coin.symbol}|${candlesReady ? '1' : '0'}`;
+  const autoInitKey = `${coin.symbol}|${candlesReady ? '1' : '0'}|${newsAdaptEnabled ? newsCondition.regime : 'OFF'}`;
   const matchingFuturesDraft =
     pendingSetupDraft && pendingSetupDraft.mode === 'FUTURES' && pendingSetupDraft.symbol === coin.symbol
       ? pendingSetupDraft
@@ -418,6 +461,12 @@ export function FuturesSetupForm({
       setTp1(Number(formatRawPrice(Math.max(nextTp1, coin.price * 0.1))));
       setTp2(Number(formatRawPrice(Math.max(nextTp2, coin.price * 0.08))));
       setTp3(Number(formatRawPrice(Math.max(nextTp3, coin.price * 0.05))));
+      if (matchingFuturesDraft.riskPercent && matchingFuturesDraft.riskPercent > 0) {
+        setRiskPercent(matchingFuturesDraft.riskPercent);
+      }
+      if (matchingFuturesDraft.leverage && matchingFuturesDraft.leverage >= 1) {
+        setLeverage(matchingFuturesDraft.leverage);
+      }
 
       if (matchingFuturesDraft.notes) setNotes(matchingFuturesDraft.notes);
     }
@@ -456,6 +505,12 @@ export function FuturesSetupForm({
         undefined,
         coin.symbol,
         appliedBacktest.params.timeframe,
+        newsAdaptEnabled
+          ? {
+              slBufferMultiplier: newsCondition.futuresAdjustment.slBufferMultiplier,
+              maxLeverageCap: newsCondition.futuresAdjustment.maxLeverageCap,
+            }
+          : undefined,
       );
       const slDist = Math.abs(smart.avgEntry - smart.stopLoss);
       const scaledTp1 = isLong ? smart.avgEntry + slDist * tp1Mult : smart.avgEntry - slDist * tp1Mult;
@@ -611,6 +666,14 @@ export function FuturesSetupForm({
         s.direction === direction &&
         (s.status === 'Waiting' || s.status === 'Running'),
     );
+
+    if (newsCondition.futuresAdjustment.blockLongWarning && direction === 'LONG') {
+      setConfirmSaveGuard({
+        title: `Peringatan Kritis News: Hindari LONG ${coin.baseAsset}!`,
+        description: `${newsCondition.headline}. ${newsCondition.actionAdvice} Sistem sangat menyarankan SKIP LONG atau tunggu berita mereda. Tetap paksa simpan setup LONG ini?`,
+      });
+      return;
+    }
 
     if (cooldownActive) {
       setConfirmSaveGuard({
@@ -894,6 +957,35 @@ export function FuturesSetupForm({
           )}
         </div>
       )}
+
+      {/* Live News & Macro Condition Radar (Auto-Adaptive Defense First) */}
+      <NewsConditionCard
+        symbol={coin.symbol}
+        baseAsset={coin.baseAsset}
+        direction={direction}
+        newsCondition={newsCondition}
+        mode="FUTURES"
+        rightSlot={
+          <button
+            id="btn-toggle-news-adapt-futures"
+            type="button"
+            onClick={() => {
+              const nextVal = !newsAdaptEnabled;
+              setNewsAdaptEnabled(nextVal);
+              if (primaryCandles.length > 40) {
+                applySmartPoiSetup(direction, entryStyle, undefined, false, nextVal);
+              }
+            }}
+            className={`min-h-[30px] rounded-lg border px-2 text-[10px] font-bold transition ${
+              newsAdaptEnabled
+                ? 'border-[#00C087]/45 bg-[#00C087]/15 text-[#00C087]'
+                : 'border-white/10 bg-[#161A1E] text-[#8B949E]'
+            }`}
+          >
+            Adaptif News: {newsAdaptEnabled ? 'ON' : 'OFF'}
+          </button>
+        }
+      />
 
       {/* Dual-Bias LONG vs SHORT Audit + Institutional SMC POI Zones (OB / FVG / OTE) */}
       <section aria-label="Audit Kesiapan Setup Live" className="cp-card space-y-3.5 p-4">

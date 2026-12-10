@@ -14,9 +14,11 @@ import {
   Search,
   Send,
   Smartphone,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
+import { testAiNewsConnection } from '../../services/adapters/aiNewsAdapter';
 import {
   detectTelegramChatId,
   testTelegramConnection,
@@ -66,6 +68,8 @@ export function SettingsBackupModal() {
   const updateTelegramConfig = useSettingsStore((s) => s.updateTelegramConfig);
   const cloudSyncConfig = useSettingsStore((s) => s.cloudSyncConfig);
   const updateCloudSyncConfig = useSettingsStore((s) => s.updateCloudSyncConfig);
+  const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
+  const updateAiNewsConfig = useSettingsStore((s) => s.updateAiNewsConfig);
   const priceAlerts = useSettingsStore((s) => s.priceAlerts);
 
   const watchlist = useTradingStore((s) => s.watchlist);
@@ -80,6 +84,8 @@ export function SettingsBackupModal() {
 
   const [showToken, setShowToken] = useState(false);
   const [showGithubToken, setShowGithubToken] = useState(false);
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
   const [testing, setTesting] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [previewType, setPreviewType] = useState<FormatterTab>('FUTURES');
@@ -139,6 +145,24 @@ export function SettingsBackupModal() {
       );
     } finally {
       setTesting(false);
+    }
+  };
+
+  const handleTestAi = async () => {
+    setTestingAi(true);
+    try {
+      const res = await testAiNewsConnection(aiNewsConfig);
+      updateAiNewsConfig({
+        lastTestedAt: Date.now(),
+        lastTestSuccess: res.ok,
+      });
+      pushToast(
+        res.ok ? 'Koneksi AI News Aktif' : 'Test Koneksi AI Gagal',
+        res.message,
+        res.ok ? 'success' : 'error',
+      );
+    } finally {
+      setTestingAi(false);
     }
   };
 
@@ -527,13 +551,13 @@ export function SettingsBackupModal() {
         maxWidthClass="max-w-2xl"
       >
         <div className="space-y-4">
-          {/* 3-Tab Switch */}
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
+          {/* 4-Tab Switch (Mobile-safe 2x2 / Desktop 4-col) */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1 sm:grid-cols-4">
             <button
               id="tab-settings-telegram"
               type="button"
               onClick={() => setActiveTab('TELEGRAM')}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
                 activeTab === 'TELEGRAM' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
               }`}
             >
@@ -544,7 +568,7 @@ export function SettingsBackupModal() {
               id="tab-settings-sync"
               type="button"
               onClick={() => setActiveTab('SYNC')}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
                 activeTab === 'SYNC' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
               }`}
             >
@@ -552,10 +576,21 @@ export function SettingsBackupModal() {
               <span className="truncate">Mobile &amp; Sync</span>
             </button>
             <button
+              id="tab-settings-ai"
+              type="button"
+              onClick={() => setActiveTab('AI')}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+                activeTab === 'AI' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">AI News</span>
+            </button>
+            <button
               id="tab-settings-backup"
               type="button"
               onClick={() => setActiveTab('BACKUP')}
-              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
                 activeTab === 'BACKUP' ? 'bg-[#F0B90B] text-[#0B0E11]' : 'text-[#848E9C]'
               }`}
             >
@@ -1091,6 +1126,122 @@ export function SettingsBackupModal() {
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === 'AI' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.06] p-3 text-xs text-[#D2E8F8]">
+                <p className="font-bold text-[#38BDF8]">Mode Hybrid: Engine Berita Lokal + Opsional AI</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
+                  Tanpa API Key, mesin lokal <strong>Multi-RSS (Cointelegraph, CoinDesk, Decrypt, The Block) + Kalender Makro/Unlock</strong> sudah aktif otomatis &amp; 100% gratis. Isi API Key Gemini atau Groq di bawah jika ingin tombol ringkasan <strong>Analisa Dampak News AI</strong> di halaman Analisa &amp; Setup.
+                </p>
+              </div>
+
+              <label className="flex min-h-[40px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3.5 py-2 text-xs text-[#EAECEF]">
+                <span>Aktifkan Ringkasan AI News (On-Demand)</span>
+                <input
+                  type="checkbox"
+                  checked={aiNewsConfig.enabled}
+                  onChange={(e) => updateAiNewsConfig({ enabled: e.target.checked })}
+                  className="h-4 w-4 accent-[#F0B90B]"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-[#848E9C]">Provider AI (Gratis Tier)</label>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
+                    {(
+                      [
+                        { id: 'GEMINI', label: 'Google Gemini' },
+                        { id: 'GROQ', label: 'Groq (Llama 3.3)' },
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => updateAiNewsConfig({ provider: p.id })}
+                        className={`min-h-[36px] rounded-lg px-2 text-xs font-bold transition ${
+                          aiNewsConfig.provider === p.id
+                            ? 'bg-[#F0B90B] text-[#0B0E11]'
+                            : 'text-[#848E9C] hover:text-[#EAECEF]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-[#848E9C]">
+                    Model Opsional (kosongkan = default)
+                  </label>
+                  <input
+                    type="text"
+                    value={aiNewsConfig.model ?? ''}
+                    onChange={(e) => updateAiNewsConfig({ model: e.target.value })}
+                    placeholder={
+                      aiNewsConfig.provider === 'GEMINI'
+                        ? 'gemini-2.5-flash'
+                        : 'llama-3.3-70b-versatile'
+                    }
+                    className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-[#848E9C]">
+                  {aiNewsConfig.provider === 'GEMINI' ? 'Gemini API Key (AI Studio)' : 'Groq API Key'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showAiKey ? 'text' : 'password'}
+                    value={aiNewsConfig.apiKey}
+                    onChange={(e) => updateAiNewsConfig({ apiKey: e.target.value })}
+                    placeholder={aiNewsConfig.provider === 'GEMINI' ? 'AIzaSy...' : 'gsk_...'}
+                    className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] pl-3 pr-10 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAiKey((v) => !v)}
+                    aria-label="Toggle visibilitas API key AI"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#848E9C] hover:text-[#EAECEF]"
+                  >
+                    {showAiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <p className="mt-1 text-[10px] text-[#848E9C]">
+                  API key hanya disimpan di browser lokal Anda dan hanya dipanggil saat Anda klik tombol analisa AI.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  id="btn-test-ai-news"
+                  type="button"
+                  disabled={testingAi || !aiNewsConfig.apiKey.trim()}
+                  onClick={() => void handleTestAi()}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#F0B90B] px-4 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>{testingAi ? 'Menguji Koneksi...' : 'Test Koneksi AI'}</span>
+                </button>
+
+                {aiNewsConfig.lastTestedAt && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                      aiNewsConfig.lastTestSuccess ? 'text-[#00C087]' : 'text-[#F6465D]'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {aiNewsConfig.lastTestSuccess ? 'Terakhir aktif' : 'Terakhir gagal'} (
+                    {formatDateTime(aiNewsConfig.lastTestedAt)})
+                  </span>
+                )}
+              </div>
             </div>
           )}
 

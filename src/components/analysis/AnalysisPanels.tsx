@@ -29,6 +29,7 @@ import type {
   WatchpointTone,
 } from '../../services/coinBriefing';
 import { formatCompactUsd, formatCountdown, formatPercent, formatPrice } from '../../utils/format';
+import { NewsConditionCard } from '../shared/NewsConditionCard';
 
 function watchpointToneClasses(tone: WatchpointTone): {
   pill: string;
@@ -179,6 +180,15 @@ export function MarketBriefingStrip({
         ? 'bg-[#F6465D] text-white'
         : 'bg-[#F0B90B] text-[#0B0E11]';
 
+  const newsBadgeStyle =
+    briefing.newsCondition.tone === 'danger'
+      ? 'border-[#F6465D]/45 bg-[#F6465D]/18 text-[#F6465D]'
+      : briefing.newsCondition.tone === 'warn'
+        ? 'border-[#F0B90B]/40 bg-[#F0B90B]/15 text-[#F0B90B]'
+        : briefing.newsCondition.tone === 'good'
+          ? 'border-[#00C087]/40 bg-[#00C087]/15 text-[#00C087]'
+          : 'border-white/10 bg-white/[0.04] text-[#8B949E]';
+
   const extraWatchpoints = Math.max(0, briefing.watchpoints.length - 3);
 
   return (
@@ -194,6 +204,12 @@ export function MarketBriefingStrip({
           </span>
           <span className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${actionBadgeStyle}`}>
             {briefing.actionBadge}
+          </span>
+          <span
+            title={briefing.newsCondition.headline}
+            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${newsBadgeStyle}`}
+          >
+            {briefing.newsCondition.badgeLabel}
           </span>
         </div>
 
@@ -266,6 +282,7 @@ export function MarketBriefingStrip({
 }
 
 export function AnalysisBriefingSidebar({
+  symbol,
   summary,
   briefing,
   derivatives,
@@ -277,6 +294,7 @@ export function AnalysisBriefingSidebar({
   onOpenFuturesSetup,
   onOpenSpotSetup,
 }: {
+  symbol: string;
   summary: TechnicalSummary;
   briefing: CoinMarketBriefing | null;
   derivatives?: DerivativesSnapshot;
@@ -419,6 +437,16 @@ export function AnalysisBriefingSidebar({
                 </div>
               </div>
 
+              {/* Live News & Macro Condition Card (with optional AI News Synthesis) */}
+              <NewsConditionCard
+                symbol={symbol}
+                baseAsset={briefing.assetLabel}
+                direction={briefing.leanDirection}
+                newsCondition={briefing.newsCondition}
+                mode="ANALYSIS"
+                compact
+              />
+
               {/* Color-Coded Watchpoints Checklist */}
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
@@ -505,6 +533,15 @@ export function AnalysisBriefingSidebar({
                       <span className="font-mono tabular-nums font-semibold text-[#EAECEF]">
                         {briefing.smartFutures.recommendedLeverage}x
                       </span>
+                      {briefing.newsCondition.regime !== 'NEUTRAL' && (
+                        <>
+                          {' '}
+                          · Risk ≤{' '}
+                          <span className="font-mono tabular-nums font-semibold text-[#F0B90B]">
+                            {briefing.newsCondition.futuresAdjustment.recommendedRiskCap}%
+                          </span>
+                        </>
+                      )}
                     </p>
                     {onOpenFuturesSetup && (
                       <button
@@ -525,7 +562,10 @@ export function AnalysisBriefingSidebar({
                             tp2: briefing.smartFutures.tp2,
                             tp3: briefing.smartFutures.tp3,
                             poiLabel: briefing.smartFutures.poiLabel,
-                            notes: `Analisa ${briefing.timeframe.toUpperCase()} (${briefing.futuresGateLabel}) · ${briefing.smartFutures.poiLabel} · SL ${briefing.smartFutures.slBasisLabel}`,
+                            riskPercent:
+                              briefing.newsCondition.futuresAdjustment.recommendedRiskCap,
+                            leverage: briefing.smartFutures.recommendedLeverage,
+                            notes: `Analisa ${briefing.timeframe.toUpperCase()} (${briefing.futuresGateLabel} · ${briefing.newsCondition.badgeLabel}) · ${briefing.smartFutures.poiLabel} · SL ${briefing.smartFutures.slBasisLabel}`,
                           })
                         }
                         className="mt-2 inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#F0B90B] px-3 text-[11px] font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 active:scale-[0.99]"
@@ -562,7 +602,7 @@ export function AnalysisBriefingSidebar({
                       type="button"
                       onClick={() =>
                         onOpenSpotSetup({
-                          notes: `Analisa Spot (${briefing.spotRegime.badgeLabel}) · 1D ${briefing.spotRegime.trend1d} / 4H ${briefing.spotRegime.trend4h} · Demand ${briefing.spotRegime.demandPoiLabel}`,
+                          notes: `Analisa Spot (${briefing.spotRegime.badgeLabel} · ${briefing.newsCondition.badgeLabel}) · 1D ${briefing.spotRegime.trend1d} / 4H ${briefing.spotRegime.trend4h} · Demand ${briefing.spotRegime.demandPoiLabel}`,
                         })
                       }
                       className="mt-2 inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#38BDF8]/45 bg-[#38BDF8]/12 px-3 text-[11px] font-semibold text-[#38BDF8] transition hover:bg-[#38BDF8] hover:text-[#0B0E11] active:scale-[0.99]"
@@ -570,7 +610,8 @@ export function AnalysisBriefingSidebar({
                       <Layers className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         Kirim ke Setup Spot DCA (
-                        {briefing.spotRegime.recommendedProfile === 'BALANCED'
+                        {(briefing.newsCondition.spotAdjustment.forceProfile ??
+                          briefing.spotRegime.recommendedProfile) === 'BALANCED'
                           ? '30/35/35'
                           : '20/30/50'}
                         )

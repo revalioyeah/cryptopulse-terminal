@@ -1087,6 +1087,210 @@ describe('Coin Market Briefing Engine (Analysis Page Upgrade)', () => {
   });
 });
 
+describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
+  it('matches coins dynamically without ambiguous short-ticker false positives', async () => {
+    const { doesNewsMatchCoin, classifyNewsDetails } = await import('../adapters/newsAdapter');
+    const now = 1_760_000_000_000;
+
+    const taoItem = {
+      id: 'n1',
+      title: 'Bittensor network launches major subnet upgrade as institutional demand grows',
+      link: 'https://example.com/1',
+      source: 'Decrypt' as const,
+      publishedAt: now - 2 * 3_600_000,
+      ...classifyNewsDetails(
+        'Bittensor network launches major subnet upgrade as institutional demand grows',
+      ),
+      mentionedCoins: ['TAO'],
+    };
+    expect(doesNewsMatchCoin(taoItem, { baseAsset: 'TAO', name: 'Bittensor' })).toBe(true);
+
+    // Ambiguous short ticker "AI" should NOT match generic word "paid" or lowercase "ai" unless $AI / full name
+    const genericItem = {
+      id: 'n2',
+      title: 'Bitcoin rally lifts market volume across major exchanges',
+      link: 'https://example.com/2',
+      source: 'CoinDesk' as const,
+      publishedAt: now - 3_600_000,
+      sentiment: 'POSITIF' as const,
+      mentionedCoins: ['BTC'],
+    };
+    expect(doesNewsMatchCoin(genericItem, { baseAsset: 'AI', name: 'Sleepless AI' })).toBe(false);
+    expect(doesNewsMatchCoin(genericItem, { baseAsset: 'BTC', name: 'Bitcoin' })).toBe(true);
+  });
+
+  it('triggers Defense-First CRITICAL_RISK adaptation on coin hack news (widens SL, caps risk/lev, blocks LONG)', async () => {
+    const { evaluateCoinNewsCondition } = await import('../newsIntelligence');
+    const { buildSmartFuturesLevels, analyzeFuturesSetupReadiness } = await import(
+      '../setupAdvisor'
+    );
+    const { buildCoinMarketBriefing } = await import('../coinBriefing');
+    const { buildTechnicalSummary } = await import('../indicators');
+
+    // Pick a neutral calendar timestamp far from monthly unlocks/FOMC (e.g., 2026-11-20T12:00Z)
+    const now = Date.UTC(2026, 10, 20, 12, 0, 0);
+    const coin = {
+      symbol: 'SOLUSDT',
+      baseAsset: 'SOL',
+      name: 'Solana',
+      sector: 'Layer 1' as const,
+      price: 180,
+      priceChange24h: 4.5,
+      priceChangePercent24h: 2.6,
+      high24h: 185,
+      low24h: 174,
+      volume24h: 2_500_000,
+      quoteVolume24h: 450_000_000,
+      rsi14: 60,
+      volumeSpikeRatio: 1.4,
+      oiChange24h: 2.2,
+      nearBreakout: true,
+      fundingRate: 0.0001,
+      marketCapRank: 5,
+      hasFutures: true,
+      lastUpdated: now,
+    };
+
+    const hackCondition = evaluateCoinNewsCondition({
+      coin,
+      nowMs: now,
+      newsItems: [
+        {
+          id: 'hack-1',
+          title: 'Solana DeFi bridge hit by $45M exploit hack, withdrawals suspended',
+          link: 'https://cointelegraph.com/example',
+          source: 'Cointelegraph',
+          publishedAt: now - 2 * 3_600_000,
+          sentiment: 'WASPADA',
+          mentionedCoins: ['SOL'],
+        },
+      ],
+    });
+
+    expect(hackCondition.regime).toBe('CRITICAL_RISK');
+    expect(hackCondition.futuresAdjustment.blockLongWarning).toBe(true);
+    expect(hackCondition.futuresAdjustment.recommendedRiskCap).toBe(0.5);
+    expect(hackCondition.futuresAdjustment.slBufferMultiplier).toBe(1.25);
+    expect(hackCondition.futuresAdjustment.maxLeverageCap).toBe(3);
+    expect(hackCondition.spotAdjustment.holdAggressiveBuy).toBe(true);
+    expect(hackCondition.spotAdjustment.forceProfile).toBe('CONSERVATIVE');
+    expect(hackCondition.spotAdjustment.budgetMultiplier).toBe(0.5);
+
+    // Uptrend candles: verify SL widens & leverage caps <= 3 & LONG score drops vs neutral
+    const upCandles: Candle[] = Array.from({ length: 90 }, (_, i) => {
+      const open = 140 + i * 0.45;
+      const close = open + 0.4;
+      return {
+        time: Math.floor(now / 1000) - (90 - i) * 14_400,
+        open,
+        high: close * 1.01,
+        low: open * 0.99,
+        close,
+        volume: 3000,
+      };
+    });
+    const lastPrice = upCandles[upCandles.length - 1].close;
+    const baseLevels = buildSmartFuturesLevels(
+      upCandles.slice(0, -1),
+      lastPrice,
+      'LONG',
+      undefined,
+      'POI_LIMIT',
+      undefined,
+      'SOLUSDT',
+      '4h',
+    );
+    const newsLevels = buildSmartFuturesLevels(
+      upCandles.slice(0, -1),
+      lastPrice,
+      'LONG',
+      undefined,
+      'POI_LIMIT',
+      undefined,
+      'SOLUSDT',
+      '4h',
+      {
+        slBufferMultiplier: hackCondition.futuresAdjustment.slBufferMultiplier,
+        maxLeverageCap: hackCondition.futuresAdjustment.maxLeverageCap,
+      },
+    );
+
+    expect(newsLevels.slPercent).toBeGreaterThanOrEqual(baseLevels.slPercent);
+    expect(newsLevels.recommendedLeverage).toBeLessThanOrEqual(3);
+    expect(newsLevels.slBasisLabel).toContain('News +25%');
+
+    const neutralReadiness = analyzeFuturesSetupReadiness({
+      symbol: 'SOLUSDT',
+      livePrice: lastPrice,
+      direction: 'LONG',
+      timeframe: '4h',
+      primaryCandles: upCandles,
+      htfCandles: upCandles,
+      btcHtfCandles: upCandles,
+      isLiquidationBeforeSl: false,
+      blendedNetRR: 2.2,
+    });
+    const newsReadiness = analyzeFuturesSetupReadiness({
+      symbol: 'SOLUSDT',
+      livePrice: lastPrice,
+      direction: 'LONG',
+      timeframe: '4h',
+      primaryCandles: upCandles,
+      htfCandles: upCandles,
+      btcHtfCandles: upCandles,
+      isLiquidationBeforeSl: false,
+      blendedNetRR: 2.2,
+      newsCondition: hackCondition,
+    });
+    expect(newsReadiness.longReadiness.score).toBeLessThan(neutralReadiness.longReadiness.score);
+
+    // Briefing overrides LONG to SKIP on critical coin news
+    const summary = buildTechnicalSummary(upCandles);
+    const briefing = buildCoinMarketBriefing({
+      coin: { ...coin, price: lastPrice },
+      timeframe: '4h',
+      candles: upCandles,
+      htfCandles: upCandles,
+      btcHtfTrend: 'Bullish',
+      mtfItems: [
+        { timeframe: '15m', trend: 'Bullish', rsi: 60, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1h', trend: 'Bullish', rsi: 62, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '4h', trend: 'Bullish', rsi: 64, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1d', trend: 'Bullish', rsi: 63, emaAlignment: 'EMA20 > EMA50' },
+      ],
+      summary,
+      rsVsBtc24h: 2.1,
+      liqClusters: [],
+      newsCondition: hackCondition,
+      nowMs: now,
+    });
+    expect(briefing!.futuresGate).toBe('SKIP');
+    expect(briefing!.actionBadge).toContain('BAHAYA NEWS');
+    expect(briefing!.watchpoints[0].id).toBe('news-critical');
+
+    // Positive catalyst adds confluence while keeping risk normal
+    const posCondition = evaluateCoinNewsCondition({
+      coin,
+      nowMs: now,
+      newsItems: [
+        {
+          id: 'pos-1',
+          title: 'Solana Spot ETF approval triggers record institutional inflow',
+          link: 'https://coindesk.com/example',
+          source: 'CoinDesk',
+          publishedAt: now - 2 * 3_600_000,
+          sentiment: 'POSITIF',
+          mentionedCoins: ['SOL'],
+        },
+      ],
+    });
+    expect(posCondition.regime).toBe('POSITIVE_CATALYST');
+    expect(posCondition.scoreDeltaLong).toBeGreaterThan(0);
+    expect(posCondition.futuresAdjustment.recommendedRiskCap).toBe(1.0);
+    expect(posCondition.futuresAdjustment.blockLongWarning).toBe(false);
+  });
+});
+
 
 
 

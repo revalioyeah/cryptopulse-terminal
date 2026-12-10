@@ -17,7 +17,7 @@ import { readPersistedLiveCoins } from '../services/adapters/binanceAdapter';
 import { buildFallbackCoins, deriveTechnicalHints } from '../services/adapters/mockData';
 import { generateId } from '../utils/format';
 
-export type SettingsModalTab = 'TELEGRAM' | 'SYNC' | 'BACKUP';
+export type SettingsModalTab = 'TELEGRAM' | 'SYNC' | 'AI' | 'BACKUP';
 
 interface AppState {
   activeTab: NavTabId;

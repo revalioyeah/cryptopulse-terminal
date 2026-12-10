@@ -1,0 +1,205 @@
+import type { AiNewsConfig, TradeDirection } from '../../types';
+import type { CoinNewsCondition } from '../newsIntelligence';
+
+export interface AiNewsSynthesisResult {
+  impact: 'BULLISH' | 'BEARISH' | 'VOLATILE' | 'NEUTRAL';
+  summary: string;
+  setupTip: string;
+  providerLabel: string;
+  generatedAt: number;
+}
+
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+
+const synthesisCache = new Map<string, AiNewsSynthesisResult>();
+
+function parseAiJsonBlock(rawText: string): {
+  impact: AiNewsSynthesisResult['impact'];
+  summary: string;
+  setupTip: string;
+} {
+  const cleaned = rawText
+    .replace(/^```(?:json)?/i, '')
+    .replace(/```$/i, '')
+    .trim();
+
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        impact?: string;
+        summary?: string;
+        setupTip?: string;
+      };
+      const rawImpact = (parsed.impact ?? 'NEUTRAL').toUpperCase();
+      const impact: AiNewsSynthesisResult['impact'] =
+        rawImpact === 'BULLISH' ||
+        rawImpact === 'BEARISH' ||
+        rawImpact === 'VOLATILE' ||
+        rawImpact === 'NEUTRAL'
+          ? rawImpact
+          : 'NEUTRAL';
+      return {
+        impact,
+        summary: (parsed.summary ?? '').trim() || cleaned.slice(0, 220),
+        setupTip:
+          (parsed.setupTip ?? '').trim() ||
+          'Tetap ikuti batas risiko maksimal 0.5%–1% dan gunakan Limit Order di zona POI.',
+      };
+    } catch {
+      // Fall through to clean text summary
+    }
+  }
+
+  return {
+    impact: 'NEUTRAL',
+    summary: cleaned.slice(0, 220),
+    setupTip: 'Tetap utamakan proteksi SL Anti-Wick dan sesuaikan risiko sesuai kondisi news.',
+  };
+}
+
+async function callAiProviderText(
+  config: AiNewsConfig,
+  prompt: string,
+  timeoutMs = 14_000,
+): Promise<{ ok: true; text: string; providerLabel: string } | { ok: false; error: string }> {
+  const apiKey = config.apiKey.trim();
+  if (!apiKey) {
+    return { ok: false, error: 'API Key belum diisi di Settings → AI News.' };
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    if (config.provider === 'GEMINI') {
+      const model = config.model?.trim() || DEFAULT_GEMINI_MODEL;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.25,
+            maxOutputTokens: 280,
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        return { ok: false, error: `Gemini API HTTP ${res.status} — periksa API Key atau kuota.` };
+      }
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+      if (!text) return { ok: false, error: 'Respons Gemini kosong.' };
+      return { ok: true, text, providerLabel: `Gemini (${model})` };
+    }
+
+    // GROQ (OpenAI-compatible endpoint, CORS enabled)
+    const model = config.model?.trim() || DEFAULT_GROQ_MODEL;
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.25,
+        max_tokens: 280,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Kamu analis risiko kripto Bahasa Indonesia yang singkat, objektif, dan memprioritaskan keselamatan modal (Defense First). Balas HANYA dalam JSON valid.',
+          },
+          { role: 'user', content: prompt },
+        ],
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      return { ok: false, error: `Groq API HTTP ${res.status} — periksa API Key atau limit.` };
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = data.choices?.[0]?.message?.content?.trim() ?? '';
+    if (!text) return { ok: false, error: 'Respons Groq kosong.' };
+    return { ok: true, text, providerLabel: `Groq (${model})` };
+  } catch (err) {
+    const msg = err instanceof Error && err.name === 'AbortError'
+      ? 'Request AI timeout (>14 detik).'
+      : 'Gagal menghubungi API AI (cek koneksi / CORS / API key).';
+    return { ok: false, error: msg };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function testAiNewsConnection(
+  config: AiNewsConfig,
+): Promise<{ ok: boolean; message: string }> {
+  const res = await callAiProviderText(
+    config,
+    'Balas singkat dalam JSON: {"impact":"NEUTRAL","summary":"Koneksi AI News CryptoPulse aktif.","setupTip":"Siap menganalisa berita kripto."}',
+    10_000,
+  );
+  if (!res.ok) return { ok: false, message: res.error };
+  return { ok: true, message: `Terhubung ke ${res.providerLabel}!` };
+}
+
+export async function synthesizeCoinNewsWithAi(input: {
+  config: AiNewsConfig;
+  symbol: string;
+  baseAsset: string;
+  direction: TradeDirection;
+  newsCondition: CoinNewsCondition;
+  forceRefresh?: boolean;
+}): Promise<{ ok: true; result: AiNewsSynthesisResult } | { ok: false; error: string }> {
+  const { config, symbol, baseAsset, direction, newsCondition, forceRefresh = false } = input;
+  if (!config.enabled || !config.apiKey.trim()) {
+    return { ok: false, error: 'AI News belum diaktifkan di Settings → AI News.' };
+  }
+
+  const cacheKey = `${config.provider}:${symbol}:${direction}:${newsCondition.regime}:${newsCondition.triggerHeadlines.map((h) => h.id).join('|')}`;
+  const cached = synthesisCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.generatedAt < 300_000) {
+    return { ok: true, result: cached };
+  }
+
+  const headlinesList =
+    newsCondition.triggerHeadlines.length > 0
+      ? newsCondition.triggerHeadlines
+          .map((h, i) => `${i + 1}. [${h.scope}/${h.sentiment}/${h.ageLabel}] ${h.title} (${h.source})`)
+          .join('\n')
+      : 'Tidak ada headline spesifik dalam 24–36 jam terakhir.';
+
+  const prompt = [
+    `Analisa dampak berita kripto untuk koin ${baseAsset} (${symbol}) dengan rencana arah teknikal ${direction}.`,
+    `Status engine lokal: ${newsCondition.badgeLabel} (${newsCondition.regime}).`,
+    `Headline & Event terkini:`,
+    headlinesList,
+    ``,
+    `Balas HANYA JSON valid tanpa markdown dengan format persis:`,
+    `{"impact":"BULLISH|BEARISH|VOLATILE|NEUTRAL","summary":"1-2 kalimat Bahasa Indonesia gampang dipahami tentang dampak berita ke ${baseAsset}","setupTip":"1 kalimat saran eksekusi aman (Defense First: risk/SL/limit/skip)"}`,
+  ].join('\n');
+
+  const res = await callAiProviderText(config, prompt);
+  if (!res.ok) return res;
+
+  const parsed = parseAiJsonBlock(res.text);
+  const result: AiNewsSynthesisResult = {
+    ...parsed,
+    providerLabel: res.providerLabel,
+    generatedAt: Date.now(),
+  };
+  synthesisCache.set(cacheKey, result);
+  return { ok: true, result };
+}

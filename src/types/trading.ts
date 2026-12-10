@@ -199,6 +199,8 @@ export interface SetupDraftPayload {
   tp2?: number;
   tp3?: number;
   poiLabel?: string;
+  riskPercent?: number;
+  leverage?: number;
   budgetUsdt?: number;
   layerPrices?: [number, number, number];
   notes?: string;

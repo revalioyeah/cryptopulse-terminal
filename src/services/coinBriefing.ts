@@ -9,7 +9,7 @@ import type {
   Timeframe,
   TradeDirection,
 } from '../types';
-import { getMacroAndUnlockEvents } from './adapters/calendarAdapter';
+import type { CryptoNewsItem } from './adapters/newsAdapter';
 import {
   type HtfRegimeAnalysis,
   type PoiZone,
@@ -21,6 +21,7 @@ import {
   detectRsiDivergence,
   evaluateHtfRegime,
 } from './indicators';
+import { type CoinNewsCondition, evaluateCoinNewsCondition } from './newsIntelligence';
 import {
   type SmartFuturesLevels,
   buildSmartFuturesLevels,
@@ -78,6 +79,7 @@ export interface CoinMarketBriefing {
   bestLongPoi: PoiZone;
   bestShortPoi: PoiZone;
   spotRegime: SpotEntryRegimeAssessment;
+  newsCondition: CoinNewsCondition;
   watchpoints: CoinWatchpoint[];
   topBadges: Array<{ tone: WatchpointTone; label: string }>;
   keyLevels: PriceLadderItem[];
@@ -110,6 +112,8 @@ export interface BuildCoinBriefingInput {
   derivatives?: DerivativesSnapshot;
   liqClusters: LiquidationCluster[];
   hlConsensus?: HyperliquidConsensusRow | null;
+  newsItems?: CryptoNewsItem[];
+  newsCondition?: CoinNewsCondition;
   nowMs?: number;
 }
 
@@ -143,6 +147,8 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     derivatives,
     liqClusters,
     hlConsensus,
+    newsItems,
+    newsCondition: precomputedNewsCondition,
     nowMs = Date.now(),
   } = input;
 
@@ -178,6 +184,14 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
   }
   const isLong = leanDirection === 'LONG';
 
+  const newsCondition =
+    precomputedNewsCondition ??
+    evaluateCoinNewsCondition({
+      coin,
+      newsItems: newsItems ?? [],
+      nowMs,
+    });
+
   const smartFutures = buildSmartFuturesLevels(
     closed,
     livePrice,
@@ -187,6 +201,10 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     undefined,
     coin.symbol,
     timeframe,
+    {
+      slBufferMultiplier: newsCondition.futuresAdjustment.slBufferMultiplier,
+      maxLeverageCap: newsCondition.futuresAdjustment.maxLeverageCap,
+    },
   );
   const activePoi = isLong ? poi.bestLongPoi : poi.bestShortPoi;
   const poiQualityName = formatPoiQualityName(activePoi);
@@ -216,24 +234,6 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     derivatives &&
     !derivatives.isMock &&
     ((isLong && fundingPct >= 0.04) || (!isLong && fundingPct <= -0.03));
-
-  // Calendar events check (Token Unlock < 72h & High-Impact Macro < 4h)
-  const calEvents = getMacroAndUnlockEvents(nowMs);
-  const imminentUnlock = calEvents.find(
-    (ev) =>
-      ev.category === 'Token Unlock' &&
-      ev.symbol === coin.symbol &&
-      (ev.unlockSupplyPercent ?? 0) >= 0.3 &&
-      ev.timestamp >= nowMs &&
-      ev.timestamp - nowMs <= 72 * 3600 * 1000,
-  );
-  const imminentMacro = calEvents.find(
-    (ev) =>
-      ev.category !== 'Token Unlock' &&
-      ev.impact === 'High' &&
-      ev.timestamp >= nowMs &&
-      ev.timestamp - nowMs <= 4 * 3600 * 1000,
-  );
 
   // Hyperliquid Whale check for this coin
   const hlTotalUsd = hlConsensus ? hlConsensus.longUsd + hlConsensus.shortUsd : 0;
@@ -416,24 +416,46 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     }
   }
 
-  // 7. Imminent Token Unlock / High-Impact Macro
-  if (imminentUnlock) {
-    const isMajorUnlock = (imminentUnlock.unlockSupplyPercent ?? 0) >= 1.0;
+  // 7. Live News, Token Unlock & High-Impact Macro Intelligence (Defense First)
+  if (newsCondition.regime === 'CRITICAL_RISK') {
     watchpoints.push({
-      id: 'token-unlock',
-      tone: isMajorUnlock ? 'danger' : 'warn',
-      category: 'Event Kalender',
-      title: `Waspada Token Unlock ${imminentUnlock.unlockSupplyPercent?.toFixed(2) ?? ''}% Suplai (<72 Jam)`,
-      detail: `${imminentUnlock.title} berpotensi memicu tekanan jual mendadak — hindari buka LONG agresif.`,
+      id: 'news-critical',
+      tone: 'danger',
+      category: 'Berita & Event',
+      title: `${newsCondition.badgeLabel}: ${newsCondition.triggerHeadlines[0]?.title ?? newsCondition.headline}`,
+      detail: newsCondition.actionAdvice,
     });
-  }
-  if (imminentMacro) {
+  } else if (newsCondition.regime === 'EVENT_VOLATILITY') {
     watchpoints.push({
-      id: 'macro-event',
-      tone: 'warn',
+      id: 'news-macro-event',
+      tone: 'danger',
       category: 'Event Makro',
-      title: `Event Makro Penting < 4 Jam: ${imminentMacro.title}`,
-      detail: 'Volatilitas bisa melonjak tiba-tiba saat rilis data; pastikan SL sudah terpasang dan hindari leverage tinggi.',
+      title: newsCondition.headline,
+      detail: newsCondition.actionAdvice,
+    });
+  } else if (newsCondition.regime === 'CAUTION_NEWS') {
+    watchpoints.push({
+      id: 'news-caution',
+      tone: 'warn',
+      category: 'Berita & Sentimen',
+      title: `${newsCondition.badgeLabel}: ${newsCondition.triggerHeadlines[0]?.title ?? newsCondition.headline}`,
+      detail: newsCondition.actionAdvice,
+    });
+  } else if (newsCondition.regime === 'POSITIVE_CATALYST') {
+    watchpoints.push({
+      id: 'news-positive',
+      tone: 'good',
+      category: 'Katalis Berita',
+      title: `${newsCondition.badgeLabel}: ${newsCondition.triggerHeadlines[0]?.title ?? newsCondition.headline}`,
+      detail: newsCondition.actionAdvice,
+    });
+  } else if (newsCondition.upcomingMacroEvent) {
+    watchpoints.push({
+      id: 'news-macro-upcoming',
+      tone: 'warn',
+      category: 'Jadwal Makro',
+      title: `Jadwal Makro <24 Jam: ${newsCondition.upcomingMacroEvent.title}`,
+      detail: newsCondition.actionAdvice,
     });
   }
 
@@ -450,7 +472,14 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
   let actionHeadline = `Tunggu Pullback ke Zona Limit ${leanDirection}`;
   let actionOneLiner = `Struktur condong ${leanDirection}, tapi harga belum ideal untuk masuk langsung. Pasang antrean Limit di ${formatPrice(smartFutures.entry1)} (${poiQualityName}).`;
 
-  if (htfMiddleChop || isLocalChop) {
+  if (newsCondition.regime === 'CRITICAL_RISK' && isLong) {
+    futuresGate = 'SKIP';
+    futuresGateLabel = 'SKIP · BAHAYA NEWS';
+    actionBadge = 'BAHAYA NEWS · SKIP LONG';
+    actionTone = 'warn';
+    actionHeadline = newsCondition.headline;
+    actionOneLiner = newsCondition.actionAdvice;
+  } else if (htfMiddleChop || isLocalChop) {
     futuresGate = 'SKIP';
     futuresGateLabel = 'SKIP · SIDEWAYS';
     actionBadge = 'SKIP / TUNGGU';
@@ -506,6 +535,10 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
       ? `Tekanan Turun Dalam — Tunggu Pantulan Naik untuk SHORT`
       : `Bias Condong Turun — Pantau Area Limit SHORT`;
     actionOneLiner = `Jangan kejar Short di dasar. Tunggu pantulan retest ke ${poiQualityName} di ${formatPrice(smartFutures.entry1)} dengan SL aman ${formatPrice(smartFutures.stopLoss)} (${smartFutures.slPercent}%).`;
+  }
+
+  if (newsCondition.regime === 'EVENT_VOLATILITY' && futuresGate !== 'SKIP') {
+    actionOneLiner = `${actionOneLiner} [${newsCondition.futuresAdjustment.summaryTag}]`;
   }
 
   const marketStateBadge = htfRegime.isSideways
@@ -724,6 +757,7 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     bestLongPoi: poi.bestLongPoi,
     bestShortPoi: poi.bestShortPoi,
     spotRegime,
+    newsCondition,
     watchpoints,
     topBadges,
     keyLevels,

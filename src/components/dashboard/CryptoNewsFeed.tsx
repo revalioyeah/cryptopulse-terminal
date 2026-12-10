@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ExternalLink, Newspaper, RefreshCw, TrendingUp } from 'lucide-react';
 import {
+  doesNewsMatchCoin,
   fetchLiveCryptoNews,
   type NewsSentiment,
 } from '../../services/adapters/newsAdapter';
@@ -40,11 +41,11 @@ export function CryptoNewsFeed({ filterBaseAsset, compact = false }: CryptoNewsF
       list = list.filter((i) => i.sentiment === sentimentFilter);
     }
     if (assetUpper) {
-      const matching = list.filter((i) => i.mentionedCoins.includes(assetUpper));
+      const matching = list.filter((i) => doesNewsMatchCoin(i, { baseAsset: assetUpper }));
       if (coinOnly) {
         return matching.slice(0, compact ? 6 : 12);
       }
-      const others = list.filter((i) => !i.mentionedCoins.includes(assetUpper));
+      const others = list.filter((i) => !doesNewsMatchCoin(i, { baseAsset: assetUpper }));
       return [...matching, ...others].slice(0, compact ? 6 : 10);
     }
     return list.slice(0, compact ? 6 : 10);
@@ -55,7 +56,7 @@ export function CryptoNewsFeed({ filterBaseAsset, compact = false }: CryptoNewsF
     [allItems],
   );
   const coinMatchCount = useMemo(
-    () => (assetUpper ? allItems.filter((i) => i.mentionedCoins.includes(assetUpper)).length : 0),
+    () => (assetUpper ? allItems.filter((i) => doesNewsMatchCoin(i, { baseAsset: assetUpper })).length : 0),
     [allItems, assetUpper],
   );
 
@@ -77,7 +78,7 @@ export function CryptoNewsFeed({ filterBaseAsset, compact = false }: CryptoNewsF
               )}
             </div>
             <p className="text-[11px] text-[#848E9C]">
-              Cointelegraph &amp; CoinDesk real-time — cek berita mendadak sebelum klik entry.
+              Cointelegraph, CoinDesk, Decrypt &amp; The Block real-time — terhubung otomatis ke Analisa &amp; Setup.
             </p>
           </div>
         </div>

@@ -137,6 +137,17 @@ export interface CloudSyncConfig {
   lastSyncError?: string;
 }
 
+export type AiProviderId = 'GEMINI' | 'GROQ';
+
+export interface AiNewsConfig {
+  enabled: boolean;
+  provider: AiProviderId;
+  apiKey: string;
+  model?: string;
+  lastTestedAt?: number;
+  lastTestSuccess?: boolean;
+}
+
 export type MarketDataSource = 'loading' | 'live' | 'fallback';
 
 export type NavTabId =
