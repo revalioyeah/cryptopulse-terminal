@@ -1161,7 +1161,7 @@ export function SettingsBackupModal() {
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => updateAiNewsConfig({ provider: p.id })}
+                        onClick={() => updateAiNewsConfig({ provider: p.id, model: '' })}
                         className={`min-h-[36px] rounded-lg px-2 text-xs font-bold transition ${
                           aiNewsConfig.provider === p.id
                             ? 'bg-[#F0B90B] text-[#0B0E11]'
@@ -1184,7 +1184,7 @@ export function SettingsBackupModal() {
                     onChange={(e) => updateAiNewsConfig({ model: e.target.value })}
                     placeholder={
                       aiNewsConfig.provider === 'GEMINI'
-                        ? 'gemini-4-hydrogen'
+                        ? 'gemini-3.5-flash-lite'
                         : 'llama-3.3-70b-versatile'
                     }
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"

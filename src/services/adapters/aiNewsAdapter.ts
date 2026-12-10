@@ -9,9 +9,8 @@ export interface AiNewsSynthesisResult {
   generatedAt: number;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+const DEFAULT_GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
 
@@ -69,6 +68,18 @@ async function callAiProviderText(
   if (!apiKey) {
     return { ok: false, error: 'API Key belum diisi di Settings → AI News.' };
   }
+  if (config.provider === 'GEMINI' && apiKey.startsWith('gsk_')) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "gsk_" adalah API Key Groq — silakan pilih provider Groq (Llama 3.3).',
+    };
+  }
+  if (config.provider === 'GROQ' && (apiKey.startsWith('AQ.') || apiKey.startsWith('AIza'))) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "AQ." / "AIza" adalah API Key Gemini — silakan pilih provider Google Gemini.',
+    };
+  }
 
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
@@ -76,9 +87,7 @@ async function callAiProviderText(
   try {
     if (config.provider === 'GEMINI') {
       const customModel = config.model?.trim();
-      const modelsToTry = customModel
-        ? [customModel]
-        : [DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
+      const modelsToTry = customModel ? [customModel] : DEFAULT_GEMINI_MODELS;
 
       let lastErr = 'Gagal menghubungi Gemini API.';
       for (const model of modelsToTry) {
@@ -110,7 +119,8 @@ async function callAiProviderText(
             // ignore non-json error body
           }
           lastErr = `Gemini API HTTP ${res.status}${detail || ' — periksa API Key atau kuota.'}`;
-          if ((res.status === 404 || res.status === 429) && modelsToTry.length > 1) {
+          const shouldFallback = res.status === 404 || res.status === 429 || res.status >= 500;
+          if (shouldFallback && modelsToTry.length > 1) {
             continue;
           }
           return { ok: false, error: lastErr };
@@ -146,38 +156,60 @@ async function callAiProviderText(
     }
 
     // GROQ (OpenAI-compatible endpoint, CORS enabled)
-    const model = config.model?.trim() || DEFAULT_GROQ_MODEL;
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.25,
-        max_tokens: 280,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Kamu analis risiko kripto Bahasa Indonesia yang singkat, objektif, dan memprioritaskan keselamatan modal (Defense First). Balas HANYA dalam JSON valid.',
-          },
-          { role: 'user', content: prompt },
-        ],
-      }),
-      signal: controller.signal,
-    });
+    const customGroqModel = config.model?.trim();
+    const groqModelsToTry = customGroqModel ? [customGroqModel] : DEFAULT_GROQ_MODELS;
 
-    if (!res.ok) {
-      return { ok: false, error: `Groq API HTTP ${res.status} — periksa API Key atau limit.` };
+    let lastGroqErr = 'Gagal menghubungi Groq API.';
+    for (const model of groqModelsToTry) {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.25,
+          max_tokens: 280,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Kamu analis risiko kripto Bahasa Indonesia yang singkat, objektif, dan memprioritaskan keselamatan modal (Defense First). Balas HANYA dalam JSON valid.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string } };
+          if (errJson.error?.message) {
+            detail = ` (${errJson.error.message.slice(0, 140)})`;
+          }
+        } catch {
+          // ignore non-json error body
+        }
+        lastGroqErr = `Groq API HTTP ${res.status}${detail || ' — periksa API Key atau limit.'}`;
+        const shouldFallback = res.status === 404 || res.status === 429 || res.status >= 500;
+        if (shouldFallback && groqModelsToTry.length > 1) {
+          continue;
+        }
+        return { ok: false, error: lastGroqErr };
+      }
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = data.choices?.[0]?.message?.content?.trim() ?? '';
+      if (!text) return { ok: false, error: 'Respons Groq kosong.' };
+      return { ok: true, text, providerLabel: `Groq (${model})` };
     }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const text = data.choices?.[0]?.message?.content?.trim() ?? '';
-    if (!text) return { ok: false, error: 'Respons Groq kosong.' };
-    return { ok: true, text, providerLabel: `Groq (${model})` };
+
+    return { ok: false, error: lastGroqErr };
   } catch (err) {
     const msg = err instanceof Error && err.name === 'AbortError'
       ? 'Request AI timeout (>14 detik).'
