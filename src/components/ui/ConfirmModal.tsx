@@ -23,7 +23,7 @@ export function ConfirmModal({
   onCancel,
 }: ConfirmModalProps) {
   return (
-    <Modal open={open} onClose={onCancel} title={title} maxWidthClass="max-w-md">
+    <Modal open={open} onClose={onCancel} title={title} maxWidthClass="max-w-md" zIndexClass="z-[110]">
       <div className="flex items-start gap-3">
         <div
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${

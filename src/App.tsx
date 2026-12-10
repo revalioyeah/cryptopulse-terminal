@@ -68,15 +68,17 @@ function TerminalApp() {
   const activeTab = useAppStore((s) => s.activeTab);
 
   return (
-    <AppShell>
-      <Suspense fallback={<PageLoadingFallback />}>
-        {activeTab === 'dashboard' && <DashboardPage />}
-        {activeTab === 'screener' && <ScreenerPage />}
-        {activeTab === 'analysis' && <AnalysisPage />}
-        {activeTab === 'setup' && <SetupRiskPage />}
-        {activeTab === 'whale' && <WhaleActivityPage />}
-        {activeTab === 'portfolio' && <PortfolioPage />}
-      </Suspense>
+    <>
+      <AppShell>
+        <Suspense fallback={<PageLoadingFallback />}>
+          {activeTab === 'dashboard' && <DashboardPage />}
+          {activeTab === 'screener' && <ScreenerPage />}
+          {activeTab === 'analysis' && <AnalysisPage />}
+          {activeTab === 'setup' && <SetupRiskPage />}
+          {activeTab === 'whale' && <WhaleActivityPage />}
+          {activeTab === 'portfolio' && <PortfolioPage />}
+        </Suspense>
+      </AppShell>
 
       <PriceAlertsModal />
       <SettingsBackupModal />
@@ -101,7 +103,7 @@ function TerminalApp() {
         onConfirm={() => void confirmIncomingPrompt()}
         onCancel={cancelIncomingPrompt}
       />
-    </AppShell>
+    </>
   );
 }
 

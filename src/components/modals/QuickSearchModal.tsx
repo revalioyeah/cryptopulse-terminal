@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   Briefcase,
@@ -14,6 +15,7 @@ import type { NavTabId } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { formatPercent, formatPrice } from '../../utils/format';
+import { lockBodyScroll, unlockBodyScroll } from '../../utils/bodyScrollLock';
 import { CoinLogo } from '../ui/CoinLogo';
 
 interface QuickSearchModalProps {
@@ -53,12 +55,14 @@ function QuickSearchModalDialog({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   useEffect(() => {
+    lockBodyScroll();
     const focusId = window.setTimeout(() => inputRef.current?.focus(), 40);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => {
+      unlockBodyScroll();
       window.clearTimeout(focusId);
       window.removeEventListener('keydown', onKey);
     };
@@ -97,9 +101,11 @@ function QuickSearchModalDialog({ onClose }: { onClose: () => void }) {
     );
   }, [query]);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 p-3 pt-12 backdrop-blur-sm sm:pt-20"
+      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/75 p-3 pt-12 backdrop-blur-sm sm:pt-20"
       role="dialog"
       aria-modal="true"
       aria-label="Pencarian Cepat Command Palette"
@@ -107,7 +113,7 @@ function QuickSearchModalDialog({ onClose }: { onClose: () => void }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cp-sheet-in flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14181E] shadow-2xl">
+      <div className="cp-sheet-in flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14181E] shadow-2xl">
         {/* Search Input Header */}
         <div className="flex items-center gap-2.5 border-b border-white/[0.08] px-4 py-3">
           <Search className="h-4.5 w-4.5 shrink-0 text-[#F0B90B]" />
@@ -268,6 +274,7 @@ function QuickSearchModalDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

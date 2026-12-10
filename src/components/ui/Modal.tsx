@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { lockBodyScroll, unlockBodyScroll } from '../../utils/bodyScrollLock';
 
 interface ModalProps {
   open: boolean;
@@ -7,6 +9,7 @@ interface ModalProps {
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  zIndexClass?: string;
   children: ReactNode;
 }
 
@@ -16,6 +19,7 @@ export function Modal({
   title,
   subtitle,
   maxWidthClass = 'max-w-lg',
+  zIndexClass = 'z-[100]',
   children,
 }: ModalProps) {
   const onCloseRef = useRef(onClose);
@@ -26,18 +30,22 @@ export function Modal({
 
   useEffect(() => {
     if (!open) return;
+    lockBodyScroll();
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    return () => {
+      unlockBodyScroll();
+      window.removeEventListener('keydown', handleKey);
+    };
   }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className={`fixed inset-0 ${zIndexClass} flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4`}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -46,14 +54,14 @@ export function Modal({
       }}
     >
       <div
-        className={`cp-sheet-in safe-area-pb flex max-h-[92vh] w-full ${maxWidthClass} flex-col rounded-t-2xl border border-white/[0.09] bg-[#14181E] shadow-2xl sm:max-h-[88vh] sm:rounded-2xl`}
+        className={`cp-sheet-in safe-area-pb flex max-h-[90dvh] w-full ${maxWidthClass} flex-col rounded-t-2xl border border-white/[0.09] bg-[#14181E] shadow-2xl sm:max-h-[88dvh] sm:rounded-2xl`}
       >
         {/* Mobile bottom-sheet grab handle */}
         <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
           <span className="h-1 w-10 rounded-full bg-white/15" />
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-5 sm:py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="min-w-0">
             <h2 className="truncate text-[15px] font-semibold tracking-tight text-[#EAECEF] sm:text-base">
               {title}
@@ -69,8 +77,11 @@ export function Modal({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="cp-scrollbar overflow-y-auto p-4 sm:p-5">{children}</div>
+        <div className="cp-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
+          {children}
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

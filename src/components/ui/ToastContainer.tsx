@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import type { ToastItem, ToastVariant } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
@@ -52,13 +53,14 @@ export function ToastContainer() {
   const toasts = useAppStore((s) => s.toasts);
   const dismissToast = useAppStore((s) => s.dismissToast);
 
-  if (toasts.length === 0) return null;
+  if (toasts.length === 0 || typeof document === 'undefined') return null;
 
-  return (
-    <div className="pointer-events-none fixed inset-x-3 top-14 z-50 mx-auto flex max-w-sm flex-col gap-2 sm:inset-x-auto sm:right-4 lg:right-5 lg:top-5">
+  return createPortal(
+    <div className="pointer-events-none fixed inset-x-3 top-14 z-[120] mx-auto flex max-w-sm flex-col gap-2 sm:inset-x-auto sm:right-4 lg:right-5 lg:top-5">
       {toasts.map((toast) => (
         <ToastRow key={toast.id} toast={toast} onDismiss={dismissToast} />
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
