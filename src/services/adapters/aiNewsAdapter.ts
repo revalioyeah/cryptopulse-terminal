@@ -10,6 +10,7 @@ export interface AiNewsSynthesisResult {
 }
 
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
@@ -74,59 +75,74 @@ async function callAiProviderText(
 
   try {
     if (config.provider === 'GEMINI') {
-      const model = config.model?.trim() || DEFAULT_GEMINI_MODEL;
-      const res = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'Api-Revision': '2026-05-20',
-        },
-        body: JSON.stringify({
-          model,
-          input: prompt,
-          store: false,
-        }),
-        signal: controller.signal,
-      });
+      const customModel = config.model?.trim();
+      const modelsToTry = customModel
+        ? [customModel]
+        : [DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
 
-      if (!res.ok) {
-        let detail = '';
-        try {
-          const errJson = (await res.json()) as { error?: { message?: string } };
-          if (errJson.error?.message) {
-            detail = ` (${errJson.error.message.slice(0, 120)})`;
+      let lastErr = 'Gagal menghubungi Gemini API.';
+      for (const model of modelsToTry) {
+        const res = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            model,
+            input: prompt,
+            store: false,
+          }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          let detail = '';
+          try {
+            const errJson = (await res.json()) as
+              | { error?: { message?: string } }
+              | Array<{ error?: { message?: string } }>;
+            const msg = Array.isArray(errJson)
+              ? errJson[0]?.error?.message
+              : errJson.error?.message;
+            if (msg) detail = ` (${msg.slice(0, 140)})`;
+          } catch {
+            // ignore non-json error body
           }
-        } catch {
-          // ignore non-json error body
+          lastErr = `Gemini API HTTP ${res.status}${detail || ' — periksa API Key atau kuota.'}`;
+          if ((res.status === 404 || res.status === 429) && modelsToTry.length > 1) {
+            continue;
+          }
+          return { ok: false, error: lastErr };
         }
-        return {
-          ok: false,
-          error: `Gemini API HTTP ${res.status}${detail || ' — periksa API Key atau kuota.'}`,
-        };
-      }
-      const data = (await res.json()) as {
-        steps?: Array<{
-          type?: string;
-          content?: Array<{ type?: string; text?: string }>;
-        }>;
-        outputs?: Array<{ type?: string; text?: string }>;
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
 
-      const stepTexts = (data.steps ?? [])
-        .filter((s) => s.type === 'model_output')
-        .flatMap((s) => (s.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text!));
-      const legacyOutputs = (data.outputs ?? [])
-        .filter((o) => o.type === 'text' && o.text)
-        .map((o) => o.text!);
-      const text =
-        stepTexts.join('\n').trim() ||
-        legacyOutputs.join('\n').trim() ||
-        data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-        '';
-      if (!text) return { ok: false, error: 'Respons Gemini kosong.' };
-      return { ok: true, text, providerLabel: `Gemini (${model})` };
+        const data = (await res.json()) as {
+          steps?: Array<{
+            type?: string;
+            content?: Array<{ type?: string; text?: string }>;
+          }>;
+          outputs?: Array<{ type?: string; text?: string }>;
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+
+        const stepTexts = (data.steps ?? [])
+          .filter((s) => s.type === 'model_output')
+          .flatMap((s) =>
+            (s.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text!),
+          );
+        const legacyOutputs = (data.outputs ?? [])
+          .filter((o) => o.type === 'text' && o.text)
+          .map((o) => o.text!);
+        const text =
+          stepTexts.join('\n').trim() ||
+          legacyOutputs.join('\n').trim() ||
+          data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
+          '';
+        if (!text) return { ok: false, error: 'Respons Gemini kosong.' };
+        return { ok: true, text, providerLabel: `Gemini (${model})` };
+      }
+
+      return { ok: false, error: lastErr };
     }
 
     // GROQ (OpenAI-compatible endpoint, CORS enabled)
