@@ -9,7 +9,7 @@ export interface AiNewsSynthesisResult {
   generatedAt: number;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
@@ -75,27 +75,56 @@ async function callAiProviderText(
   try {
     if (config.provider === 'GEMINI') {
       const model = config.model?.trim() || DEFAULT_GEMINI_MODEL;
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+          'Api-Revision': '2026-05-20',
+        },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.25,
-            maxOutputTokens: 280,
-          },
+          model,
+          input: prompt,
+          store: false,
         }),
         signal: controller.signal,
       });
 
       if (!res.ok) {
-        return { ok: false, error: `Gemini API HTTP ${res.status} — periksa API Key atau kuota.` };
+        let detail = '';
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string } };
+          if (errJson.error?.message) {
+            detail = ` (${errJson.error.message.slice(0, 120)})`;
+          }
+        } catch {
+          // ignore non-json error body
+        }
+        return {
+          ok: false,
+          error: `Gemini API HTTP ${res.status}${detail || ' — periksa API Key atau kuota.'}`,
+        };
       }
       const data = (await res.json()) as {
+        steps?: Array<{
+          type?: string;
+          content?: Array<{ type?: string; text?: string }>;
+        }>;
+        outputs?: Array<{ type?: string; text?: string }>;
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+
+      const stepTexts = (data.steps ?? [])
+        .filter((s) => s.type === 'model_output')
+        .flatMap((s) => (s.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text!));
+      const legacyOutputs = (data.outputs ?? [])
+        .filter((o) => o.type === 'text' && o.text)
+        .map((o) => o.text!);
+      const text =
+        stepTexts.join('\n').trim() ||
+        legacyOutputs.join('\n').trim() ||
+        data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
+        '';
       if (!text) return { ok: false, error: 'Respons Gemini kosong.' };
       return { ok: true, text, providerLabel: `Gemini (${model})` };
     }

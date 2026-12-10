@@ -1184,7 +1184,7 @@ export function SettingsBackupModal() {
                     onChange={(e) => updateAiNewsConfig({ model: e.target.value })}
                     placeholder={
                       aiNewsConfig.provider === 'GEMINI'
-                        ? 'gemini-2.5-flash'
+                        ? 'gemini-4-hydrogen'
                         : 'llama-3.3-70b-versatile'
                     }
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
@@ -1201,7 +1201,9 @@ export function SettingsBackupModal() {
                     type={showAiKey ? 'text' : 'password'}
                     value={aiNewsConfig.apiKey}
                     onChange={(e) => updateAiNewsConfig({ apiKey: e.target.value })}
-                    placeholder={aiNewsConfig.provider === 'GEMINI' ? 'AIzaSy...' : 'gsk_...'}
+                    placeholder={
+                      aiNewsConfig.provider === 'GEMINI' ? 'AQ.... atau AIzaSy...' : 'gsk_...'
+                    }
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] pl-3 pr-10 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
                   />
                   <button
