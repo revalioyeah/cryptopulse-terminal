@@ -16,12 +16,27 @@ const DEFAULT_GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
 
+function stripThinkingTags(raw: string): string {
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
+
+function extractChatCompletionText(choice?: {
+  message?: { content?: string | null; reasoning_content?: string | null };
+}): string {
+  const content = stripThinkingTags(choice?.message?.content ?? '');
+  if (content) return content;
+  // Only salvage from reasoning_content if it actually contains a complete JSON object
+  const reasoning = choice?.message?.reasoning_content ?? '';
+  const jsonMatch = reasoning.match(/\{[\s\S]*\}/);
+  return jsonMatch ? jsonMatch[0].trim() : '';
+}
+
 function parseAiJsonBlock(rawText: string): {
   impact: AiNewsSynthesisResult['impact'];
   summary: string;
   setupTip: string;
 } {
-  const cleaned = rawText
+  const cleaned = stripThinkingTags(rawText)
     .replace(/^```(?:json)?/i, '')
     .replace(/```$/i, '')
     .trim();
@@ -204,7 +219,7 @@ export async function callAiProviderText(
         const isReasoner = model.includes('reasoner');
         const bodyPayload: Record<string, unknown> = {
           model,
-          max_tokens: isReasoner ? Math.max(maxTokens, 900) : maxTokens,
+          max_tokens: Math.max(maxTokens, isReasoner ? 2400 : 1200),
           messages: [
             {
               role: 'system',
@@ -216,6 +231,7 @@ export async function callAiProviderText(
         };
         if (!isReasoner) {
           bodyPayload.temperature = 0.25;
+          bodyPayload.response_format = { type: 'json_object' };
         }
 
         const res = await fetch('https://api.deepseek.com/chat/completions', {
@@ -247,13 +263,10 @@ export async function callAiProviderText(
         }
 
         const data = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+          choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null } }>;
         };
-        const text =
-          data.choices?.[0]?.message?.content?.trim() ||
-          data.choices?.[0]?.message?.reasoning_content?.trim() ||
-          '';
-        if (!text) return { ok: false, error: 'Respons DeepSeek kosong.' };
+        const text = extractChatCompletionText(data.choices?.[0]);
+        if (!text) return { ok: false, error: 'Model belum menyelesaikan JSON (coba klik Perbarui).' };
         return { ok: true, text, providerLabel: `DeepSeek (${model})` };
       }
 
@@ -276,12 +289,12 @@ export async function callAiProviderText(
           body: JSON.stringify({
             model,
             temperature: 0.25,
-            max_tokens: maxTokens,
+            max_tokens: Math.max(maxTokens, 2400),
             messages: [
               {
                 role: 'system',
                 content:
-                  'Kamu analis risiko kripto Bahasa Indonesia yang singkat, objektif, dan memprioritaskan keselamatan modal (Defense First). Balas HANYA dalam JSON valid.',
+                  'Kamu analis risiko kripto Bahasa Indonesia yang singkat, objektif, dan memprioritaskan keselamatan modal (Defense First). Berpikir singkat (<80 kata) lalu balas HANYA dalam JSON valid Bahasa Indonesia.',
               },
               { role: 'user', content: prompt },
             ],
@@ -307,13 +320,15 @@ export async function callAiProviderText(
         }
 
         const data = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+          choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null } }>;
         };
-        const text =
-          data.choices?.[0]?.message?.content?.trim() ||
-          data.choices?.[0]?.message?.reasoning_content?.trim() ||
-          '';
-        if (!text) return { ok: false, error: 'Respons Yeta AI kosong.' };
+        const text = extractChatCompletionText(data.choices?.[0]);
+        if (!text) {
+          return {
+            ok: false,
+            error: 'Model Yeta kehabisan token saat reasoning — silakan klik Perbarui.',
+          };
+        }
         return { ok: true, text, providerLabel: `Yeta (${model})` };
       }
 

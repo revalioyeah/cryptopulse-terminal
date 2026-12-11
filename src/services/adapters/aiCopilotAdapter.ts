@@ -25,6 +25,7 @@ const CACHE_TTL_MS = 600_000; // 10 minutes per unique context to protect free-t
 
 export function parseAiCopilotJson(rawText: string, providerLabel: string): AiCopilotResponse {
   const cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/^```(?:json)?/i, '')
     .replace(/```$/i, '')
     .trim();
@@ -119,7 +120,7 @@ async function runCachedCopilot(
     return { ok: true, result: cached };
   }
 
-  const res = await callAiProviderText(config, prompt, 18_000, 520);
+  const res = await callAiProviderText(config, prompt, 28_000, 1200);
   if (!res.ok) return res;
 
   const parsed = parseAiCopilotJson(res.text, res.providerLabel);
