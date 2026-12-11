@@ -11,6 +11,7 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -133,9 +134,27 @@ export function AutoSignalBotPanel() {
   const clearScannerLogs = useTradingStore((s) => s.clearScannerLogs);
   const openAnalysis = useAppStore((s) => s.openAnalysis);
   const openSetupForCoin = useAppStore((s) => s.openSetupForCoin);
+  const openSettingsModal = useAppStore((s) => s.openSettingsModal);
   const aiNewsConfig = useSettingsStore((s) => s.aiNewsConfig);
   const [showAuditList, setShowAuditList] = useState(true);
   const [auditTierFilter, setAuditTierFilter] = useState<AuditTierFilter>('ALL');
+
+  const activeAiKey = (
+    aiNewsConfig.apiKey ||
+    aiNewsConfig.apiKeys?.[aiNewsConfig.provider] ||
+    ''
+  ).trim();
+  const isAiKeyReady = aiNewsConfig.enabled && activeAiKey.length > 0;
+  const aiProviderName =
+    aiNewsConfig.provider === 'YETA'
+      ? 'Yeta'
+      : aiNewsConfig.provider === 'DEEPSEEK'
+        ? 'DeepSeek'
+        : aiNewsConfig.provider === 'GROQ'
+          ? 'Groq'
+          : 'Gemini';
+  const aiAutoRankOn = scannerConfig.aiAutoRank !== false;
+  const aiGateOn = Boolean(scannerConfig.aiGateEnabled);
 
   const activeSensitivity: ScannerSensitivity = scannerConfig.sensitivity ?? 'BALANCED';
   const isBoth = scannerConfig.mode === 'BOTH';
@@ -709,6 +728,73 @@ export function AutoSignalBotPanel() {
         </div>
       )}
 
+      {/* Stage-2 AI Auto-Validator & Soft Gate Strip */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#38BDF8]/25 bg-[#0B0E11] px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#EAECEF]">
+              Validasi AI Tahap-2:
+            </span>
+          </div>
+
+          <label className="flex min-h-[28px] cursor-pointer items-center gap-2 text-xs text-[#EAECEF]">
+            <input
+              id="chk-scanner-ai-autorank"
+              type="checkbox"
+              checked={aiAutoRankOn}
+              onChange={(e) =>
+                updateScannerConfig({
+                  aiAutoRank: e.target.checked,
+                  ...(e.target.checked ? {} : { aiGateEnabled: false }),
+                })
+              }
+              className="h-4 w-4 rounded accent-[#38BDF8]"
+            />
+            <span>AI Auto-Rank (Top 3 + News)</span>
+          </label>
+
+          <label
+            className={`flex min-h-[28px] items-center gap-2 text-xs ${
+              aiAutoRankOn
+                ? 'cursor-pointer text-[#EAECEF]'
+                : 'cursor-not-allowed text-[#5E6673]'
+            }`}
+            title="Jika aktif, hanya kandidat yang terpilih AI Top 1–3 yang dikirim ke Telegram & Auto-Simpan Jurnal (fallback otomatis ke engine jika AI sedang sibuk)."
+          >
+            <input
+              id="chk-scanner-ai-gate"
+              type="checkbox"
+              disabled={!aiAutoRankOn}
+              checked={aiAutoRankOn && aiGateOn}
+              onChange={(e) => updateScannerConfig({ aiGateEnabled: e.target.checked })}
+              className="h-4 w-4 rounded accent-[#F0B90B] disabled:opacity-40"
+            />
+            <span>AI Soft Gate (Filter TG/Jurnal)</span>
+          </label>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isAiKeyReady ? (
+            <span className="inline-flex items-center gap-1 rounded-lg border border-[#00C087]/35 bg-[#00C087]/10 px-2 py-1 text-[10px] font-semibold text-[#00C087]">
+              <Sparkles className="h-3 w-3" />
+              {aiAutoRankOn
+                ? `Otomatis · ${aiProviderName}${aiGateOn ? ' · Gate ON' : ''}`
+                : `Siap · ${aiProviderName} (Auto-Rank OFF)`}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openSettingsModal('AI')}
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#F0B90B]/40 bg-[#F0B90B]/10 px-2.5 text-[10px] font-semibold text-[#F0B90B] transition hover:bg-[#F0B90B] hover:text-[#0B0E11]"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Aktifkan API Key AI</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Mode-Specific Diagnostic Output */}
       {isFutures && lastFuturesReport && (
         <div className="mt-4 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
@@ -778,38 +864,95 @@ export function AutoSignalBotPanel() {
             </div>
           )}
 
-          {/* AI Top-3 Futures Screener Ranking (1 single API call compares all Tier A+/A/B) */}
-          {lastFuturesReport.audits.some((a) => a.tier !== 'REJECTED') && (
-            <div className="mt-2.5">
-              <AiCopilotCard
-                title="AI Ranking Top 3 Setup Futures Terbaik"
-                subtitle="Bandingkan semua kandidat Tier A+/A/B + OOS + Whale HL dalam 1 klik"
-                buttonLabel="Pilih Top 3 (AI)"
-                contextKey={`bot-fut:${lastFuturesReport.scannedAt}:${lastFuturesReport.timeframe}:${lastFuturesReport.sensitivity}`}
-                compact
-                onSelectPickSymbol={(sym) => openAnalysis(sym)}
-                onRun={(forceRefresh) => {
-                  const candidates = lastFuturesReport.audits
-                    .filter((a) => a.tier !== 'REJECTED')
-                    .slice(0, 12)
-                    .map((a) => ({
-                      symbol: a.symbol,
-                      baseAsset: a.baseAsset,
-                      directionOrTier: `${a.direction} · Tier ${a.tier}`,
-                      score: a.confluenceScore,
-                      detail: `POI ${a.poiLabel ?? a.poiKind ?? 'N/A'} | SL ${a.slPercent ?? 0}% | R:R 1:${a.rrToResistance.toFixed(1)} | BT ${a.backtestGrade} (OOS ${a.oosVerdict ?? 'N/A'}, PF ${a.profitFactor}) | HTF ${a.htfTrend} | BTC ${a.btcAligned ? 'Searah' : 'Lawan'}${a.whaleNote ? ` | ${a.whaleNote}` : ''}${a.regimeWarning ? ` | Warn: ${a.regimeWarning}` : ''}`,
-                    }));
-                  return runAiScreenerRanking({
-                    config: aiNewsConfig,
-                    scopeLabel: `Futures Pro Scanner (${lastFuturesReport.timeframe.toUpperCase()} · ${lastFuturesReport.sensitivity})`,
-                    btcContext: `BTC HTF ${lastFuturesReport.btcHtfTrend}`,
-                    candidates,
-                    forceRefresh,
-                  });
-                }}
-              />
+          {/* Auto-Populated Stage-2 AI Summary Banner (runs automatically with scan when AI enabled) */}
+          {lastFuturesReport.aiSummary && (
+            <div className="mt-2.5 rounded-xl border border-[#38BDF8]/35 bg-[#161A1E] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <span className="text-xs font-bold text-[#EAECEF]">
+                    AI Auto-Rank Top Picks (Futures + News)
+                  </span>
+                  <span className="rounded bg-[#38BDF8]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#38BDF8]">
+                    {lastFuturesReport.aiSummary.providerLabel}
+                  </span>
+                  {lastFuturesReport.aiSummary.gatedOutCount ? (
+                    <span className="rounded bg-[#F0B90B]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#F0B90B]">
+                      🛡️ Soft Gate: {lastFuturesReport.aiSummary.gatedOutCount} sinyal ditahan
+                    </span>
+                  ) : null}
+                </div>
+                <span className="font-mono tabular-nums text-[10px] text-[#5E6673]">
+                  {formatShortTime(lastFuturesReport.aiSummary.generatedAt)}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs font-medium text-[#EAECEF]">
+                {lastFuturesReport.aiSummary.headline}
+              </p>
+              {lastFuturesReport.aiSummary.picks.length > 0 && (
+                <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                  {lastFuturesReport.aiSummary.picks.map((pick, idx) => (
+                    <button
+                      key={pick.symbol}
+                      type="button"
+                      onClick={() => openAnalysis(pick.symbol)}
+                      className="rounded-lg border border-[#38BDF8]/30 bg-[#0B0E11] p-2 text-left transition hover:border-[#F0B90B]/60"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="rounded bg-[#38BDF8]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#38BDF8]">
+                          ✨ AI TOP #{idx + 1}
+                        </span>
+                        <span className="truncate text-[11px] font-bold text-[#EAECEF]">
+                          {pick.label}
+                        </span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] text-[#848E9C]">{pick.reason}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {lastFuturesReport.aiSummary.actionPlan && (
+                <p className="mt-2 rounded-lg border border-[#F0B90B]/25 bg-[#F0B90B]/8 px-2.5 py-1.5 text-[11px] text-[#F0B90B]">
+                  <span className="font-semibold">Aksi Prioritas:</span>{' '}
+                  {lastFuturesReport.aiSummary.actionPlan}
+                </p>
+              )}
             </div>
           )}
+
+          {/* Fallback On-Demand AI Top-3 Futures Screener Ranking (when Auto-Rank was off or skipped) */}
+          {!lastFuturesReport.aiSummary &&
+            lastFuturesReport.audits.some((a) => a.tier !== 'REJECTED') && (
+              <div className="mt-2.5">
+                <AiCopilotCard
+                  title="AI Ranking Top 3 Setup Futures Terbaik"
+                  subtitle="Bandingkan semua kandidat Tier A+/A/B + OOS + Whale HL dalam 1 klik"
+                  buttonLabel="Pilih Top 3 (AI)"
+                  contextKey={`bot-fut:${lastFuturesReport.scannedAt}:${lastFuturesReport.timeframe}:${lastFuturesReport.sensitivity}`}
+                  compact
+                  onSelectPickSymbol={(sym) => openAnalysis(sym)}
+                  onRun={(forceRefresh) => {
+                    const candidates = lastFuturesReport.audits
+                      .filter((a) => a.tier !== 'REJECTED')
+                      .slice(0, 12)
+                      .map((a) => ({
+                        symbol: a.symbol,
+                        baseAsset: a.baseAsset,
+                        directionOrTier: `${a.direction} · Tier ${a.tier}`,
+                        score: a.confluenceScore,
+                        detail: `POI ${a.poiLabel ?? a.poiKind ?? 'N/A'} | SL ${a.slPercent ?? 0}% | R:R 1:${a.rrToResistance.toFixed(1)} | BT ${a.backtestGrade} (OOS ${a.oosVerdict ?? 'N/A'}, PF ${a.profitFactor}) | HTF ${a.htfTrend} | BTC ${a.btcAligned ? 'Searah' : 'Lawan'}${a.whaleNote ? ` | ${a.whaleNote}` : ''}${a.regimeWarning ? ` | Warn: ${a.regimeWarning}` : ''}`,
+                      }));
+                    return runAiScreenerRanking({
+                      config: aiNewsConfig,
+                      scopeLabel: `Futures Pro Scanner (${lastFuturesReport.timeframe.toUpperCase()} · ${lastFuturesReport.sensitivity})`,
+                      btcContext: `BTC HTF ${lastFuturesReport.btcHtfTrend}`,
+                      candidates,
+                      forceRefresh,
+                    });
+                  }}
+                />
+              </div>
+            )}
 
           {showAuditList && (
             <>
@@ -884,6 +1027,11 @@ export function AutoSignalBotPanel() {
                             <span className={`font-mono tabular-nums rounded px-1.5 py-0.5 text-[10px] font-bold ${tierBadgeClass}`}>
                               {a.tier === 'B' ? 'Watch B' : a.tier === 'REJECTED' ? 'Skip' : `Tier ${a.tier}`}
                             </span>
+                            {a.aiTopPickRank && (
+                              <span className="font-mono tabular-nums rounded border border-[#38BDF8]/50 bg-[#38BDF8]/20 px-1.5 py-0.5 text-[10px] font-extrabold text-[#38BDF8]">
+                                ✨ AI TOP #{a.aiTopPickRank}
+                              </span>
+                            )}
                             <CoinLogo symbol={a.baseAsset} size={18} />
                             <span className="font-bold text-[#EAECEF]">{a.baseAsset}</span>
                             <span
@@ -977,6 +1125,11 @@ export function AutoSignalBotPanel() {
                                 ? `WATCHLIST: ${a.reasons.join(' · ')}${a.warnings && a.warnings.length > 0 ? ` · ${a.warnings[0]}` : ''}`
                                 : `Ditolak: ${a.rejectReason}`}
                           </p>
+                          {a.aiNote && (
+                            <p className="mt-0.5 text-[11px] font-medium text-[#38BDF8]">
+                              ✨ AI: {a.aiNote}
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -1019,10 +1172,13 @@ export function AutoSignalBotPanel() {
         </div>
       )}
 
-      {showSpot && lastSpotFunnelReport && lastSpotFunnelReport.candidates.length > 0 && (
-        <div className="mt-4">
-          <AiCopilotCard
-            title="AI Ranking Top 3 Spot Akumulasi"
+      {showSpot &&
+        lastSpotFunnelReport &&
+        !lastSpotFunnelReport.aiSummary &&
+        lastSpotFunnelReport.candidates.length > 0 && (
+          <div className="mt-4">
+            <AiCopilotCard
+              title="AI Ranking Top 3 Spot Akumulasi"
             subtitle="Pilih 3 koin terbaik dari hasil Funnel Spot 100 Coin berdasarkan RS, Tokenomic & Trend"
             buttonLabel="Pilih Top 3 Spot (AI)"
             contextKey={`bot-spot:${lastSpotFunnelReport.scannedAt}`}
@@ -1101,6 +1257,11 @@ export function AutoSignalBotPanel() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <CoinLogo symbol={log.baseAsset} size={18} />
                     <span className="text-xs font-bold text-[#EAECEF]">{log.baseAsset}</span>
+                    {log.aiTopPick && (
+                      <span className="font-mono tabular-nums rounded border border-[#38BDF8]/50 bg-[#38BDF8]/20 px-1.5 py-0.5 text-[10px] font-extrabold text-[#38BDF8]">
+                        ✨ AI #{log.aiTopPickRank ?? 1}
+                      </span>
+                    )}
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                         log.direction === 'SHORT'
@@ -1158,6 +1319,11 @@ export function AutoSignalBotPanel() {
                     )}
                   </div>
                   <p className="mt-0.5 truncate text-[11px] text-[#848E9C]">{log.summary}</p>
+                  {log.aiReason && (
+                    <p className="mt-0.5 truncate text-[11px] font-medium text-[#38BDF8]">
+                      ✨ AI: {log.aiReason}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5">

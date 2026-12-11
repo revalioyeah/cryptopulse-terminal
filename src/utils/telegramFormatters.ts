@@ -66,13 +66,20 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
   const icon = log.direction === 'SHORT' ? '🔴' : log.direction === 'ACCUMULATE' ? '🟡' : '🟢';
   const tfTag = log.mode === 'FUTURES' ? ` (${(log.timeframe ?? '1h').toUpperCase()})` : ' (SPOT DCA)';
   const whaleTag = log.whaleNote ? ` · ${escapeHtml(log.whaleNote)}` : '';
+  const aiBadge = log.aiTopPick
+    ? ` · ✨ AI #${log.aiTopPickRank ?? 1}`
+    : '';
+  const aiLine = log.aiReason
+    ? `✨ <i>AI: ${escapeHtml(log.aiReason.slice(0, 120))}</i>`
+    : '';
 
   if (log.mode === 'SPOT_DCA') {
     return [
-      `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · SPOT DCA</b>`,
+      `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · SPOT DCA${aiBadge}</b>`,
       `Skor: <b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
       `Avg DCA: <code>${formatPrice(log.entryPrice)}</code> | TP2: <code>${formatPrice(log.takeProfit ?? log.entryPrice)}</code>`,
       log.recommendedAllocNote ? `🎯 ${escapeHtml(log.recommendedAllocNote)}` : '',
+      aiLine,
       `<i>Aksi: Cicil 3-Layer DCA · Jual sebagian di TP2 agar modal kembali 100%.</i>`,
     ]
       .filter(Boolean)
@@ -103,10 +110,11 @@ export function formatAutoScannerTelegram(log: AutoSignalLog): string {
     .join(' · ');
 
   return [
-    `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · ${log.direction}${tfTag}</b>`,
+    `${icon} <b>${escapeHtml(log.baseAsset)}/USDT · ${log.direction}${tfTag}${aiBadge}</b>`,
     `<b>${escapeHtml(log.scoreOrGrade)}</b>${whaleTag}`,
     `Entry${log.poiLabel ? ` (${escapeHtml(log.poiLabel)})` : ''}: ${entryStr}`,
     slTpParts,
+    aiLine,
     extraWarn ? `<i>${extraWarn}</i>` : '',
     `<i>Aksi: Pasang Limit POI (risk ${log.oosVerdict === 'LIMITED' ? '0.5%' : '1%'}) · Ambil 40% di TP1 lalu geser SL ke BE.</i>`,
   ]
@@ -131,9 +139,10 @@ export function formatAutoScannerDigestTelegram(logs: AutoSignalLog[]): string {
     for (const f of futures) {
       const icon = f.direction === 'SHORT' ? '🔴' : '🟢';
       const whale = f.whaleAligned === 'ALIGNED' ? ' 🐋' : '';
+      const aiTag = f.aiTopPick ? ` ✨AI#${f.aiTopPickRank ?? 1}` : '';
       const rr = f.rrRatio ? ` (1:${f.rrRatio.toFixed(1)})` : '';
       lines.push(
-        `${icon} <b>${escapeHtml(f.baseAsset)} ${f.direction}</b>${whale} · ${escapeHtml(f.scoreOrGrade)}`,
+        `${icon} <b>${escapeHtml(f.baseAsset)} ${f.direction}</b>${whale}${aiTag} · ${escapeHtml(f.scoreOrGrade)}`,
         `   Entry <code>${formatPrice(f.entryPrice)}</code> · SL <code>${formatPrice(f.stopLoss ?? 0)}</code> · TP <code>${formatPrice(f.takeProfit ?? 0)}</code>${rr}`,
       );
     }
@@ -143,9 +152,10 @@ export function formatAutoScannerDigestTelegram(logs: AutoSignalLog[]): string {
     lines.push('', '<b>Spot DCA (Cicil 3-Layer · TP2 Balik Modal):</b>');
     for (const s of spots) {
       const bandar = s.whaleNote ? ' 💰' : '';
+      const aiTag = s.aiTopPick ? ` ✨AI#${s.aiTopPickRank ?? 1}` : '';
       const alloc = s.recommendedAllocNote ? ` · ${escapeHtml(s.recommendedAllocNote)}` : '';
       lines.push(
-        `🟡 <b>${escapeHtml(s.baseAsset)}</b>${bandar} · ${escapeHtml(s.scoreOrGrade)}${alloc}`,
+        `🟡 <b>${escapeHtml(s.baseAsset)}</b>${bandar}${aiTag} · ${escapeHtml(s.scoreOrGrade)}${alloc}`,
         `   Avg DCA <code>${formatPrice(s.entryPrice)}</code> · TP2 <code>${formatPrice(s.takeProfit ?? s.entryPrice)}</code>`,
       );
     }

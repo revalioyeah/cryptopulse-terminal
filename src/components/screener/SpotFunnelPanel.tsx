@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Filter,
   ShieldCheck,
+  Sparkles,
   Star,
   TrendingUp,
   XCircle,
@@ -228,6 +229,56 @@ export function SpotFunnelPanel({
         ))}
       </div>
 
+      {/* Auto-Populated Stage-2 AI Summary Banner for Spot Funnel */}
+      {report.aiSummary && (
+        <div className="rounded-xl border border-[#38BDF8]/35 bg-[#161A1E] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span className="text-xs font-bold text-[#EAECEF]">
+                AI Auto-Rank Top Picks (Spot + News)
+              </span>
+              <span className="rounded bg-[#38BDF8]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#38BDF8]">
+                {report.aiSummary.providerLabel}
+              </span>
+              {report.aiSummary.gatedOutCount ? (
+                <span className="rounded bg-[#F0B90B]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#F0B90B]">
+                  🛡️ Soft Gate: {report.aiSummary.gatedOutCount} sinyal ditahan
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <p className="mt-1.5 text-xs font-medium text-[#EAECEF]">{report.aiSummary.headline}</p>
+          {report.aiSummary.picks.length > 0 && (
+            <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {report.aiSummary.picks.map((pick, idx) => (
+                <button
+                  key={pick.symbol}
+                  type="button"
+                  onClick={() => openAnalysis(pick.symbol)}
+                  className="rounded-lg border border-[#38BDF8]/30 bg-[#0B0E11] p-2 text-left transition hover:border-[#F0B90B]/60"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="rounded bg-[#38BDF8]/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#38BDF8]">
+                      ✨ AI TOP #{idx + 1}
+                    </span>
+                    <span className="truncate text-[11px] font-bold text-[#EAECEF]">
+                      {pick.label}
+                    </span>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[11px] text-[#848E9C]">{pick.reason}</p>
+                </button>
+              ))}
+            </div>
+          )}
+          {report.aiSummary.actionPlan && (
+            <p className="mt-2 rounded-lg border border-[#F0B90B]/25 bg-[#F0B90B]/8 px-2.5 py-1.5 text-[11px] text-[#F0B90B]">
+              <span className="font-semibold">Aksi Prioritas:</span> {report.aiSummary.actionPlan}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Stage Filter Tabs */}
       <div className="flex flex-wrap items-center gap-1.5 border-t border-[#2B3139] pt-2.5">
         {(
@@ -316,6 +367,11 @@ export function SpotFunnelPanel({
                       </span>
                       <CoinLogo symbol={cand.baseAsset} size={22} />
                       <span className="text-sm font-bold text-[#EAECEF]">{cand.baseAsset}</span>
+                      {cand.aiTopPickRank && (
+                        <span className="font-mono tabular-nums rounded border border-[#38BDF8]/50 bg-[#38BDF8]/20 px-1.5 py-0.5 text-[10px] font-extrabold text-[#38BDF8]">
+                          ✨ AI TOP #{cand.aiTopPickRank}
+                        </span>
+                      )}
                       <span className="rounded bg-[#0B0E11] px-1.5 py-0.5 text-[10px] text-[#848E9C]">
                         {cand.sector}
                       </span>
@@ -360,6 +416,11 @@ export function SpotFunnelPanel({
                         </span>
                       )}
                     </div>
+                    {cand.aiNote && (
+                      <p className="mt-1 text-[11px] font-medium text-[#38BDF8]">
+                        ✨ AI: {cand.aiNote}
+                      </p>
+                    )}
 
                     {/* 3 Stage Telemetry Pills */}
                     <div className="mt-2 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-3">

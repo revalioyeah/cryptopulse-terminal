@@ -1,8 +1,17 @@
 import { useCallback, useEffect } from 'react';
 import type { AutoSignalLog, SpotFunnelCandidate, SpotSetup } from '../types';
+import { runAiScreenerRanking } from '../services/adapters/aiCopilotAdapter';
 import { fetchBinanceKlines } from '../services/adapters/binanceAdapter';
+import { type CryptoNewsItem, fetchLiveCryptoNews } from '../services/adapters/newsAdapter';
 import { sendTelegramHtmlMessage } from '../services/adapters/telegramAdapter';
 import { detectSupportResistance } from '../services/indicators';
+import {
+  applyAiRankingToFuturesScan,
+  applyAiRankingToSpotScan,
+  buildFuturesAiCandidates,
+  buildSpotAiCandidates,
+  isScannerAiReady,
+} from '../services/scannerAiGate';
 import { runFuturesProScan, runSpot100FunnelScan } from '../services/scannerEngine';
 import { computeSpotPortfolioAllocation, generateSpotDcaPlan } from '../services/spotScoring';
 import { useAppStore } from '../store/useAppStore';
@@ -53,31 +62,88 @@ export async function executeScannerCycle(manual = false): Promise<void> {
 
     const runFutures = config.mode === 'FUTURES' || config.mode === 'BOTH';
     const runSpot = config.mode === 'SPOT_DCA' || config.mode === 'BOTH';
+    const aiReady = isScannerAiReady(config, settingsState.aiNewsConfig);
+    let cachedCycleNews: CryptoNewsItem[] | null = null;
+    const loadCycleNewsOnce = async (): Promise<CryptoNewsItem[]> => {
+      if (cachedCycleNews !== null) return cachedCycleNews;
+      try {
+        cachedCycleNews = await fetchLiveCryptoNews(false);
+      } catch {
+        cachedCycleNews = [];
+      }
+      return cachedCycleNews;
+    };
 
     let futuresSignalsCount = 0;
     let futuresEvaluated = 0;
     let futuresTierAPlus = 0;
     let futuresTierA = 0;
     let futuresTierB = 0;
+    let futuresAiPicksCount = 0;
     let spotSignalsCount = 0;
     let spotWatchlistReady = 0;
+    let spotAiPicksCount = 0;
+    let aiGatedOutTotal = 0;
     let skippedDuplicateCount = 0;
     const digestLogsToSend: AutoSignalLog[] = [];
 
     if (runFutures) {
-      const { report, signals } = await runFuturesProScan(
+      const scanRes = await runFuturesProScan(
         appState.coins,
         appState.coinsMap,
         tradingState.watchlist,
         tradingState.scannerCooldowns,
         config,
         (label, pct) => {
+          const scaled = aiReady ? Math.round(pct * 0.88) : pct;
           onProgress(
             runSpot ? `[Futures] ${label}` : label,
-            runSpot ? Math.round(pct * 0.5) : pct,
+            runSpot ? Math.round(scaled * 0.5) : scaled,
           );
         },
       );
+
+      let report = scanRes.report;
+      let signals = scanRes.signals;
+
+      // Stage 2: Optional AI Auto-Rank + Live News + Soft Gate (max 1 AI call per Futures scan)
+      if (aiReady && report.audits.some((a) => a.tier !== 'REJECTED')) {
+        onProgress(
+          runSpot
+            ? '[Futures] ✨ AI memvalidasi kandidat + berita & memilih Top 3...'
+            : '✨ AI memvalidasi kandidat + berita & memilih Top 3...',
+          runSpot ? 46 : 92,
+        );
+        const newsItems = await loadCycleNewsOnce();
+        const aiCandidates = buildFuturesAiCandidates(report, newsItems, appState.coinsMap, now);
+        if (aiCandidates.length > 0) {
+          const aiRes = await runAiScreenerRanking({
+            config: settingsState.aiNewsConfig,
+            scopeLabel: `Futures Pro Scanner (${report.timeframe.toUpperCase()} · ${report.sensitivity})`,
+            btcContext: `BTC HTF ${report.btcHtfTrend}`,
+            candidates: aiCandidates,
+            forceRefresh: manual,
+          });
+          if (aiRes.ok) {
+            const ranked = applyAiRankingToFuturesScan({
+              report,
+              signals,
+              aiResult: aiRes.result,
+              aiGateEnabled: Boolean(config.aiGateEnabled),
+            });
+            report = ranked.report;
+            signals = ranked.signals;
+            futuresAiPicksCount = report.aiSummary?.picks.length ?? 0;
+            aiGatedOutTotal += ranked.gatedOutCount;
+          } else if (manual) {
+            appState.pushToast(
+              'AI Auto-Rank Dilewati (Fallback Engine)',
+              `${aiRes.error} — Sinyal matematis tetap digunakan.`,
+              'warning',
+            );
+          }
+        }
+      }
 
       futuresEvaluated = report.evaluatedCount;
       futuresTierAPlus = report.tierAPlusCount;
@@ -132,19 +198,62 @@ export async function executeScannerCycle(manual = false): Promise<void> {
         }
       }
 
-      const { report, signals } = await runSpot100FunnelScan(
+      const spotRes = await runSpot100FunnelScan(
         appState.coins,
         appState.coinsMap,
         spotCooldowns,
         config,
         manual,
         (label, pct) => {
+          const scaled = aiReady ? Math.round(pct * 0.88) : pct;
           onProgress(
             runFutures ? `[Spot 100] ${label}` : label,
-            runFutures ? 50 + Math.round(pct * 0.5) : pct,
+            runFutures ? 50 + Math.round(scaled * 0.5) : scaled,
           );
         },
       );
+
+      let report = spotRes.report;
+      let signals = spotRes.signals;
+
+      // Stage 2: Optional AI Auto-Rank + Live News + Soft Gate (max 1 AI call per Spot scan)
+      if (aiReady && report.candidates.some((c) => c.passedTrend || c.finalScore >= 60)) {
+        onProgress(
+          runFutures
+            ? '[Spot 100] ✨ AI memvalidasi kandidat + berita & memilih Top 3...'
+            : '✨ AI memvalidasi kandidat Spot + berita & memilih Top 3...',
+          94,
+        );
+        const newsItems = await loadCycleNewsOnce();
+        const aiCandidates = buildSpotAiCandidates(report, newsItems, appState.coinsMap, now);
+        if (aiCandidates.length > 0) {
+          const aiRes = await runAiScreenerRanking({
+            config: settingsState.aiNewsConfig,
+            scopeLabel: 'Spot 100 Coin Funnel',
+            btcContext: `BTC 7d ${report.btcBench7d.toFixed(1)}% / 30d ${report.btcBench30d.toFixed(1)}%`,
+            candidates: aiCandidates,
+            forceRefresh: manual,
+          });
+          if (aiRes.ok) {
+            const ranked = applyAiRankingToSpotScan({
+              report,
+              signals,
+              aiResult: aiRes.result,
+              aiGateEnabled: Boolean(config.aiGateEnabled),
+            });
+            report = ranked.report;
+            signals = ranked.signals;
+            spotAiPicksCount = report.aiSummary?.picks.length ?? 0;
+            aiGatedOutTotal += ranked.gatedOutCount;
+          } else if (manual && !runFutures) {
+            appState.pushToast(
+              'AI Auto-Rank Spot Dilewati (Fallback Engine)',
+              `${aiRes.error} — Hasil Funnel tetap digunakan.`,
+              'warning',
+            );
+          }
+        }
+      }
 
       spotWatchlistReady = report.watchlistReady;
 
@@ -241,11 +350,16 @@ export async function executeScannerCycle(manual = false): Promise<void> {
       );
     }
 
+    const aiSuffix =
+      futuresAiPicksCount + spotAiPicksCount > 0
+        ? ` · ✨ AI Top ${futuresAiPicksCount + spotAiPicksCount}${aiGatedOutTotal > 0 ? ` (${aiGatedOutTotal} ditahan AI Gate)` : ''}`
+        : '';
+
     if (runFutures && runSpot) {
       if (manual || futuresSignalsCount > 0 || spotSignalsCount > 0) {
         appState.pushToast(
           `Scan Futures + Spot Selesai`,
-          `Futures: ${futuresTierAPlus} A+ · ${futuresTierA} A · ${futuresTierB} Watch B (dari ${futuresEvaluated}) · Spot: ${spotWatchlistReady} layak Watchlist.`,
+          `Futures: ${futuresTierAPlus} A+ · ${futuresTierA} A · ${futuresTierB} Watch B (dari ${futuresEvaluated}) · Spot: ${spotWatchlistReady} layak Watchlist${aiSuffix}.`,
           futuresSignalsCount > 0 || spotSignalsCount > 0 ? 'success' : 'info',
         );
       }
@@ -253,7 +367,7 @@ export async function executeScannerCycle(manual = false): Promise<void> {
       if (futuresSignalsCount > 0) {
         appState.pushToast(
           `Scanner Pro Futures: ${futuresTierAPlus} Tier A+ · ${futuresTierA} Tier A`,
-          `${futuresSignalsCount} sinyal eksekusi baru (+${futuresTierB} Watchlist B) dari ${futuresEvaluated} pair di TF ${config.timeframe.toUpperCase()}.`,
+          `${futuresSignalsCount} sinyal eksekusi baru (+${futuresTierB} Watchlist B) dari ${futuresEvaluated} pair di TF ${config.timeframe.toUpperCase()}${aiSuffix}.`,
           'success',
         );
       } else if (manual) {
@@ -261,14 +375,14 @@ export async function executeScannerCycle(manual = false): Promise<void> {
           futuresTierB > 0
             ? `Scan Selesai — ${futuresTierB} Koin di Watchlist B`
             : 'Scan Selesai — Belum Ada Setup Tier A/A+',
-          `Diperiksa ${futuresEvaluated} pair (${config.sensitivity ?? 'BALANCED'} · ${config.timeframe.toUpperCase()}). ${futuresTierB > 0 ? `${futuresTierB} koin mendekati POI di Watchlist B.` : 'Coba ubah sensitivitas atau arah scan.'}`,
+          `Diperiksa ${futuresEvaluated} pair (${config.sensitivity ?? 'BALANCED'} · ${config.timeframe.toUpperCase()}). ${futuresTierB > 0 ? `${futuresTierB} koin mendekati POI di Watchlist B.` : 'Coba ubah sensitivitas atau arah scan.'}${aiSuffix}`,
           'info',
         );
       }
     } else if (runSpot && (manual || spotWatchlistReady > 0)) {
       appState.pushToast(
         `Spot Funnel 100 Coin: ${spotWatchlistReady} Layak Watchlist`,
-        `${spotWatchlistReady} koin lolos 4 tahap (Outperformance → Tokenomic → Trend 1D/4H → Watchlist).`,
+        `${spotWatchlistReady} koin lolos 4 tahap (Outperformance → Tokenomic → Trend 1D/4H → Watchlist)${aiSuffix}.`,
         spotWatchlistReady > 0 ? 'success' : 'info',
       );
     }

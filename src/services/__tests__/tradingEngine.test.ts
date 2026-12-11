@@ -1427,6 +1427,268 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     expect(merged.settings.aiNewsConfig?.apiKeys?.DEEPSEEK).toBe('sk-deepseek-local-key');
     expect(merged.settings.aiNewsConfig?.enabled).toBe(true);
   });
+
+  it('applies Stage-2 AI Auto-Rank tags, Soft Gate filtering, fallback safety, and Telegram AI badges', async () => {
+    const { applyAiRankingToFuturesScan, applyAiRankingToSpotScan } = await import(
+      '../scannerAiGate'
+    );
+    const { formatAutoScannerTelegram, formatAutoScannerDigestTelegram } = await import(
+      '../../utils/telegramFormatters'
+    );
+
+    const baseAudit = (symbol: string, baseAsset: string, score: number) => ({
+      symbol,
+      baseAsset,
+      direction: 'LONG' as const,
+      passed: true,
+      tier: 'A' as const,
+      confluenceScore: score,
+      backtestGrade: 'A' as const,
+      profitFactor: 1.4,
+      winRate: 55,
+      rsi14: 48,
+      adx14: 26,
+      volumeRatio: 1.5,
+      htfTrend: 'Bullish' as const,
+      btcAligned: true,
+      rrToResistance: 2.2,
+      reasons: ['OB+FVG valid'],
+    });
+
+    const makeLog = (symbol: string, baseAsset: string, score: number) => ({
+      id: `log-${symbol}`,
+      symbol,
+      baseAsset,
+      mode: 'FUTURES' as const,
+      rule: 'HIGH_CONVICTION' as const,
+      direction: 'LONG' as const,
+      timeframe: '4h' as const,
+      entryPrice: 100,
+      stopLoss: 97,
+      tp1: 104.5,
+      takeProfit: 107.5,
+      rrRatio: 2.5,
+      confluenceScore: score,
+      scoreOrGrade: `Tier A · Skor ${score}`,
+      summary: `${baseAsset} LONG Limit`,
+      telegramSent: false,
+      savedToJournal: false,
+      createdAt: Date.now(),
+    });
+
+    const makeSetup = (symbol: string, baseAsset: string) => ({
+      id: `setup-${symbol}`,
+      symbol,
+      baseAsset,
+      direction: 'LONG' as const,
+      timeframe: '4h' as const,
+      entryMode: 'SINGLE' as const,
+      entries: [{ price: 100, weightPercent: 100 }],
+      avgEntry: 100,
+      stopLoss: 97,
+      takeProfits: [
+        { label: 'TP1' as const, price: 104.5, allocationPercent: 40 },
+        { label: 'TP2' as const, price: 107.5, allocationPercent: 35 },
+        { label: 'TP3' as const, price: 112, allocationPercent: 25 },
+      ],
+      accountEquity: 1000,
+      riskPercent: 1,
+      leverage: 5,
+      riskAmountUsdt: 10,
+      positionSizeUsdt: 333,
+      positionQty: 3.33,
+      marginRequiredUsdt: 66.6,
+      estimatedLiquidation: 80,
+      rrTp1: 1.5,
+      rrTp2: 2.5,
+      rrTp3: 4.0,
+      btcBetaAligned: true,
+      confluenceChecks: [],
+      notes: 'Scanner Pro',
+      status: 'Waiting' as const,
+      source: 'AutoBot' as const,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    const futReport = {
+      scannedAt: Date.now(),
+      timeframe: '4h' as const,
+      htfTimeframe: '1d' as const,
+      rule: 'HIGH_CONVICTION' as const,
+      sensitivity: 'BALANCED' as const,
+      universeCount: 40,
+      evaluatedCount: 40,
+      passedCount: 2,
+      tierAPlusCount: 0,
+      tierACount: 2,
+      tierBCount: 0,
+      funnel: {
+        universeLiquid: 40,
+        evaluated: 40,
+        volatilityOk: 30,
+        structureValid: 12,
+        poiReady: 5,
+        tierAPlus: 0,
+        tierA: 2,
+        tierBWatchlist: 0,
+      },
+      btcHtfTrend: 'Bullish' as const,
+      audits: [baseAudit('ETHUSDT', 'ETH', 74), baseAudit('SOLUSDT', 'SOL', 70)],
+    };
+
+    const futSignals = [
+      { log: makeLog('ETHUSDT', 'ETH', 74), setup: makeSetup('ETHUSDT', 'ETH') },
+      { log: makeLog('SOLUSDT', 'SOL', 70), setup: makeSetup('SOLUSDT', 'SOL') },
+    ];
+
+    const aiResult = {
+      verdictBadge: 'TOP PICKS AI',
+      verdictTone: 'bull' as const,
+      headline: 'SOL paling bersih dengan RS kuat & news positif.',
+      points: ['1. Struktur 4H rapi'],
+      actionPlan: 'Prioritaskan Limit SOL di zona OB.',
+      picks: [
+        // Deliberately pass baseAsset "SOL" instead of "SOLUSDT" to verify symbol normalization
+        { symbol: 'SOL', label: 'SOL · LONG', reason: 'RS paling kuat & OB+FVG bersih.' },
+      ],
+      providerLabel: 'Yeta (deepseek-v4.1-flash)',
+      generatedAt: Date.now(),
+    };
+
+    // 1) Auto-Rank ON, Soft Gate OFF -> keeps all signals, tags & floats SOL to #1
+    const rankedNoGate = applyAiRankingToFuturesScan({
+      report: futReport,
+      signals: futSignals,
+      aiResult,
+      aiGateEnabled: false,
+    });
+    expect(rankedNoGate.signals).toHaveLength(2);
+    expect(rankedNoGate.signals[0].log.symbol).toBe('SOLUSDT');
+    expect(rankedNoGate.signals[0].log.aiTopPick).toBe(true);
+    expect(rankedNoGate.signals[0].log.aiTopPickRank).toBe(1);
+    expect(rankedNoGate.report.audits[0].symbol).toBe('SOLUSDT');
+    expect(rankedNoGate.report.audits[0].aiTopPickRank).toBe(1);
+    expect(rankedNoGate.gatedOutCount).toBe(0);
+
+    // 2) Auto-Rank ON, Soft Gate ON -> only AI Top Pick passes to Telegram/Journal
+    const rankedWithGate = applyAiRankingToFuturesScan({
+      report: futReport,
+      signals: futSignals,
+      aiResult,
+      aiGateEnabled: true,
+    });
+    expect(rankedWithGate.signals).toHaveLength(1);
+    expect(rankedWithGate.signals[0].log.symbol).toBe('SOLUSDT');
+    expect(rankedWithGate.gatedOutCount).toBe(1);
+    expect(rankedWithGate.report.aiSummary?.gatedOutCount).toBe(1);
+
+    // 3) Fallback safety: if AI returns unmatched symbols, Soft Gate keeps original signals
+    const fallbackRes = applyAiRankingToFuturesScan({
+      report: futReport,
+      signals: futSignals,
+      aiResult: { ...aiResult, picks: [{ symbol: 'UNKNOWNUSDT', label: 'X', reason: 'N/A' }] },
+      aiGateEnabled: true,
+    });
+    expect(fallbackRes.signals).toHaveLength(2);
+    expect(fallbackRes.gatedOutCount).toBe(0);
+
+    // 4) Telegram formatting includes ✨ AI #1 cleanly on single & digest messages
+    const tgSingle = formatAutoScannerTelegram(rankedWithGate.signals[0].log);
+    expect(tgSingle).toContain('✨ AI #1');
+    expect(tgSingle).toContain('RS paling kuat');
+    const tgDigest = formatAutoScannerDigestTelegram(rankedNoGate.signals.map((s) => s.log));
+    expect(tgDigest).toContain('✨AI#1');
+
+    // 5) Spot Funnel Stage-2 AI Auto-Rank + Soft Gate
+    const spotReport = {
+      scannedAt: Date.now(),
+      initialCount: 100,
+      afterOutperformance: 30,
+      afterTokenomics: 15,
+      afterTrend: 4,
+      watchlistReady: 2,
+      btcBench24h: 1,
+      btcBench7d: 2,
+      btcBench30d: 5,
+      isTokenomicsFallback: false,
+      candidates: [
+        {
+          symbol: 'LINKUSDT',
+          baseAsset: 'LINK',
+          name: 'Chainlink',
+          sector: 'Infra',
+          price: 18,
+          marketCapRank: 15,
+          marketCapUsd: 10e9,
+          fdvUsd: 15e9,
+          quoteVolume24h: 3e8,
+          change24h: 3,
+          change7d: 8,
+          change30d: 14,
+          rsVsBtc24h: 2,
+          rsVsBtc7d: 6,
+          rsVsBtc30d: 9,
+          outperformanceScore: 80,
+          passedOutperformance: true,
+          mcapFdvRatio: 0.67,
+          hasMaxSupply: true,
+          hasUpcomingHeavyUnlock: false,
+          tokenomicsScore: 78,
+          tokenomicsNote: 'Sehat',
+          passedTokenomics: true,
+          passedTrend: true,
+          finalScore: 81,
+          tier: 'Core' as const,
+          stageReached: 'WATCHLIST_READY' as const,
+          highlights: ['Outperform BTC'],
+        },
+        {
+          symbol: 'AAVEUSDT',
+          baseAsset: 'AAVE',
+          name: 'Aave',
+          sector: 'DeFi',
+          price: 250,
+          marketCapRank: 28,
+          marketCapUsd: 3.8e9,
+          fdvUsd: 4.0e9,
+          quoteVolume24h: 2e8,
+          change24h: 2,
+          change7d: 6,
+          change30d: 12,
+          rsVsBtc24h: 1,
+          rsVsBtc7d: 4,
+          rsVsBtc30d: 7,
+          outperformanceScore: 76,
+          passedOutperformance: true,
+          mcapFdvRatio: 0.95,
+          hasMaxSupply: true,
+          hasUpcomingHeavyUnlock: false,
+          tokenomicsScore: 90,
+          tokenomicsNote: 'Float 95%',
+          passedTokenomics: true,
+          passedTrend: true,
+          finalScore: 84,
+          tier: 'Core' as const,
+          stageReached: 'WATCHLIST_READY' as const,
+          highlights: ['Float tinggi'],
+        },
+      ],
+    };
+
+    const spotRanked = applyAiRankingToSpotScan({
+      report: spotReport,
+      signals: [],
+      aiResult: {
+        ...aiResult,
+        picks: [{ symbol: 'AAVEUSDT', label: 'AAVE · SPOT', reason: 'Float 95% sangat sehat.' }],
+      },
+      aiGateEnabled: true,
+    });
+    expect(spotRanked.report.candidates[0].symbol).toBe('AAVEUSDT');
+    expect(spotRanked.report.candidates[0].aiTopPickRank).toBe(1);
+    expect(spotRanked.report.aiSummary?.picks[0].symbol).toBe('AAVEUSDT');
+  });
 });
 
 

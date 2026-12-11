@@ -72,6 +72,8 @@ const DEFAULT_SCANNER_CONFIG: AutoSignalConfig = {
   cooldownSeconds: 3600,
   autoSendTelegram: false,
   autoSaveJournal: false,
+  aiAutoRank: true,
+  aiGateEnabled: false,
   defaultFuturesEquity: 5000,
   defaultRiskPercent: 1.0,
   defaultSpotBudget: 1000,

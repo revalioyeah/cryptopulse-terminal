@@ -248,6 +248,8 @@ export interface AutoSignalConfig {
   cooldownSeconds: number; // 30s to 14400s (4h)
   autoSendTelegram: boolean;
   autoSaveJournal: boolean;
+  aiAutoRank?: boolean;
+  aiGateEnabled?: boolean;
   defaultFuturesEquity: number;
   defaultRiskPercent: number;
   defaultSpotBudget: number;
@@ -291,6 +293,9 @@ export interface AutoSignalLog {
   reasons?: string[];
   scoreOrGrade: string;
   summary: string;
+  aiTopPick?: boolean;
+  aiTopPickRank?: 1 | 2 | 3;
+  aiReason?: string;
   telegramSent: boolean;
   savedToJournal: boolean;
   createdAt: number;
@@ -334,6 +339,17 @@ export interface FuturesScanCandidateAudit {
   reasons: string[];
   warnings?: string[];
   rejectReason?: string;
+  aiTopPickRank?: 1 | 2 | 3;
+  aiNote?: string;
+}
+
+export interface ScannerAiSummary {
+  providerLabel: string;
+  headline: string;
+  actionPlan: string;
+  picks: Array<{ symbol: string; label: string; reason: string }>;
+  gatedOutCount?: number;
+  generatedAt: number;
 }
 
 export interface FuturesScanFunnel {
@@ -362,6 +378,7 @@ export interface FuturesScanReport {
   funnel: FuturesScanFunnel;
   btcHtfTrend: 'Bullish' | 'Bearish' | 'Sideways';
   audits: FuturesScanCandidateAudit[];
+  aiSummary?: ScannerAiSummary;
 }
 
 export type SpotFunnelStage =
@@ -416,6 +433,8 @@ export interface SpotFunnelCandidate {
   stageReached: SpotFunnelStage;
   rejectReason?: string;
   highlights: string[];
+  aiTopPickRank?: 1 | 2 | 3;
+  aiNote?: string;
 }
 
 export interface SpotFunnelReport {
@@ -430,6 +449,7 @@ export interface SpotFunnelReport {
   btcBench30d: number;
   isTokenomicsFallback: boolean;
   candidates: SpotFunnelCandidate[];
+  aiSummary?: ScannerAiSummary;
 }
 
 export interface MultiExchangeFundingItem {
