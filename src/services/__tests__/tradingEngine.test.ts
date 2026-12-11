@@ -1386,6 +1386,47 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     );
     expect(readiness.longReadiness.strengths.some((s) => s.includes('DEMAND BOUNCE'))).toBe(true);
   });
+
+  it('preserves local Gemini & DeepSeek API keys when Cloud Sync merges an empty remote aiNewsConfig', async () => {
+    const { mergeCloudPayloads } = await import('../syncService');
+    const { buildBackupPayload } = await import('../backupService');
+    const basePayload = buildBackupPayload(true);
+
+    const local = {
+      ...basePayload,
+      settings: {
+        ...basePayload.settings,
+        aiNewsConfig: {
+          enabled: true,
+          provider: 'DEEPSEEK' as const,
+          apiKey: 'sk-deepseek-local-key',
+          apiKeys: {
+            GEMINI: 'AQ.gemini-local-key',
+            DEEPSEEK: 'sk-deepseek-local-key',
+          },
+        },
+      },
+    };
+    const remoteEmpty = {
+      ...basePayload,
+      settings: {
+        ...basePayload.settings,
+        aiNewsConfig: {
+          enabled: false,
+          provider: 'GEMINI' as const,
+          apiKey: '',
+          apiKeys: {},
+        },
+      },
+    };
+
+    const merged = mergeCloudPayloads(local, remoteEmpty);
+    expect(merged.settings.aiNewsConfig?.provider).toBe('DEEPSEEK');
+    expect(merged.settings.aiNewsConfig?.apiKey).toBe('sk-deepseek-local-key');
+    expect(merged.settings.aiNewsConfig?.apiKeys?.GEMINI).toBe('AQ.gemini-local-key');
+    expect(merged.settings.aiNewsConfig?.apiKeys?.DEEPSEEK).toBe('sk-deepseek-local-key');
+    expect(merged.settings.aiNewsConfig?.enabled).toBe(true);
+  });
 });
 
 

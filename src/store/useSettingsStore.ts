@@ -93,8 +93,49 @@ const DEFAULT_AI_NEWS: AiNewsConfig = {
   enabled: false,
   provider: 'GEMINI',
   apiKey: '',
+  apiKeys: {},
   model: '',
 };
+
+function mergeAiNewsConfigSafe(
+  local: AiNewsConfig | undefined,
+  incoming: Partial<AiNewsConfig> | undefined,
+): AiNewsConfig {
+  const base = { ...DEFAULT_AI_NEWS, ...(local ?? {}) };
+  if (!incoming) return base;
+
+  const mergedKeys: Partial<Record<AiNewsConfig['provider'], string>> = {
+    ...(base.apiKeys ?? {}),
+  };
+  if (base.apiKey.trim()) {
+    mergedKeys[base.provider] = base.apiKey.trim();
+  }
+  for (const [prov, val] of Object.entries(incoming.apiKeys ?? {})) {
+    const trimmed = typeof val === 'string' ? val.trim() : '';
+    if (trimmed) {
+      mergedKeys[prov as AiNewsConfig['provider']] = trimmed;
+    }
+  }
+
+  const nextProvider = incoming.provider ?? base.provider;
+  const incomingKey = typeof incoming.apiKey === 'string' ? incoming.apiKey.trim() : '';
+  if (incomingKey) {
+    mergedKeys[nextProvider] = incomingKey;
+  }
+
+  // Never wipe a non-empty local key with an empty incoming key from Cloud Sync / backup
+  const resolvedKey =
+    incomingKey || mergedKeys[nextProvider] || (nextProvider === base.provider ? base.apiKey : '');
+
+  return {
+    ...base,
+    ...incoming,
+    provider: nextProvider,
+    apiKey: resolvedKey,
+    apiKeys: mergedKeys,
+    enabled: Boolean(incoming.enabled || (base.enabled && Boolean(resolvedKey))),
+  };
+}
 
 const LEGACY_DEMO_ALERT_IDS = new Set(['alert_seed_btc', 'alert_seed_sol']);
 
@@ -176,9 +217,34 @@ export const useSettingsStore = create<SettingsState>()(
         })),
 
       updateAiNewsConfig: (partial) =>
-        set((state) => ({
-          aiNewsConfig: { ...state.aiNewsConfig, ...partial },
-        })),
+        set((state) => {
+          const prev = state.aiNewsConfig;
+          const nextProvider = partial.provider ?? prev.provider;
+          const nextKeys: Partial<Record<AiNewsConfig['provider'], string>> = {
+            ...(prev.apiKeys ?? {}),
+          };
+          if (prev.apiKey.trim()) {
+            nextKeys[prev.provider] = prev.apiKey.trim();
+          }
+
+          let nextKey = prev.apiKey;
+          if (partial.apiKey !== undefined) {
+            nextKey = partial.apiKey;
+            nextKeys[nextProvider] = partial.apiKey.trim();
+          } else if (partial.provider && partial.provider !== prev.provider) {
+            nextKey = nextKeys[nextProvider] ?? '';
+          }
+
+          return {
+            aiNewsConfig: {
+              ...prev,
+              ...partial,
+              provider: nextProvider,
+              apiKey: nextKey,
+              apiKeys: nextKeys,
+            },
+          };
+        }),
 
       toggleBeginnerMode: () =>
         set((state) => ({
@@ -235,9 +301,7 @@ export const useSettingsStore = create<SettingsState>()(
           cloudSyncConfig: data.cloudSyncConfig
             ? { ...state.cloudSyncConfig, ...data.cloudSyncConfig }
             : state.cloudSyncConfig,
-          aiNewsConfig: data.aiNewsConfig
-            ? { ...DEFAULT_AI_NEWS, ...state.aiNewsConfig, ...data.aiNewsConfig }
-            : state.aiNewsConfig,
+          aiNewsConfig: mergeAiNewsConfigSafe(state.aiNewsConfig, data.aiNewsConfig),
         })),
     }),
     {

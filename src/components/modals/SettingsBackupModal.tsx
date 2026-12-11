@@ -1134,7 +1134,7 @@ export function SettingsBackupModal() {
               <div className="rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.06] p-3 text-xs text-[#D2E8F8]">
                 <p className="font-bold text-[#38BDF8]">AI Co-Pilot (Analisa, Setup, Screener &amp; Portofolio)</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
-                  Satu API Key Gemini 4 atau Groq mengaktifkan tombol <strong>AI Co-Pilot</strong> (on-demand) di seluruh terminal: <strong>Ringkasan News AI</strong>, <strong>AI Second Opinion Analisa &amp; Setup</strong>, <strong>AI Top-3 Screener</strong>, dan <strong>AI Audit Portofolio &amp; Jurnal</strong>. Tanpa API Key, seluruh engine matematis &amp; berita lokal tetap aktif 100% gratis.
+                  Satu API Key <strong>Gemini 4</strong>, <strong>DeepSeek</strong>, atau <strong>Groq</strong> mengaktifkan tombol <strong>AI Co-Pilot</strong> (on-demand) di seluruh terminal: <strong>Ringkasan News AI</strong>, <strong>AI Second Opinion Analisa &amp; Setup</strong>, <strong>AI Top-3 Screener</strong>, dan <strong>AI Audit Portofolio &amp; Jurnal</strong>. Kunci disimpan terpisah per provider &amp; terlindungi saat Cloud Sync.
                 </p>
               </div>
 
@@ -1150,27 +1150,42 @@ export function SettingsBackupModal() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs text-[#848E9C]">Provider AI (Gratis Tier)</label>
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
+                  <label className="mb-1 block text-xs text-[#848E9C]">Provider AI</label>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
                     {(
                       [
-                        { id: 'GEMINI', label: 'Google Gemini' },
-                        { id: 'GROQ', label: 'Groq (Llama 3.3)' },
+                        { id: 'GEMINI', label: 'Gemini 4' },
+                        { id: 'DEEPSEEK', label: 'DeepSeek' },
+                        { id: 'GROQ', label: 'Groq' },
                       ] as const
-                    ).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => updateAiNewsConfig({ provider: p.id, model: '' })}
-                        className={`min-h-[36px] rounded-lg px-2 text-xs font-bold transition ${
-                          aiNewsConfig.provider === p.id
-                            ? 'bg-[#F0B90B] text-[#0B0E11]'
-                            : 'text-[#848E9C] hover:text-[#EAECEF]'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
+                    ).map((p) => {
+                      const hasSavedKey = Boolean(
+                        aiNewsConfig.apiKeys?.[p.id]?.trim() ||
+                          (aiNewsConfig.provider === p.id && aiNewsConfig.apiKey.trim()),
+                      );
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => updateAiNewsConfig({ provider: p.id, model: '' })}
+                          className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-bold transition ${
+                            aiNewsConfig.provider === p.id
+                              ? 'bg-[#F0B90B] text-[#0B0E11]'
+                              : 'text-[#848E9C] hover:text-[#EAECEF]'
+                          }`}
+                        >
+                          <span className="truncate">{p.label}</span>
+                          {hasSavedKey && (
+                            <span
+                              title="API key tersimpan"
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                aiNewsConfig.provider === p.id ? 'bg-[#0B0E11]' : 'bg-[#00C087]'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1185,7 +1200,9 @@ export function SettingsBackupModal() {
                     placeholder={
                       aiNewsConfig.provider === 'GEMINI'
                         ? 'gemini-4-hydrogen'
-                        : 'llama-3.3-70b-versatile'
+                        : aiNewsConfig.provider === 'DEEPSEEK'
+                          ? 'deepseek-chat (atau deepseek-reasoner)'
+                          : 'llama-3.3-70b-versatile'
                     }
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
                   />
@@ -1194,7 +1211,11 @@ export function SettingsBackupModal() {
 
               <div>
                 <label className="mb-1 block text-xs text-[#848E9C]">
-                  {aiNewsConfig.provider === 'GEMINI' ? 'Gemini API Key (AI Studio)' : 'Groq API Key'}
+                  {aiNewsConfig.provider === 'GEMINI'
+                    ? 'Gemini API Key (AI Studio)'
+                    : aiNewsConfig.provider === 'DEEPSEEK'
+                      ? 'DeepSeek API Key (platform.deepseek.com)'
+                      : 'Groq API Key (console.groq.com)'}
                 </label>
                 <div className="relative">
                   <input
@@ -1202,7 +1223,11 @@ export function SettingsBackupModal() {
                     value={aiNewsConfig.apiKey}
                     onChange={(e) => updateAiNewsConfig({ apiKey: e.target.value })}
                     placeholder={
-                      aiNewsConfig.provider === 'GEMINI' ? 'AQ.... atau AIzaSy...' : 'gsk_...'
+                      aiNewsConfig.provider === 'GEMINI'
+                        ? 'AQ.... atau AIzaSy...'
+                        : aiNewsConfig.provider === 'DEEPSEEK'
+                          ? 'sk-...'
+                          : 'gsk_...'
                     }
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] pl-3 pr-10 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
                   />

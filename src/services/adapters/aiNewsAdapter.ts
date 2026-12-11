@@ -10,6 +10,7 @@ export interface AiNewsSynthesisResult {
 }
 
 const DEFAULT_GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+const DEFAULT_DEEPSEEK_MODELS = ['deepseek-chat', 'deepseek-reasoner'];
 const DEFAULT_GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
@@ -65,20 +66,44 @@ export async function callAiProviderText(
   timeoutMs = 16_000,
   maxTokens = 480,
 ): Promise<{ ok: true; text: string; providerLabel: string } | { ok: false; error: string }> {
-  const apiKey = config.apiKey.trim();
+  const apiKey = (config.apiKey || config.apiKeys?.[config.provider] || '').trim();
   if (!apiKey) {
-    return { ok: false, error: 'API Key belum diisi di Settings → AI News.' };
+    return { ok: false, error: 'API Key belum diisi di Settings → AI Co-Pilot.' };
   }
   if (config.provider === 'GEMINI' && apiKey.startsWith('gsk_')) {
     return {
       ok: false,
-      error: 'Kunci berawalan "gsk_" adalah API Key Groq — silakan pilih provider Groq (Llama 3.3).',
+      error: 'Kunci berawalan "gsk_" adalah API Key Groq — silakan pilih provider Groq.',
+    };
+  }
+  if (config.provider === 'GEMINI' && apiKey.startsWith('sk-')) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "sk-" adalah API Key DeepSeek — silakan pilih provider DeepSeek.',
+    };
+  }
+  if (config.provider === 'DEEPSEEK' && (apiKey.startsWith('AQ.') || apiKey.startsWith('AIza'))) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "AQ." / "AIza" adalah API Key Gemini — silakan pilih provider Gemini 4.',
+    };
+  }
+  if (config.provider === 'DEEPSEEK' && apiKey.startsWith('gsk_')) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "gsk_" adalah API Key Groq — silakan pilih provider Groq.',
     };
   }
   if (config.provider === 'GROQ' && (apiKey.startsWith('AQ.') || apiKey.startsWith('AIza'))) {
     return {
       ok: false,
-      error: 'Kunci berawalan "AQ." / "AIza" adalah API Key Gemini — silakan pilih provider Google Gemini.',
+      error: 'Kunci berawalan "AQ." / "AIza" adalah API Key Gemini — silakan pilih provider Gemini 4.',
+    };
+  }
+  if (config.provider === 'GROQ' && apiKey.startsWith('sk-')) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "sk-" adalah API Key DeepSeek — silakan pilih provider DeepSeek.',
     };
   }
 
@@ -154,6 +179,72 @@ export async function callAiProviderText(
       }
 
       return { ok: false, error: lastErr };
+    }
+
+    // DEEPSEEK (OpenAI-compatible endpoint, CORS enabled: deepseek-chat V3 / deepseek-reasoner R1)
+    if (config.provider === 'DEEPSEEK') {
+      const customDsModel = config.model?.trim();
+      const dsModelsToTry = customDsModel ? [customDsModel] : DEFAULT_DEEPSEEK_MODELS;
+
+      let lastDsErr = 'Gagal menghubungi DeepSeek API.';
+      for (const model of dsModelsToTry) {
+        const isReasoner = model.includes('reasoner');
+        const bodyPayload: Record<string, unknown> = {
+          model,
+          max_tokens: isReasoner ? Math.max(maxTokens, 900) : maxTokens,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Kamu analis risiko kripto Bahasa Indonesia yang singkat, objektif, dan memprioritaskan keselamatan modal (Defense First). Balas HANYA dalam JSON valid.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        };
+        if (!isReasoner) {
+          bodyPayload.temperature = 0.25;
+        }
+
+        const res = await fetch('https://api.deepseek.com/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(bodyPayload),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          let detail = '';
+          try {
+            const errJson = (await res.json()) as { error?: { message?: string } };
+            if (errJson.error?.message) {
+              detail = ` (${errJson.error.message.slice(0, 140)})`;
+            }
+          } catch {
+            // ignore non-json error body
+          }
+          lastDsErr = `DeepSeek API HTTP ${res.status}${detail || ' — periksa API Key atau saldo DeepSeek.'}`;
+          const shouldFallback = res.status === 404 || res.status === 429 || res.status >= 500;
+          if (shouldFallback && dsModelsToTry.length > 1) {
+            continue;
+          }
+          return { ok: false, error: lastDsErr };
+        }
+
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+        };
+        const text =
+          data.choices?.[0]?.message?.content?.trim() ||
+          data.choices?.[0]?.message?.reasoning_content?.trim() ||
+          '';
+        if (!text) return { ok: false, error: 'Respons DeepSeek kosong.' };
+        return { ok: true, text, providerLabel: `DeepSeek (${model})` };
+      }
+
+      return { ok: false, error: lastDsErr };
     }
 
     // GROQ (OpenAI-compatible endpoint, CORS enabled)

@@ -137,12 +137,14 @@ export interface CloudSyncConfig {
   lastSyncError?: string;
 }
 
-export type AiProviderId = 'GEMINI' | 'GROQ';
+export type AiProviderId = 'GEMINI' | 'DEEPSEEK' | 'GROQ';
 
 export interface AiNewsConfig {
   enabled: boolean;
   provider: AiProviderId;
   apiKey: string;
+  /** Per-provider saved keys so switching Gemini / DeepSeek / Groq never wipes other keys */
+  apiKeys?: Partial<Record<AiProviderId, string>>;
   model?: string;
   lastTestedAt?: number;
   lastTestSuccess?: boolean;

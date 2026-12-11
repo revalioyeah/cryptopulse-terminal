@@ -287,6 +287,26 @@ export function mergeCloudPayloads(
         local.settings.telegramConfig?.botToken
           ? local.settings.telegramConfig
           : remote.settings.telegramConfig,
+      aiNewsConfig: (() => {
+        const l = local.settings.aiNewsConfig;
+        const r = remote.settings.aiNewsConfig;
+        if (!l && !r) return undefined;
+        const mergedKeys = {
+          ...(r?.apiKeys ?? {}),
+          ...(l?.apiKeys ?? {}),
+        };
+        if (r?.apiKey?.trim()) mergedKeys[r.provider] = mergedKeys[r.provider] || r.apiKey.trim();
+        if (l?.apiKey?.trim()) mergedKeys[l.provider] = l.apiKey.trim();
+        const preferLocal = Boolean(l?.apiKey?.trim() || (l?.enabled && !r?.apiKey?.trim()));
+        const primary = preferLocal ? (l ?? r!) : (r ?? l!);
+        const resolvedKey = primary.apiKey?.trim() || mergedKeys[primary.provider] || '';
+        return {
+          ...primary,
+          apiKey: resolvedKey,
+          apiKeys: mergedKeys,
+          enabled: Boolean(primary.enabled || (resolvedKey && (l?.enabled || r?.enabled))),
+        };
+      })(),
     },
   };
 }

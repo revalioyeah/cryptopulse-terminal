@@ -58,7 +58,7 @@ export function buildBackupPayload(includeTelegramSecrets = true): CryptoPulseBa
         : { ...s.telegramConfig, botToken: '', chatId: '' },
       aiNewsConfig: includeTelegramSecrets
         ? s.aiNewsConfig
-        : { ...s.aiNewsConfig, apiKey: '' },
+        : { ...s.aiNewsConfig, apiKey: '', apiKeys: {} },
     },
   };
 }
