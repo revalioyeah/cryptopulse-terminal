@@ -1134,7 +1134,7 @@ export function SettingsBackupModal() {
               <div className="rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.06] p-3 text-xs text-[#D2E8F8]">
                 <p className="font-bold text-[#38BDF8]">AI Co-Pilot (Analisa, Setup, Screener &amp; Portofolio)</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
-                  Satu API Key <strong>Gemini 4</strong>, <strong>DeepSeek</strong>, atau <strong>Groq</strong> mengaktifkan tombol <strong>AI Co-Pilot</strong> (on-demand) di seluruh terminal: <strong>Ringkasan News AI</strong>, <strong>AI Second Opinion Analisa &amp; Setup</strong>, <strong>AI Top-3 Screener</strong>, dan <strong>AI Audit Portofolio &amp; Jurnal</strong>. Kunci disimpan terpisah per provider &amp; terlindungi saat Cloud Sync.
+                  Satu API Key <strong>Gemini 4</strong>, <strong>DeepSeek</strong>, <strong>Yeta</strong>, atau <strong>Groq</strong> mengaktifkan tombol <strong>AI Co-Pilot</strong> (on-demand) di seluruh terminal: <strong>Ringkasan News AI</strong>, <strong>AI Second Opinion Analisa &amp; Setup</strong>, <strong>AI Top-3 Screener</strong>, dan <strong>AI Audit Portofolio &amp; Jurnal</strong>. Kunci disimpan terpisah per provider &amp; terlindungi saat Cloud Sync.
                 </p>
               </div>
 
@@ -1151,11 +1151,12 @@ export function SettingsBackupModal() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs text-[#848E9C]">Provider AI</label>
-                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1">
+                  <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1 sm:grid-cols-4">
                     {(
                       [
                         { id: 'GEMINI', label: 'Gemini 4' },
                         { id: 'DEEPSEEK', label: 'DeepSeek' },
+                        { id: 'YETA', label: 'Yeta' },
                         { id: 'GROQ', label: 'Groq' },
                       ] as const
                     ).map((p) => {
@@ -1202,7 +1203,9 @@ export function SettingsBackupModal() {
                         ? 'gemini-4-hydrogen'
                         : aiNewsConfig.provider === 'DEEPSEEK'
                           ? 'deepseek-chat (atau deepseek-reasoner)'
-                          : 'llama-3.3-70b-versatile'
+                          : aiNewsConfig.provider === 'YETA'
+                            ? 'deepseek-v4.1-flash'
+                            : 'llama-3.3-70b-versatile'
                     }
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
                   />
@@ -1215,7 +1218,9 @@ export function SettingsBackupModal() {
                     ? 'Gemini API Key (AI Studio)'
                     : aiNewsConfig.provider === 'DEEPSEEK'
                       ? 'DeepSeek API Key (platform.deepseek.com)'
-                      : 'Groq API Key (console.groq.com)'}
+                      : aiNewsConfig.provider === 'YETA'
+                        ? 'Yeta Inference Key (platform.yeta.ai)'
+                        : 'Groq API Key (console.groq.com)'}
                 </label>
                 <div className="relative">
                   <input
@@ -1227,7 +1232,9 @@ export function SettingsBackupModal() {
                         ? 'AQ.... atau AIzaSy...'
                         : aiNewsConfig.provider === 'DEEPSEEK'
                           ? 'sk-...'
-                          : 'gsk_...'
+                          : aiNewsConfig.provider === 'YETA'
+                            ? 'Tempel Inference Key Yeta...'
+                            : 'gsk_...'
                     }
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] pl-3 pr-10 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
                   />

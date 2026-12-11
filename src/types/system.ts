@@ -137,7 +137,7 @@ export interface CloudSyncConfig {
   lastSyncError?: string;
 }
 
-export type AiProviderId = 'GEMINI' | 'DEEPSEEK' | 'GROQ';
+export type AiProviderId = 'GEMINI' | 'DEEPSEEK' | 'YETA' | 'GROQ';
 
 export interface AiNewsConfig {
   enabled: boolean;

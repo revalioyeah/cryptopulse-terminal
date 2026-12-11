@@ -11,6 +11,7 @@ export interface AiNewsSynthesisResult {
 
 const DEFAULT_GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const DEFAULT_DEEPSEEK_MODELS = ['deepseek-chat', 'deepseek-reasoner'];
+const DEFAULT_YETA_MODELS = ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-uncensored'];
 const DEFAULT_GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
@@ -104,6 +105,18 @@ export async function callAiProviderText(
     return {
       ok: false,
       error: 'Kunci berawalan "sk-" adalah API Key DeepSeek — silakan pilih provider DeepSeek.',
+    };
+  }
+  if (config.provider === 'YETA' && (apiKey.startsWith('AQ.') || apiKey.startsWith('AIza'))) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "AQ." / "AIza" adalah API Key Gemini — silakan pilih provider Gemini 4.',
+    };
+  }
+  if (config.provider === 'YETA' && apiKey.startsWith('gsk_')) {
+    return {
+      ok: false,
+      error: 'Kunci berawalan "gsk_" adalah API Key Groq — silakan pilih provider Groq.',
     };
   }
 
@@ -245,6 +258,66 @@ export async function callAiProviderText(
       }
 
       return { ok: false, error: lastDsErr };
+    }
+
+    // YETA (OpenAI-compatible endpoint, full wildcard CORS: deepseek-v4.1-flash / deepseek-v4.1-flash-uncensored)
+    if (config.provider === 'YETA') {
+      const customYetaModel = config.model?.trim();
+      const yetaModelsToTry = customYetaModel ? [customYetaModel] : DEFAULT_YETA_MODELS;
+
+      let lastYetaErr = 'Gagal menghubungi Yeta AI API.';
+      for (const model of yetaModelsToTry) {
+        const res = await fetch('https://platform.yeta.ai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.25,
+            max_tokens: maxTokens,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'Kamu analis risiko kripto Bahasa Indonesia yang singkat, objektif, dan memprioritaskan keselamatan modal (Defense First). Balas HANYA dalam JSON valid.',
+              },
+              { role: 'user', content: prompt },
+            ],
+          }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          let detail = '';
+          try {
+            const errJson = (await res.json()) as { error?: { message?: string }; message?: string };
+            const msg = errJson.error?.message || errJson.message;
+            if (msg) detail = ` (${msg.slice(0, 140)})`;
+          } catch {
+            // ignore non-json error body
+          }
+          lastYetaErr = `Yeta API HTTP ${res.status}${detail || ' — periksa Inference Key atau model Yeta.'}`;
+          const shouldFallback = res.status === 404 || res.status === 429 || res.status >= 500;
+          if (shouldFallback && yetaModelsToTry.length > 1) {
+            continue;
+          }
+          return { ok: false, error: lastYetaErr };
+        }
+
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+        };
+        const text =
+          data.choices?.[0]?.message?.content?.trim() ||
+          data.choices?.[0]?.message?.reasoning_content?.trim() ||
+          '';
+        if (!text) return { ok: false, error: 'Respons Yeta AI kosong.' };
+        return { ok: true, text, providerLabel: `Yeta (${model})` };
+      }
+
+      return { ok: false, error: lastYetaErr };
     }
 
     // GROQ (OpenAI-compatible endpoint, CORS enabled)
