@@ -1321,6 +1321,71 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     expect(fallback.verdictBadge).toBe('RINGKASAN AI');
     expect(fallback.headline).toContain('sideways');
   });
+
+  it('detects Demand Bounce rejection proofs & warns against SHORT right at Demand zone', async () => {
+    const { evaluateZoneReaction, detectPoiZones } = await import('../indicators');
+    const { analyzeFuturesSetupReadiness } = await import('../setupAdvisor');
+
+    // Construct candles that form a clear Bullish OB around 92-95, rally to 112, then pull back into 94 and print a long lower rejection wick!
+    const candles: Candle[] = [];
+    let t = 1_700_000_000;
+    for (let i = 0; i < 40; i += 1) {
+      candles.push({ time: t, open: 100, high: 101.5, low: 98.5, close: 100.2, volume: 2000 });
+      t += 14_400;
+    }
+    // Bearish base candle (Bullish OB) at 93..96 followed by strong bullish displacement
+    candles.push({ time: t, open: 96, high: 96.2, low: 92.5, close: 93.2, volume: 4500 });
+    t += 14_400;
+    candles.push({ time: t, open: 93.2, high: 103.5, low: 93.0, close: 102.8, volume: 6500 });
+    t += 14_400;
+    candles.push({ time: t, open: 102.8, high: 112.0, low: 102.5, close: 111.0, volume: 5500 });
+    t += 14_400;
+    // Gradual pullback back down into Demand zone (~94.5)
+    for (let i = 0; i < 12; i += 1) {
+      const open = 111 - i * 1.3;
+      const close = open - 1.1;
+      candles.push({
+        time: t,
+        open,
+        high: open + 0.5,
+        low: close - 0.4,
+        close,
+        volume: 2400,
+      });
+      t += 14_400;
+    }
+    // Final closed candle prints a sharp Demand Rejection Wick (low 92.6, close 95.4)
+    candles.push({ time: t, open: 94.8, high: 95.6, low: 92.6, close: 95.4, volume: 5200 });
+    t += 14_400;
+    // Live candle
+    candles.push({ time: t, open: 95.4, high: 96.0, low: 95.0, close: 95.6, volume: 1800 });
+
+    const closed = candles.slice(0, -1);
+    const livePrice = 95.6;
+    const poi = detectPoiZones(closed, livePrice);
+    const reaction = evaluateZoneReaction(closed, livePrice, poi);
+
+    expect(reaction.atDemandZone).toBe(true);
+    expect(reaction.isDemandBounce).toBe(true);
+    expect(reaction.demandRejectionProofs.length).toBeGreaterThanOrEqual(1);
+
+    const readiness = analyzeFuturesSetupReadiness({
+      symbol: 'NEARUSDT',
+      livePrice,
+      direction: 'SHORT',
+      timeframe: '4h',
+      primaryCandles: candles,
+      htfCandles: candles,
+      btcHtfCandles: candles,
+      isLiquidationBeforeSl: false,
+      blendedNetRR: 2.0,
+    });
+    expect(readiness.zoneReaction.isDemandBounce).toBe(true);
+    expect(readiness.shortReadiness.warnings.some((w) => w.includes('JANGAN SHORT DI DEMAND'))).toBe(
+      true,
+    );
+    expect(readiness.longReadiness.strengths.some((s) => s.includes('DEMAND BOUNCE'))).toBe(true);
+  });
 });
 
 

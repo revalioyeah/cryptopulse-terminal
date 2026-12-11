@@ -883,13 +883,72 @@ export function FuturesSetupForm({
         </div>
       </div>
 
-      {/* Same-Direction Correlation, HTF Sideways Range & Tight-SL Strategy Guardrails */}
+      {/* Same-Direction Correlation, Demand/Supply Zone Guard, HTF Sideways & Tight-SL Guardrails */}
       {(sameDirectionActiveSetups.length >= 2 ||
         readiness.htfRegime.isSideways ||
+        (direction === 'SHORT' && readiness.zoneReaction.atDemandZone) ||
+        (direction === 'LONG' && readiness.zoneReaction.atSupplyZone) ||
+        (direction === 'LONG' && readiness.zoneReaction.isDemandBounce) ||
         isTightSlViolation ||
         isExtremeTp3Violation ||
         (metrics.rrTp1 > 0 && metrics.rrTp1 < 1.35)) && (
         <div className="space-y-2">
+          {direction === 'SHORT' && readiness.zoneReaction.atDemandZone && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#F6465D]/45 bg-[#F6465D]/10 p-3 text-xs text-[#EAECEF]">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#F6465D]" />
+                <div>
+                  <p className="font-semibold text-[#F6465D]">
+                    Jangan Short di Area Demand! (Jarak {readiness.zoneReaction.distToDemandPct}% ke{' '}
+                    {formatPrice(readiness.zoneReaction.demandZone.zoneHigh)})
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
+                    {readiness.zoneReaction.isDemandBounce
+                      ? `Terdeteksi bukti penolakan Demand (${readiness.zoneReaction.demandRejectionProofs.slice(0, 2).join(' + ')}). Rawan mantul naik — pertimbangkan balik ke LONG Demand Bounce atau tunggu harga retest ke Supply POI di atas.`
+                      : 'Harga live sudah menyentuh/dekat zona Demand kuat sehingga sisa ruang turun sempit. Tunggu pantulan naik ke Supply POI di atas sebelum entry SHORT.'}
+                  </p>
+                </div>
+              </div>
+              {readiness.zoneReaction.isDemandBounce && (
+                <button
+                  type="button"
+                  onClick={() => applySmartPoiSetup('LONG', 'POI_LIMIT', readiness.zoneReaction.demandZone)}
+                  className="min-h-[36px] shrink-0 rounded-xl bg-[#00C087] px-3 text-xs font-bold text-[#0B0E11] transition hover:bg-[#00C087]/90"
+                >
+                  Cek LONG Demand Bounce
+                </button>
+              )}
+            </div>
+          )}
+
+          {direction === 'LONG' && readiness.zoneReaction.isDemandBounce && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#00C087]/45 bg-[#00C087]/10 p-3 text-xs text-[#EAECEF]">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#00C087]" />
+              <div>
+                <p className="font-semibold text-[#00C087]">
+                  ⚡ Peluang DEMAND BOUNCE ({readiness.zoneReaction.isStrongDemandBounce ? 'Demand Kuat · Risk 1%' : 'Counter-Trend · Saran Risk 0.5%'})
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
+                  Bukti penolakan: {readiness.zoneReaction.demandRejectionProofs.join(' · ')}. Fokus target realistis TP1/TP2 di EMA20 atau Supply terdekat dan geser SL ke BEP setelah TP1 tercapai.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {direction === 'LONG' && readiness.zoneReaction.atSupplyZone && !readiness.zoneReaction.isDemandBounce && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#F6465D]/45 bg-[#F6465D]/10 p-3 text-xs text-[#EAECEF]">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#F6465D]" />
+              <div>
+                <p className="font-semibold text-[#F6465D]">
+                  Peringatan: Harga Sudah di Area Supply (Jarak {readiness.zoneReaction.distToSupplyPct}%)
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#EAECEF]/85">
+                  Sisa ruang naik ke Supply terdekat ({formatPrice(readiness.zoneReaction.supplyZone.zoneLow)}) sudah sempit. Tunggu koreksi sehat ke Demand POI sebelum membuka LONG.
+                </p>
+              </div>
+            </div>
+          )}
+
           {readiness.htfRegime.isSideways && (
             <div className="flex items-start gap-2.5 rounded-2xl border border-[#F0B90B]/45 bg-[#F0B90B]/10 p-3 text-xs text-[#EAECEF]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F0B90B]" />

@@ -221,6 +221,8 @@ export type FuturesSetupPattern =
   | 'OB_FVG'
   | 'OB'
   | 'SR_FLIP'
+  | 'DEMAND_BOUNCE'
+  | 'SUPPLY_REJECTION'
   | 'EMA_VWAP_PULLBACK'
   | 'OTE'
   | 'FVG_ONLY';
@@ -325,6 +327,10 @@ export interface FuturesScanCandidateAudit {
   atrPercent?: number;
   whaleAligned?: 'ALIGNED' | 'CONFLICT';
   whaleNote?: string;
+  isBounceSetup?: boolean;
+  bounceBadge?: string;
+  recommendedRiskPct?: number;
+  rejectionProofs?: string[];
   reasons: string[];
   warnings?: string[];
   rejectReason?: string;

@@ -35,6 +35,7 @@ import {
   type HtfRegimeAnalysis,
   type PoiAnalysisResult,
   type PoiZone,
+  type ZoneReactionAnalysis,
   buildTechnicalSummary,
   calculateADX,
   calculateATR,
@@ -50,6 +51,7 @@ import {
   detectSupportResistance,
   evaluateHtfRegime,
   evaluateSingleTimeframeTrend,
+  evaluateZoneReaction,
 } from './indicators';
 import { buildSmartFuturesLevels } from './setupAdvisor';
 import { evaluateSpotQuality, generateSpotDcaPlan } from './spotScoring';
@@ -221,6 +223,7 @@ function evaluateFuturesDirectionScore(
   symbol: string,
   rsVsBtc24h: number,
   poiAnalysis: PoiAnalysisResult,
+  zoneReaction: ZoneReactionAnalysis,
   maxPoiDistB: number,
   fundingRate8h?: number,
 ): {
@@ -241,6 +244,11 @@ function evaluateFuturesDirectionScore(
   selectedPoi: PoiZone;
   patternType: FuturesSetupPattern;
   hasSweepOrDiv: boolean;
+  isBounceSetup: boolean;
+  isStrongBounce: boolean;
+  bounceBadge?: string;
+  recommendedRiskPct: number;
+  rejectionProofs: string[];
   regimeWarning?: string;
   reasons: string[];
   warnings: string[];
@@ -305,7 +313,7 @@ function evaluateFuturesDirectionScore(
     ? ema20 > ema50 && close >= ema50 * 0.992
     : ema20 < ema50 && close <= ema50 * 1.008;
 
-  const { zone: selectedPoi, pattern: patternType } = selectMultiRegimePoi(
+  const { zone: baseSelectedPoi, pattern: basePatternType } = selectMultiRegimePoi(
     poiAnalysis,
     direction,
     adxRes.adx,
@@ -313,6 +321,42 @@ function evaluateFuturesDirectionScore(
     hasSweepOrDiv,
     maxPoiDistB,
   );
+
+  // Detect active Demand Bounce (LONG) or Supply Rejection (SHORT) with concrete proof
+  const isBounceSetup = isLong ? zoneReaction.isDemandBounce : zoneReaction.isSupplyRejection;
+  const isStrongBounce = isLong
+    ? zoneReaction.isStrongDemandBounce
+    : zoneReaction.isStrongSupplyRejection;
+  const rejectionProofs = isLong
+    ? zoneReaction.demandRejectionProofs
+    : zoneReaction.supplyRejectionProofs;
+
+  const selectedPoi = isBounceSetup
+    ? isLong
+      ? zoneReaction.demandZone
+      : zoneReaction.supplyZone
+    : baseSelectedPoi;
+  const patternType: FuturesSetupPattern = isBounceSetup
+    ? isLong
+      ? 'DEMAND_BOUNCE'
+      : 'SUPPLY_REJECTION'
+    : basePatternType;
+
+  const recommendedRiskPct = isBounceSetup
+    ? isStrongBounce || htfAligned || atHtfRangeExtreme
+      ? 1.0
+      : 0.5
+    : 1.0;
+
+  const bounceBadge = isBounceSetup
+    ? isLong
+      ? isStrongBounce
+        ? 'DEMAND BOUNCE (KUAT · 1%)'
+        : 'DEMAND BOUNCE (0.5%)'
+      : isStrongBounce
+        ? 'SUPPLY REJECT (KUAT · 1%)'
+        : 'SUPPLY REJECT (0.5%)'
+    : undefined;
 
   let regimeWarning: string | undefined;
 
@@ -337,7 +381,21 @@ function evaluateFuturesDirectionScore(
   }
 
   // 2. Multi-Regime POI Pattern Quality (max 16 pts + 3 sweep; FVG Only penalized -10 unless Sweep/Div)
-  if (patternType === 'OB_FVG') {
+  if (patternType === 'DEMAND_BOUNCE' || patternType === 'SUPPLY_REJECTION') {
+    score += isStrongBounce ? 18 : 13;
+    reasons.push(
+      `${isLong ? 'Demand Bounce' : 'Supply Reject'} (${rejectionProofs.slice(0, 2).join(' + ')})`,
+    );
+    // Give reversal credit so lagging EMA20/50 doesn't bury genuine demand/supply rejections
+    if (!htfAligned && !htfRegime.isSideways) {
+      score += isStrongBounce ? 14 : 9;
+      warnings.push(
+        `Counter-Trend ${isLong ? 'Demand Bounce' : 'Supply Reject'} — ambil TP1/TP2 realistis di EMA20/${isLong ? 'Supply' : 'Demand'} terdekat (Risk ${recommendedRiskPct}%)`,
+      );
+    } else {
+      score += 6;
+    }
+  } else if (patternType === 'OB_FVG') {
     score += 16;
     reasons.push('OB + FVG Confluence');
   } else if (patternType === 'SR_FLIP') {
@@ -525,11 +583,32 @@ function evaluateFuturesDirectionScore(
     }
   }
 
-  // === ONLY FATAL SAFETY HARD-REJECTS ===
+  // === OPPOSING-ZONE CROWDING GUARD (Prevent Shorting into Demand or Longing into Supply!) ===
   let fatalReject: string | undefined;
+  if (!isLong && zoneReaction.atDemandZone) {
+    if (zoneReaction.isDemandBounce) {
+      fatalReject = `Harga sedang reject di Area Demand (${zoneReaction.demandRejectionProofs[0]}) — jangan Short di dasar!`;
+    } else if (zoneReaction.distToDemandPct <= 1.2 && Math.abs(selectedPoi.distancePercent) >= 2.0) {
+      score -= 18;
+      warnings.unshift(
+        `Harga sudah menyentuh Area Demand (jarak ${zoneReaction.distToDemandPct}%) — sisa ruang turun sempit, hindari kejar Short!`,
+      );
+    }
+  } else if (isLong && zoneReaction.atSupplyZone) {
+    if (zoneReaction.isSupplyRejection) {
+      fatalReject = `Harga sedang reject di Area Supply (${zoneReaction.supplyRejectionProofs[0]}) — jangan Long di pucuk!`;
+    } else if (zoneReaction.distToSupplyPct <= 1.2 && Math.abs(selectedPoi.distancePercent) >= 2.0) {
+      score -= 18;
+      warnings.unshift(
+        `Harga sudah menyentuh Area Supply (jarak ${zoneReaction.distToSupplyPct}%) — sisa ruang naik sempit`,
+      );
+    }
+  }
+
+  // === ONLY FATAL SAFETY HARD-REJECTS ===
   const maxAtrPct = timeframe === '4h' ? 8.5 : 5.5;
   const volatilityOk = atrPercent >= 0.35 && atrPercent <= maxAtrPct;
-  if (!volatilityOk) {
+  if (!fatalReject && !volatilityOk) {
     fatalReject =
       atrPercent < 0.35
         ? `Volatilitas terlalu mati (ATR ${atrPercent}% < 0.35%)`
@@ -544,15 +623,20 @@ function evaluateFuturesDirectionScore(
     }
   }
 
-  // Block trend-following strictly in the middle 50% of an HTF Sideways range (allow extremes <=25% / >=75%)
-  if (!fatalReject && htfRegime.isSideways && !atHtfRangeExtreme) {
+  // Block trend-following strictly in the middle 50% of an HTF Sideways range (allow extremes <=25% / >=75% or confirmed Demand/Supply Bounce)
+  if (!fatalReject && htfRegime.isSideways && !atHtfRangeExtreme && !isBounceSetup) {
     fatalReject = `HTF ${htfRegime.timeframe.toUpperCase()} Sideways (ADX ${htfRegime.adx}) — harga di tengah range (${htfRegime.rangePositionPct}%), tunggu ekstrem Support/Resistance`;
   }
 
   const structureValid =
     !fatalReject &&
-    (htfAligned || (htfRegime.isSideways && atHtfRangeExtreme) || hasSweepOrDiv) &&
-    (emaRibbonAligned || structureAligned || patternType === 'OB_FVG' || patternType === 'SR_FLIP' || hasSweepOrDiv);
+    (htfAligned || (htfRegime.isSideways && atHtfRangeExtreme) || hasSweepOrDiv || isBounceSetup) &&
+    (emaRibbonAligned ||
+      structureAligned ||
+      patternType === 'OB_FVG' ||
+      patternType === 'SR_FLIP' ||
+      isBounceSetup ||
+      hasSweepOrDiv);
 
   return {
     score: Math.max(0, Math.min(100, Math.round(score))),
@@ -572,6 +656,11 @@ function evaluateFuturesDirectionScore(
     selectedPoi,
     patternType,
     hasSweepOrDiv,
+    isBounceSetup,
+    isStrongBounce,
+    bounceBadge,
+    recommendedRiskPct,
+    rejectionProofs,
     regimeWarning,
     reasons: reasons.slice(0, 5),
     warnings,
@@ -716,13 +805,25 @@ export async function runFuturesProScan(
     addCandidates(topLiquidMajors, 10);
     addCandidates(watchLiquid, 6);
 
+    // Reserve dedicated slots for liquid coins currently testing 24h low / Demand zones (e.g., NEAR, ALGO)
+    const demandDipPreScore = (c: Coin): number => {
+      const volLog = Math.log10(Math.max(c.quoteVolume24h, 100_000));
+      const range = Math.max(c.high24h - c.low24h, c.price * 0.005);
+      const pos = (c.price - c.low24h) / range;
+      const nearLowBonus = pos <= 0.32 ? 12 : pos <= 0.45 ? 6 : 0;
+      const dipBonus = c.priceChangePercent24h <= -1.0 && c.priceChangePercent24h >= -12 ? 8 : 0;
+      return nearLowBonus + dipBonus + volLog * 3.8;
+    };
+
     if (config.directionFilter === 'LONG_ONLY') {
-      addCandidates([...offCooldown].sort((a, b) => longPreScore(b) - longPreScore(a)), 24);
+      addCandidates([...offCooldown].sort((a, b) => demandDipPreScore(b) - demandDipPreScore(a)), 10);
+      addCandidates([...offCooldown].sort((a, b) => longPreScore(b) - longPreScore(a)), 14);
     } else if (config.directionFilter === 'SHORT_ONLY') {
       addCandidates([...offCooldown].sort((a, b) => shortPreScore(b) - shortPreScore(a)), 24);
     } else {
-      addCandidates([...offCooldown].sort((a, b) => longPreScore(b) - longPreScore(a)), 12);
-      addCandidates([...offCooldown].sort((a, b) => shortPreScore(b) - shortPreScore(a)), 12);
+      addCandidates([...offCooldown].sort((a, b) => demandDipPreScore(b) - demandDipPreScore(a)), 8);
+      addCandidates([...offCooldown].sort((a, b) => longPreScore(b) - longPreScore(a)), 8);
+      addCandidates([...offCooldown].sort((a, b) => shortPreScore(b) - shortPreScore(a)), 8);
     }
     // Fill any remaining slots up to 40 with highest-volume pairs
     addCandidates([...offCooldown].sort((a, b) => b.quoteVolume24h - a.quoteVolume24h), MAX_CANDIDATES);
@@ -828,6 +929,7 @@ export async function runFuturesProScan(
       const htfRegime = evaluateHtfRegime(htfClosed, htfTimeframe);
       const htfTrend = htfRegime.trend;
       const poiAnalysis = detectPoiZones(closed, coin.price);
+      const zoneReaction = evaluateZoneReaction(closed, coin.price, poiAnalysis);
       const rsVsBtc24h = Number((coin.priceChangePercent24h - btcChange24h).toFixed(2));
       const bulkMetric = bulkPerpMap.get(coin.symbol);
       let fundingRate8h = bulkMetric?.fundingRate8h;
@@ -842,6 +944,7 @@ export async function runFuturesProScan(
         coin.symbol,
         rsVsBtc24h,
         poiAnalysis,
+        zoneReaction,
         preset.maxPoiDistB,
         fundingRate8h,
       );
@@ -855,6 +958,7 @@ export async function runFuturesProScan(
         coin.symbol,
         rsVsBtc24h,
         poiAnalysis,
+        zoneReaction,
         preset.maxPoiDistB,
         fundingRate8h,
       );
@@ -1060,10 +1164,12 @@ export async function runFuturesProScan(
       const isStrongPattern =
         chosenEval.patternType === 'OB_FVG' ||
         chosenEval.patternType === 'OB' ||
-        chosenEval.patternType === 'SR_FLIP';
+        chosenEval.patternType === 'SR_FLIP' ||
+        chosenEval.isStrongBounce;
       const oosAcceptableForA =
         bt.oos.verdict === 'ROBUST' ||
         bt.oos.verdict === 'MODERATE' ||
+        chosenEval.isStrongBounce ||
         (preset.allowLimitedOosInA &&
           (bt.oos.verdict === 'LIMITED' ||
             (bt.oos.verdict === 'INSUFFICIENT' && bt.totalTrades >= preset.minBtTradesA && bt.profitFactor >= preset.minBtPfA)));
@@ -1159,6 +1265,10 @@ export async function runFuturesProScan(
         atrPercent: chosenEval.atrPercent,
         whaleAligned,
         whaleNote,
+        isBounceSetup: chosenEval.isBounceSetup || undefined,
+        bounceBadge: chosenEval.bounceBadge,
+        recommendedRiskPct: chosenEval.recommendedRiskPct,
+        rejectionProofs: chosenEval.rejectionProofs.length > 0 ? chosenEval.rejectionProofs : undefined,
         reasons: mergedReasons,
         warnings: warnings.slice(0, 3),
         rejectReason,

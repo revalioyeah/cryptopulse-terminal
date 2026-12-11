@@ -11,6 +11,7 @@ import {
   type HtfRegimeAnalysis,
   type PoiAnalysisResult,
   type PoiZone,
+  type ZoneReactionAnalysis,
   calculateADX,
   calculateATR,
   calculateBollingerBands,
@@ -25,6 +26,7 @@ import {
   detectSupportResistance,
   evaluateHtfRegime,
   evaluateSingleTimeframeTrend,
+  evaluateZoneReaction,
 } from './indicators';
 import { getMinSlPercent, getRecommendedAtrMultiplier } from '../utils/riskCalc';
 import type { CoinNewsCondition } from './newsIntelligence';
@@ -90,6 +92,7 @@ export interface FuturesSetupReadiness {
   divergence: 'BULLISH' | 'BEARISH' | 'NONE';
   structureLabel: string;
   poiAnalysis: PoiAnalysisResult;
+  zoneReaction: ZoneReactionAnalysis;
   autoChecklist: string[];
   strengths: string[];
   warnings: string[];
@@ -370,6 +373,7 @@ function evaluateSingleDirectionReadiness(params: {
   macdBull: boolean;
   macdBear: boolean;
   poiAnalysis: PoiAnalysisResult;
+  zoneReaction: ZoneReactionAnalysis;
   isLiquidationBeforeSl: boolean;
   blendedNetRR: number;
   newsCondition?: CoinNewsCondition;
@@ -398,6 +402,7 @@ function evaluateSingleDirectionReadiness(params: {
     macdBull,
     macdBear,
     poiAnalysis,
+    zoneReaction,
     isLiquidationBeforeSl,
     blendedNetRR,
     newsCondition,
@@ -579,6 +584,35 @@ function evaluateSingleDirectionReadiness(params: {
     }
   }
 
+  // 8. Demand Bounce Opportunity & Opposing-Zone Crowding Guard (synced with Scanner & Analysis)
+  const isBounce = isLong ? zoneReaction.isDemandBounce : zoneReaction.isSupplyRejection;
+  const isStrongBounce = isLong
+    ? zoneReaction.isStrongDemandBounce
+    : zoneReaction.isStrongSupplyRejection;
+  const proofs = isLong ? zoneReaction.demandRejectionProofs : zoneReaction.supplyRejectionProofs;
+
+  if (isBounce) {
+    score += isStrongBounce ? 16 : 11;
+    strengths.unshift(
+      `${isLong ? 'DEMAND BOUNCE' : 'SUPPLY REJECT'}: ${proofs.slice(0, 2).join(' + ')}`,
+    );
+    if (!htfAligned && !htfRegime.isSideways) {
+      warnings.unshift(
+        `Counter-Trend Bounce: saran Risk ${isStrongBounce ? '1%' : '0.5%'} & target realistis TP1/TP2 di EMA20/${isLong ? 'Supply' : 'Demand'}`,
+      );
+    }
+  } else if (!isLong && zoneReaction.atDemandZone) {
+    score -= 18;
+    warnings.unshift(
+      `JANGAN SHORT DI DEMAND: Harga sudah dekat/di dalam Demand (${zoneReaction.distToDemandPct}%) — rawan mantul naik!`,
+    );
+  } else if (isLong && zoneReaction.atSupplyZone) {
+    score -= 18;
+    warnings.unshift(
+      `JANGAN LONG DI SUPPLY: Harga sudah dekat/di dalam Supply (${zoneReaction.distToSupplyPct}%) — sisa ruang naik sempit!`,
+    );
+  }
+
   const finalScore = Math.max(0, Math.min(100, Math.round(score)));
   return {
     direction,
@@ -628,6 +662,7 @@ export function analyzeFuturesSetupReadiness(params: {
   const htfTrend = htfRegime.trend;
   const btcHtfTrend = evaluateSingleTimeframeTrend(btcClosed, htfTf).trend;
   const poiAnalysis = detectPoiZones(closed, livePrice);
+  const zoneReaction = evaluateZoneReaction(closed, livePrice, poiAnalysis);
 
   const newsLevelOpts = newsCondition
     ? {
@@ -687,6 +722,7 @@ export function analyzeFuturesSetupReadiness(params: {
       divergence: 'NONE',
       structureLabel: 'Memuat data candle...',
       poiAnalysis,
+      zoneReaction,
       autoChecklist: [],
       strengths: [],
       warnings: ['Data candle historis belum cukup untuk audit penuh.'],
@@ -746,6 +782,7 @@ export function analyzeFuturesSetupReadiness(params: {
     macdBull,
     macdBear,
     poiAnalysis,
+    zoneReaction,
     isLiquidationBeforeSl,
     blendedNetRR,
     newsCondition,
@@ -785,6 +822,7 @@ export function analyzeFuturesSetupReadiness(params: {
     divergence,
     structureLabel: structureLabelMap[structure.structure],
     poiAnalysis,
+    zoneReaction,
     autoChecklist: activeSnap.autoChecklist,
     strengths: activeSnap.strengths,
     warnings: activeSnap.warnings,

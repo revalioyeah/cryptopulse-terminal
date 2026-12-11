@@ -13,6 +13,7 @@ import type { CryptoNewsItem } from './adapters/newsAdapter';
 import {
   type HtfRegimeAnalysis,
   type PoiZone,
+  type ZoneReactionAnalysis,
   calculateADX,
   calculateCandleVolumeRatio,
   calculateRSI,
@@ -20,6 +21,7 @@ import {
   detectPoiZones,
   detectRsiDivergence,
   evaluateHtfRegime,
+  evaluateZoneReaction,
 } from './indicators';
 import { type CoinNewsCondition, evaluateCoinNewsCondition } from './newsIntelligence';
 import {
@@ -74,6 +76,9 @@ export interface CoinMarketBriefing {
   volTone: string;
   divergence: 'BULLISH' | 'BEARISH' | 'NONE';
   htfRegime: HtfRegimeAnalysis;
+  zoneReaction: ZoneReactionAnalysis;
+  bounceBadge?: string;
+  recommendedRiskPct: number;
   minSafeSlPct: number;
   smartFutures: SmartFuturesLevels;
   bestLongPoi: PoiZone;
@@ -167,6 +172,7 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
   const rsiSeries = calculateRSI(closed, 14);
   const divergence = detectRsiDivergence(closed, rsiSeries);
   const poi = detectPoiZones(closed, livePrice);
+  const zoneReaction = evaluateZoneReaction(closed, livePrice, poi, rsiSeries);
 
   const atrPct = Number(((summary.atr14 / livePrice) * 100).toFixed(2));
   const distFromEma20Atr =
@@ -176,13 +182,27 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
   const bullMtf = mtfItems.filter((m) => m.trend === 'Bullish').length;
   const bearMtf = mtfItems.filter((m) => m.trend === 'Bearish').length;
 
-  // Determine lean direction objectively (HTF extreme overrides weak score in Sideways Mode Range)
+  // Determine lean direction objectively:
+  // 1) Active Demand Bounce with concrete rejection proof flips bearish drift -> LONG bounce opportunity!
+  // 2) Active Supply Rejection flips bullish drift -> SHORT rejection opportunity!
+  // 3) HTF Sideways extreme overrides weak score in Mode Range.
   let leanDirection: TradeDirection = summary.score >= 0 ? 'LONG' : 'SHORT';
-  if (htfRegime.isSideways) {
+  if (zoneReaction.isDemandBounce && !zoneReaction.isSupplyRejection) {
+    leanDirection = 'LONG';
+  } else if (zoneReaction.isSupplyRejection && !zoneReaction.isDemandBounce) {
+    leanDirection = 'SHORT';
+  } else if (htfRegime.isSideways) {
     if (htfRegime.isAtRangeBottom) leanDirection = 'LONG';
     else if (htfRegime.isAtRangeTop) leanDirection = 'SHORT';
   }
   const isLong = leanDirection === 'LONG';
+  const isActiveBounce = isLong ? zoneReaction.isDemandBounce : zoneReaction.isSupplyRejection;
+  const isStrongBounce = isLong
+    ? zoneReaction.isStrongDemandBounce
+    : zoneReaction.isStrongSupplyRejection;
+  const bounceProofs = isLong
+    ? zoneReaction.demandRejectionProofs
+    : zoneReaction.supplyRejectionProofs;
 
   const newsCondition =
     precomputedNewsCondition ??
@@ -348,6 +368,35 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     });
   }
 
+  // 3b. Zone Reaction Guard (Demand Bounce Opportunity / Anti-Short at Demand)
+  if (isActiveBounce) {
+    watchpoints.push({
+      id: 'zone-bounce-active',
+      tone: isStrongBounce ? 'good' : 'warn',
+      category: isLong ? 'Demand Bounce' : 'Supply Reject',
+      title: `${isLong ? 'Peluang DEMAND BOUNCE' : 'Peluang SUPPLY REJECT'} (${bounceProofs.slice(0, 2).join(' + ')})`,
+      detail: isStrongBounce
+        ? `Harga merespons kuat di zona ${isLong ? 'Demand' : 'Supply'} (${formatPrice(isLong ? zoneReaction.demandZone.entryPrice : zoneReaction.supplyZone.entryPrice)}). Layak pantau ${leanDirection} (Risk 1%) dengan target realistis TP1/TP2 di EMA20/${isLong ? 'Supply' : 'Demand'}.`
+        : `Muncul bukti penolakan di zona ${isLong ? 'Demand' : 'Supply'}. Gunakan Risk 0.5% jika melawan tren besar HTF dan ambil profit bertahap di TP1/TP2.`,
+    });
+  } else if (!isLong && zoneReaction.atDemandZone) {
+    watchpoints.push({
+      id: 'short-at-demand-warn',
+      tone: 'danger',
+      category: 'Zona Lawan',
+      title: `Jangan Short di Area Demand (Jarak ${zoneReaction.distToDemandPct}%)`,
+      detail: `Harga live sudah menyentuh/dekat Demand kuat (${formatPrice(zoneReaction.demandZone.zoneHigh)}). Tunggu pantulan retest ke Supply POI di atas atau pantau bukti reject untuk LONG.`,
+    });
+  } else if (isLong && zoneReaction.atSupplyZone) {
+    watchpoints.push({
+      id: 'long-at-supply-warn',
+      tone: 'danger',
+      category: 'Zona Lawan',
+      title: `Jangan Long di Area Supply (Jarak ${zoneReaction.distToSupplyPct}%)`,
+      detail: `Harga live sudah menyentuh/dekat Supply kuat (${formatPrice(zoneReaction.supplyZone.zoneLow)}). Tunggu koreksi sehat ke Demand POI di bawah sebelum masuk LONG.`,
+    });
+  }
+
   // 4. Anti-FOMO / Overextended & Anti-Wick SL Guardrail
   if (isOverextended) {
     watchpoints.push({
@@ -472,6 +521,24 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
   let actionHeadline = `Tunggu Pullback ke Zona Limit ${leanDirection}`;
   let actionOneLiner = `Struktur condong ${leanDirection}, tapi harga belum ideal untuk masuk langsung. Pasang antrean Limit di ${formatPrice(smartFutures.entry1)} (${poiQualityName}).`;
 
+  const recommendedRiskPct = Math.min(
+    newsCondition.futuresAdjustment.recommendedRiskCap,
+    isActiveBounce
+      ? isStrongBounce || htfAligned || atRangeExtreme
+        ? 1.0
+        : 0.5
+      : 1.0,
+  );
+  const bounceBadge = isActiveBounce
+    ? isLong
+      ? isStrongBounce
+        ? 'DEMAND BOUNCE (KUAT · 1%)'
+        : 'DEMAND BOUNCE (0.5%)'
+      : isStrongBounce
+        ? 'SUPPLY REJECT (KUAT · 1%)'
+        : 'SUPPLY REJECT (0.5%)'
+    : undefined;
+
   if (newsCondition.regime === 'CRITICAL_RISK' && isLong) {
     futuresGate = 'SKIP';
     futuresGateLabel = 'SKIP · BAHAYA NEWS';
@@ -479,6 +546,29 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     actionTone = 'warn';
     actionHeadline = newsCondition.headline;
     actionOneLiner = newsCondition.actionAdvice;
+  } else if (isActiveBounce && !fundingCrowded) {
+    futuresGate = 'LAYAK_LIMIT';
+    futuresGateLabel = bounceBadge ?? `DEMAND BOUNCE · ${leanDirection}`;
+    actionBadge = isLong ? 'DEMAND BOUNCE (LONG)' : 'SUPPLY REJECT (SHORT)';
+    actionTone = isLong ? 'bull' : 'bear';
+    actionHeadline = isLong
+      ? `Peluang Pantulan Demand: ${bounceProofs.slice(0, 2).join(' + ')}`
+      : `Peluang Penolakan Supply: ${bounceProofs.slice(0, 2).join(' + ')}`;
+    actionOneLiner = `Harga bereaksi di zona ${isLong ? 'Demand' : 'Supply'} (${formatPrice(smartFutures.entry1)}). Risk disarankan ${recommendedRiskPct}%, SL aman ${formatPrice(smartFutures.stopLoss)} (${smartFutures.slPercent}%), target realistis TP1 ${formatPrice(smartFutures.tp1)} & TP2 ${formatPrice(smartFutures.tp2)}.`;
+  } else if (!isLong && zoneReaction.atDemandZone) {
+    futuresGate = 'SKIP';
+    futuresGateLabel = 'SKIP · SUDAH DI DEMAND';
+    actionBadge = 'JANGAN SHORT DI DEMAND';
+    actionTone = 'warn';
+    actionHeadline = `Harga Sudah Menyentuh Area Demand — Jangan Kejar SHORT`;
+    actionOneLiner = `Sisa ruang turun sempit (jarak ke Demand ${zoneReaction.distToDemandPct}%). Tunggu pantulan naik ke Supply POI ${formatPrice(smartFutures.entry1)} untuk SHORT, atau tunggu bukti penolakan Demand untuk LONG.`;
+  } else if (isLong && zoneReaction.atSupplyZone) {
+    futuresGate = 'SKIP';
+    futuresGateLabel = 'SKIP · SUDAH DI SUPPLY';
+    actionBadge = 'JANGAN LONG DI SUPPLY';
+    actionTone = 'warn';
+    actionHeadline = `Harga Sudah Menyentuh Area Supply — Jangan Kejar LONG`;
+    actionOneLiner = `Sisa ruang naik sempit (jarak ke Supply ${zoneReaction.distToSupplyPct}%). Tunggu koreksi sehat ke Demand POI ${formatPrice(smartFutures.entry1)} sebelum masuk LONG.`;
   } else if (htfMiddleChop || isLocalChop) {
     futuresGate = 'SKIP';
     futuresGateLabel = 'SKIP · SIDEWAYS';
@@ -752,6 +842,9 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     volTone,
     divergence,
     htfRegime,
+    zoneReaction,
+    bounceBadge,
+    recommendedRiskPct,
     minSafeSlPct,
     smartFutures,
     bestLongPoi: poi.bestLongPoi,

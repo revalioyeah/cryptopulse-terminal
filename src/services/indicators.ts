@@ -1028,3 +1028,191 @@ export function detectPoiZones(closedCandles: Candle[], livePrice: number): PoiA
     swingLow: roundSig(swingLow),
   };
 }
+
+export interface ZoneReactionAnalysis {
+  /** Harga live berada di dalam atau ≤ 1.8% di atas zona Demand kuat (OB / S-R Flip) */
+  atDemandZone: boolean;
+  /** Harga live berada di dalam atau ≤ 1.8% di bawah zona Supply kuat (OB / S-R Flip) */
+  atSupplyZone: boolean;
+  /** Jarak positif (%) harga live ke batas atas Demand terdekat (0 jika sedang di dalam Demand) */
+  distToDemandPct: number;
+  /** Jarak positif (%) harga live ke batas bawah Supply terdekat (0 jika sedang di dalam Supply) */
+  distToSupplyPct: number;
+  demandZone: PoiZone;
+  supplyZone: PoiZone;
+  demandHasFvg: boolean;
+  supplyHasFvg: boolean;
+  /** Bukti penolakan konkret di area Demand (anti tangkap pisau jatuh) */
+  demandRejectionProofs: string[];
+  /** Bukti penolakan konkret di area Supply */
+  supplyRejectionProofs: string[];
+  /** True jika harga di Demand kuat + minimal 1 bukti penolakan nyata */
+  isDemandBounce: boolean;
+  /** True jika Demand OB+FVG atau ≥2 bukti penolakan kuat */
+  isStrongDemandBounce: boolean;
+  /** True jika harga di Supply kuat + minimal 1 bukti penolakan nyata */
+  isSupplyRejection: boolean;
+  /** True jika Supply OB+FVG atau ≥2 bukti penolakan kuat */
+  isStrongSupplyRejection: boolean;
+}
+
+/**
+ * Mengevaluasi apakah harga live sedang berada di area Demand/Supply kuat
+ * sekaligus mendeteksi bukti penolakan nyata (Liquidity Sweep, Rejection Wick,
+ * RSI Divergence, RSI Oversold Rebound, atau Candle Reclaim) agar:
+ * 1) Sinyal SHORT dicegah saat harga sudah mentok di area Demand (dan sebaliknya).
+ * 2) Peluang LONG Demand Bounce terdeteksi lebih awal tanpa asal tangkap pisau jatuh.
+ */
+export function evaluateZoneReaction(
+  closedCandles: Candle[],
+  livePrice: number,
+  poiAnalysis: PoiAnalysisResult,
+  rsiSeries?: Array<{ time: number; value: number }>,
+): ZoneReactionAnalysis {
+  const safePrice = Math.max(livePrice, 1e-8);
+  const strongDemand =
+    poiAnalysis.bullishZones.find((z) => z.kind === 'OB' || z.kind === 'SR_FLIP') ??
+    poiAnalysis.bestLongPoi;
+  const strongSupply =
+    poiAnalysis.bearishZones.find((z) => z.kind === 'OB' || z.kind === 'SR_FLIP') ??
+    poiAnalysis.bestShortPoi;
+
+  const isDemandStructural = strongDemand.kind === 'OB' || strongDemand.kind === 'SR_FLIP' || strongDemand.kind === 'OTE';
+  const isSupplyStructural = strongSupply.kind === 'OB' || strongSupply.kind === 'SR_FLIP' || strongSupply.kind === 'OTE';
+
+  const distToDemandPct =
+    safePrice <= strongDemand.zoneHigh
+      ? 0
+      : Number((((safePrice - strongDemand.zoneHigh) / safePrice) * 100).toFixed(2));
+  const distToSupplyPct =
+    safePrice >= strongSupply.zoneLow
+      ? 0
+      : Number((((strongSupply.zoneLow - safePrice) / safePrice) * 100).toFixed(2));
+
+  const atDemandZone =
+    isDemandStructural &&
+    safePrice >= strongDemand.zoneLow * 0.99 &&
+    distToDemandPct <= 1.8;
+  const atSupplyZone =
+    isSupplyStructural &&
+    safePrice <= strongSupply.zoneHigh * 1.01 &&
+    distToSupplyPct <= 1.8;
+
+  const demandRejectionProofs: string[] = [];
+  const supplyRejectionProofs: string[] = [];
+
+  if (closedCandles.length >= 16) {
+    const atrArr = calculateATR(closedCandles, 14);
+    const atr14 = atrArr[atrArr.length - 1]?.value ?? safePrice * 0.015;
+    const rsi = rsiSeries && rsiSeries.length >= 5 ? rsiSeries : calculateRSI(closedCandles, 14);
+    const divergence = detectRsiDivergence(closedCandles, rsi);
+
+    const lastBar = closedCandles[closedCandles.length - 1];
+    const prevBar = closedCandles[closedCandles.length - 2] ?? lastBar;
+    const recentBars = [lastBar, prevBar];
+
+    // 1. Liquidity Sweep Reclaim
+    if (poiAnalysis.liquiditySweep === 'BULLISH_SWEEP') {
+      demandRejectionProofs.push('Bullish Liquidity Sweep');
+    }
+    if (poiAnalysis.liquiditySweep === 'BEARISH_SWEEP') {
+      supplyRejectionProofs.push('Bearish Liquidity Sweep');
+    }
+
+    // 2. RSI Divergence
+    if (divergence === 'BULLISH') {
+      demandRejectionProofs.push('Bullish RSI Divergence');
+    }
+    if (divergence === 'BEARISH') {
+      supplyRejectionProofs.push('Bearish RSI Divergence');
+    }
+
+    // 3. Rejection Wick on last 2 closed candles (long tail + close away from extreme)
+    const hasLowerRejectionWick = recentBars.some((bar) => {
+      const range = Math.max(bar.high - bar.low, 1e-9);
+      const lowerWick = Math.min(bar.open, bar.close) - bar.low;
+      const lowerRatio = lowerWick / range;
+      return (
+        range >= atr14 * 0.65 &&
+        lowerRatio >= 0.45 &&
+        bar.close >= bar.low + range * 0.48
+      );
+    });
+    if (hasLowerRejectionWick) {
+      demandRejectionProofs.push('Ekor Penolakan Bawah (Rejection Wick)');
+    }
+
+    const hasUpperRejectionWick = recentBars.some((bar) => {
+      const range = Math.max(bar.high - bar.low, 1e-9);
+      const upperWick = bar.high - Math.max(bar.open, bar.close);
+      const upperRatio = upperWick / range;
+      return (
+        range >= atr14 * 0.65 &&
+        upperRatio >= 0.45 &&
+        bar.close <= bar.high - range * 0.48
+      );
+    });
+    if (hasUpperRejectionWick) {
+      supplyRejectionProofs.push('Ekor Penolakan Atas (Rejection Wick)');
+    }
+
+    // 4. RSI Oversold Rebound / Overbought Rollover
+    const lastRsi = rsi[rsi.length - 1]?.value ?? 50;
+    const prevRsi = rsi[rsi.length - 2]?.value ?? lastRsi;
+    const minRecentRsi = Math.min(...rsi.slice(-4).map((p) => p.value));
+    const maxRecentRsi = Math.max(...rsi.slice(-4).map((p) => p.value));
+
+    if (minRecentRsi <= 36 && lastRsi > prevRsi + 0.7 && lastBar.close >= lastBar.open) {
+      demandRejectionProofs.push(`RSI Oversold Rebound (${lastRsi.toFixed(0)})`);
+    }
+    if (maxRecentRsi >= 64 && lastRsi < prevRsi - 0.7 && lastBar.close <= lastBar.open) {
+      supplyRejectionProofs.push(`RSI Overbought Rollover (${lastRsi.toFixed(0)})`);
+    }
+
+    // 5. Bullish/Bearish Reclaim Candle (engulfing / close beyond prior candle)
+    if (
+      lastBar.close > lastBar.open &&
+      lastBar.close > prevBar.high &&
+      prevBar.close <= prevBar.open
+    ) {
+      demandRejectionProofs.push('Candle Reclaim Bullish');
+    }
+    if (
+      lastBar.close < lastBar.open &&
+      lastBar.close < prevBar.low &&
+      prevBar.close >= prevBar.open
+    ) {
+      supplyRejectionProofs.push('Candle Reclaim Bearish');
+    }
+  }
+
+  const demandHasFvg = Boolean(strongDemand.hasFvgConfluence);
+  const supplyHasFvg = Boolean(strongSupply.hasFvgConfluence);
+
+  const isDemandBounce = atDemandZone && demandRejectionProofs.length >= 1;
+  const isStrongDemandBounce =
+    isDemandBounce &&
+    ((strongDemand.kind === 'OB' && demandHasFvg) || demandRejectionProofs.length >= 2);
+
+  const isSupplyRejection = atSupplyZone && supplyRejectionProofs.length >= 1;
+  const isStrongSupplyRejection =
+    isSupplyRejection &&
+    ((strongSupply.kind === 'OB' && supplyHasFvg) || supplyRejectionProofs.length >= 2);
+
+  return {
+    atDemandZone,
+    atSupplyZone,
+    distToDemandPct,
+    distToSupplyPct,
+    demandZone: strongDemand,
+    supplyZone: strongSupply,
+    demandHasFvg,
+    supplyHasFvg,
+    demandRejectionProofs,
+    supplyRejectionProofs,
+    isDemandBounce,
+    isStrongDemandBounce,
+    isSupplyRejection,
+    isStrongSupplyRejection,
+  };
+}

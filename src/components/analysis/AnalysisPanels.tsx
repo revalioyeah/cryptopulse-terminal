@@ -578,12 +578,13 @@ export function AnalysisBriefingSidebar({
                       <span className="font-mono tabular-nums font-semibold text-[#EAECEF]">
                         {briefing.smartFutures.recommendedLeverage}x
                       </span>
-                      {briefing.newsCondition.regime !== 'NEUTRAL' && (
+                      {(briefing.newsCondition.regime !== 'NEUTRAL' ||
+                        briefing.bounceBadge !== undefined) && (
                         <>
                           {' '}
                           · Risk ≤{' '}
                           <span className="font-mono tabular-nums font-semibold text-[#F0B90B]">
-                            {briefing.newsCondition.futuresAdjustment.recommendedRiskCap}%
+                            {briefing.recommendedRiskPct}%
                           </span>
                         </>
                       )}
@@ -607,8 +608,7 @@ export function AnalysisBriefingSidebar({
                             tp2: briefing.smartFutures.tp2,
                             tp3: briefing.smartFutures.tp3,
                             poiLabel: briefing.smartFutures.poiLabel,
-                            riskPercent:
-                              briefing.newsCondition.futuresAdjustment.recommendedRiskCap,
+                            riskPercent: briefing.recommendedRiskPct,
                             leverage: briefing.smartFutures.recommendedLeverage,
                             notes: `Analisa ${briefing.timeframe.toUpperCase()} (${briefing.futuresGateLabel} · ${briefing.newsCondition.badgeLabel}) · ${briefing.smartFutures.poiLabel} · SL ${briefing.smartFutures.slBasisLabel}`,
                           })

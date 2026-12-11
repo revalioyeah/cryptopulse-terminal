@@ -105,6 +105,8 @@ function formatPatternTag(pattern?: string): string | null {
   if (!pattern) return null;
   if (pattern === 'OB_FVG') return 'OB+FVG';
   if (pattern === 'SR_FLIP') return 'S-R Flip';
+  if (pattern === 'DEMAND_BOUNCE') return 'Demand Bounce';
+  if (pattern === 'SUPPLY_REJECTION') return 'Supply Reject';
   if (pattern === 'EMA_VWAP_PULLBACK') return 'EMA/VWAP';
   if (pattern === 'OB') return 'Order Block';
   if (pattern === 'OTE') return 'Fib OTE';
@@ -893,10 +895,22 @@ export function AutoSignalBotPanel() {
                             >
                               {a.direction}
                             </span>
-                            {patternTag && (
-                              <span className="rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] font-semibold text-[#EAECEF]">
-                                {patternTag}
+                            {a.bounceBadge ? (
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                  a.direction === 'LONG'
+                                    ? 'border-[#00C087]/40 bg-[#00C087]/15 text-[#00C087]'
+                                    : 'border-[#F6465D]/40 bg-[#F6465D]/15 text-[#F6465D]'
+                                }`}
+                              >
+                                ⚡ {a.bounceBadge}
                               </span>
+                            ) : (
+                              patternTag && (
+                                <span className="rounded bg-[#1E2329] px-1.5 py-0.5 text-[10px] font-semibold text-[#EAECEF]">
+                                  {patternTag}
+                                </span>
+                              )
                             )}
                             <span className="font-mono tabular-nums text-[11px] text-[#F0B90B]">
                               Skor {a.confluenceScore} · BT {a.backtestGrade} (PF {a.profitFactor}
@@ -983,6 +997,10 @@ export function AutoSignalBotPanel() {
                                 entryMode: 'LAYERING',
                                 entryPrice: a.poiEntryPrice,
                                 poiLabel: a.poiLabel,
+                                riskPercent: a.recommendedRiskPct,
+                                notes: a.bounceBadge
+                                  ? `${a.bounceBadge} (${lastFuturesReport.timeframe.toUpperCase()}) · ${a.rejectionProofs?.join(' + ') ?? a.poiLabel ?? ''}`
+                                  : undefined,
                               })
                             }
                             className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#F0B90B]/15 px-2.5 text-[11px] font-semibold text-[#F0B90B] hover:bg-[#F0B90B] hover:text-[#0B0E11]"
