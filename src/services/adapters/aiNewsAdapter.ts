@@ -12,24 +12,26 @@ export interface AiNewsSynthesisResult {
 export const ELECTRONHUB_API_BASE = 'https://api.electronhub.ai/v1';
 
 /**
- * Default model cascade on ElectronHub:
- * Gemini 4 Hydrogen primary, with automatic fallback if a model hits 429/503/404.
+ * Default model cascade on ElectronHub (100% compatible with Free & Paid tiers):
+ * Uses non-premium `:free` flagship models first so users never burn RPM on 402/403 retries.
+ * Paid/Premium models (gemini-4-hydrogen, claude-sonnet-4-6, gpt-5.4-mini, auto) remain 1-click presets.
  */
 export const ELECTRONHUB_DEFAULT_MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'deepseek-v3.1',
-  'gpt-5.4-mini',
+  'deepseek-v4.1-flash:free',
+  'gemma-4-31b-it:free',
 ] as const;
 
 export const ELECTRONHUB_QUICK_MODELS: ReadonlyArray<{ id: string; label: string; hint: string }> = [
-  { id: '', label: 'Default (Gemini 4 + Fallback)', hint: 'gemini-4-hydrogen → 3.8-flash → deepseek-v3.1 → gpt-5.4-mini' },
-  { id: 'auto', label: 'Auto Router', hint: 'ElectronHub otomatis pilih model terbaik' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Cepat & tajam' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', hint: 'Super cepat & stabil' },
-  { id: 'deepseek-v3.1', label: 'DeepSeek V3.1', hint: 'Analisa teknikal kuat' },
-  { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', hint: 'Penalaran risiko sangat rapi' },
-  { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', hint: 'JSON sangat konsisten' },
+  { id: '', label: 'Default (Free Aman)', hint: 'deepseek-v4.1-flash:free → gemma-4-31b-it:free (cocok Free & Paid)' },
+  { id: 'deepseek-v4.1-flash:free', label: 'DeepSeek V4.1 (Free)', hint: 'Gratis · cepat & tajam' },
+  { id: 'deepseek-v3.2:free', label: 'DeepSeek V3.2 (Free)', hint: 'Gratis · analisa mendalam' },
+  { id: 'gemma-4-31b-it:free', label: 'Gemma 4 31B (Free)', hint: 'Gratis · keluarga Google Gemma 4' },
+  { id: 'gpt-oss-120b:free', label: 'GPT OSS 120B (Free)', hint: 'Gratis · model besar 120B' },
+  { id: 'auto', label: 'Auto Router', hint: 'ElectronHub Auto Router (butuh saldo/plan)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Premium · sangat tajam' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Lite', hint: 'Standard · sangat cepat' },
+  { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', hint: 'Premium · penalaran risiko rapi' },
+  { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', hint: 'Standard · JSON konsisten' },
 ];
 
 const NON_CHAT_MODEL_RE =
@@ -40,6 +42,29 @@ const REASONING_NO_TEMP_RE = /(thinking|reasoner|deepseek-r1|^o[134](-|$))/i;
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
 let cachedModels: { fetchedAt: number; models: string[] } | null = null;
 const MODELS_CACHE_TTL_MS = 15 * 60_000;
+let electronHubRateLimitUntilMs = 0;
+
+/**
+ * Parses retry cooldown seconds from ElectronHub 429 messages (e.g. "Try again in 96 seconds.").
+ */
+export function parseRateLimitWaitSeconds(message: string, retryAfterHeader?: string | null): number {
+  const fromHeader = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : Number.NaN;
+  if (Number.isFinite(fromHeader) && fromHeader > 0) {
+    return Math.min(fromHeader, 300);
+  }
+  const match = message.match(/try again in\s+(\d+)\s*s/i);
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(parsed, 300);
+    }
+  }
+  return 60;
+}
+
+export function resetElectronHubRateLimitGuard(): void {
+  electronHubRateLimitUntilMs = 0;
+}
 
 function stripThinkingTags(raw: string): string {
   return raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
@@ -154,6 +179,7 @@ export async function callAiProviderText(
   prompt: string,
   timeoutMs = 24_000,
   maxTokens = 1600,
+  singleAttempt = false,
 ): Promise<{ ok: true; text: string; providerLabel: string } | { ok: false; error: string }> {
   const apiKey = (config.apiKey ?? '').trim();
   if (!apiKey) {
@@ -175,10 +201,23 @@ export async function callAiProviderText(
     };
   }
 
+  // Client-side cooldown guard so we never hammer ElectronHub during its 3-minute 429 lockout
+  const nowMs = Date.now();
+  if (electronHubRateLimitUntilMs > nowMs) {
+    const waitSec = Math.max(1, Math.ceil((electronHubRateLimitUntilMs - nowMs) / 1000));
+    return {
+      ok: false,
+      error: `Cooldown rate-limit ElectronHub masih aktif — tunggu ${waitSec} detik lagi agar tidak kena blokir ulang (Free tier maks 5 req/menit).`,
+    };
+  }
+
   const customModel = config.model?.trim() ?? '';
-  const modelsToTry: string[] = customModel
-    ? [customModel, ...ELECTRONHUB_DEFAULT_MODELS.filter((m) => m !== customModel)]
-    : [...ELECTRONHUB_DEFAULT_MODELS];
+  // Cap at max 2 attempts (or 1 for Test Koneksi) to protect ElectronHub's 5 RPM Free tier!
+  const modelsToTry: string[] = singleAttempt
+    ? [customModel || ELECTRONHUB_DEFAULT_MODELS[0]]
+    : customModel
+      ? [customModel, ELECTRONHUB_DEFAULT_MODELS[0]].filter((m, idx, arr) => arr.indexOf(m) === idx)
+      : [...ELECTRONHUB_DEFAULT_MODELS];
 
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
@@ -215,24 +254,42 @@ export async function callAiProviderText(
 
       if (!res.ok) {
         let detail = '';
+        let rawMsg = '';
         try {
           const errJson = (await res.json()) as {
             error?: { message?: string };
             message?: string;
           };
-          const msg = errJson.error?.message || errJson.message;
-          if (msg) detail = ` (${msg.slice(0, 140)})`;
+          rawMsg = errJson.error?.message || errJson.message || '';
+          if (rawMsg) detail = ` (${rawMsg.slice(0, 140)})`;
         } catch {
           // ignore non-json error body
         }
-        lastErr = `ElectronHub HTTP ${res.status}${detail || ' — periksa API Key (ek-...) atau kuota ElectronHub.'}`;
 
-        // Immediately return on auth errors (401/403) since switching models won't fix an invalid key
-        if (res.status === 401 || res.status === 403) {
-          return { ok: false, error: lastErr };
+        // CRITICAL: On HTTP 429 (account-wide RPM lockout), STOP IMMEDIATELY — NEVER loop fallback models!
+        if (res.status === 429) {
+          const waitSec = parseRateLimitWaitSeconds(rawMsg, res.headers.get('Retry-After'));
+          electronHubRateLimitUntilMs = Date.now() + waitSec * 1000;
+          return {
+            ok: false,
+            error: `ElectronHub Rate Limit (HTTP 429) — tunggu ${waitSec} detik lagi sebelum klik ulang. (Free tier: maks 5 req/menit; jika terlampaui ada jeda otomatis 3 menit).`,
+          };
         }
 
-        const shouldFallback = res.status === 400 || res.status === 404 || res.status === 429 || res.status >= 500;
+        // Stop immediately on auth / credit / tier errors (401/402/403) — do not burn RPM retrying
+        if (res.status === 401 || res.status === 402 || res.status === 403) {
+          const hint =
+            res.status === 402 || /credit|balance|premium|tier|plan/i.test(rawMsg)
+              ? ' Coba pilih model gratis (:free) seperti deepseek-v4.1-flash:free.'
+              : '';
+          return {
+            ok: false,
+            error: `ElectronHub HTTP ${res.status}${detail || ' — periksa API Key (ek-...) atau paket ElectronHub.'}${hint}`,
+          };
+        }
+
+        lastErr = `ElectronHub HTTP ${res.status}${detail || ' — model sedang tidak tersedia.'}`;
+        const shouldFallback = res.status === 404 || res.status >= 500;
         if (shouldFallback && modelsToTry.length > 1) {
           continue;
         }
@@ -246,8 +303,9 @@ export async function callAiProviderText(
       };
       const text = extractChatCompletionText(data.choices?.[0]);
       if (!text) {
-        lastErr = `Respons model ${model} kosong — mencoba fallback berikutnya.`;
-        continue;
+        lastErr = `Respons model ${model} kosong — coba klik ulang atau ganti model lain.`;
+        if (modelsToTry.length > 1) continue;
+        return { ok: false, error: lastErr };
       }
 
       const activeModelLabel = routedModel || data.model?.trim() || model;
@@ -273,11 +331,13 @@ export async function callAiProviderText(
 export async function testAiNewsConnection(
   config: AiNewsConfig,
 ): Promise<{ ok: boolean; message: string }> {
+  // Always use singleAttempt=true (1 exact request) so Test Koneksi never triggers 5 RPM lockout
   const res = await callAiProviderText(
     config,
     'Balas singkat dalam JSON: {"impact":"NEUTRAL","summary":"Koneksi AI ElectronHub CryptoPulse aktif.","setupTip":"Siap menganalisa pasar & berita kripto."}',
     15_000,
     400,
+    true,
   );
   if (!res.ok) return { ok: false, message: res.error };
   return { ok: true, message: `Terhubung ke ${res.providerLabel}!` };

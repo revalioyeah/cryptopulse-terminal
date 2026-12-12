@@ -1390,13 +1390,14 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
   it('preserves local ElectronHub API key & model when Cloud Sync merges an empty or legacy remote aiNewsConfig', async () => {
     const { mergeCloudPayloads } = await import('../syncService');
     const { buildBackupPayload } = await import('../backupService');
-    const { ELECTRONHUB_DEFAULT_MODELS } = await import('../adapters/aiNewsAdapter');
+    const { ELECTRONHUB_DEFAULT_MODELS, parseRateLimitWaitSeconds } = await import(
+      '../adapters/aiNewsAdapter'
+    );
     const basePayload = buildBackupPayload(true);
 
-    expect(ELECTRONHUB_DEFAULT_MODELS[0]).toBe('gemini-4-hydrogen');
-    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('gemini-3.8-flash');
-    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('deepseek-v3.1');
-    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('gpt-5.4-mini');
+    expect(ELECTRONHUB_DEFAULT_MODELS[0]).toBe('deepseek-v4.1-flash:free');
+    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('gemma-4-31b-it:free');
+    expect(parseRateLimitWaitSeconds('Rate limit exceeded. Try again in 96 seconds.')).toBe(96);
 
     const local = {
       ...basePayload,

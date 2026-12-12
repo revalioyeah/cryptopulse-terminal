@@ -1267,11 +1267,7 @@ export function SettingsBackupModal() {
                     ))}
                   </datalist>
                   <p className="mt-1 text-[10px] text-[#848E9C]">
-                    Ketik untuk mencari dari {ehModels.length > 0 ? ehModels.length : '500+'} model live ElectronHub. Jika model sedang penuh/429/503, sistem otomatis fallback ke{' '}
-                    <span className="font-mono text-[#B7BDC6]">
-                      {ELECTRONHUB_DEFAULT_MODELS.join(' → ')}
-                    </span>
-                    .
+                    Ketik untuk mencari dari {ehModels.length > 0 ? ehModels.length : '500+'} model live ElectronHub. Model bertanda <span className="font-mono text-[#00C087]">:free</span> gratis untuk akun Free maupun berbayar. Akun Free memiliki batas <strong>5 request/menit</strong> (cooldown otomatis bila HTTP 429).
                   </p>
                 </div>
               </div>

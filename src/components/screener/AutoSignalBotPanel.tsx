@@ -143,7 +143,7 @@ export function AutoSignalBotPanel() {
   const isAiKeyReady = aiNewsConfig.enabled && activeAiKey.length > 0;
   const aiProviderName = aiNewsConfig.model?.trim()
     ? `ElectronHub (${aiNewsConfig.model.trim()})`
-    : 'ElectronHub (Gemini 4)';
+    : 'ElectronHub (Free Aman)';
   const aiAutoRankOn = scannerConfig.aiAutoRank !== false;
   const aiGateOn = Boolean(scannerConfig.aiGateEnabled);
 
