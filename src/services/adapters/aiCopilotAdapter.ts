@@ -112,15 +112,19 @@ async function runCachedCopilot(
   forceRefresh = false,
 ): Promise<{ ok: true; result: AiCopilotResponse } | { ok: false; error: string }> {
   if (!config.enabled || !config.apiKey.trim()) {
-    return { ok: false, error: 'AI Co-Pilot belum aktif — isi API Key di Settings → AI Co-Pilot.' };
+    return {
+      ok: false,
+      error: 'AI Co-Pilot belum aktif — isi API Key ElectronHub di Settings → AI Co-Pilot.',
+    };
   }
-  const fullKey = `${config.provider}:${cacheKey}`;
+  const modelKey = config.model?.trim() || 'default';
+  const fullKey = `electronhub:${modelKey}:${cacheKey}`;
   const cached = copilotCache.get(fullKey);
   if (!forceRefresh && cached && Date.now() - cached.generatedAt < CACHE_TTL_MS) {
     return { ok: true, result: cached };
   }
 
-  const res = await callAiProviderText(config, prompt, 28_000, 1200);
+  const res = await callAiProviderText(config, prompt, 28_000, 1600);
   if (!res.ok) return res;
 
   const parsed = parseAiCopilotJson(res.text, res.providerLabel);

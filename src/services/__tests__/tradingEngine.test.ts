@@ -1387,10 +1387,16 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     expect(readiness.longReadiness.strengths.some((s) => s.includes('DEMAND BOUNCE'))).toBe(true);
   });
 
-  it('preserves local Gemini & DeepSeek API keys when Cloud Sync merges an empty remote aiNewsConfig', async () => {
+  it('preserves local ElectronHub API key & model when Cloud Sync merges an empty or legacy remote aiNewsConfig', async () => {
     const { mergeCloudPayloads } = await import('../syncService');
     const { buildBackupPayload } = await import('../backupService');
+    const { ELECTRONHUB_DEFAULT_MODELS } = await import('../adapters/aiNewsAdapter');
     const basePayload = buildBackupPayload(true);
+
+    expect(ELECTRONHUB_DEFAULT_MODELS[0]).toBe('gemini-4-hydrogen');
+    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('gemini-3.8-flash');
+    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('deepseek-v3.1');
+    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('gpt-5.4-mini');
 
     const local = {
       ...basePayload,
@@ -1398,12 +1404,9 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
         ...basePayload.settings,
         aiNewsConfig: {
           enabled: true,
-          provider: 'DEEPSEEK' as const,
-          apiKey: 'sk-deepseek-local-key',
-          apiKeys: {
-            GEMINI: 'AQ.gemini-local-key',
-            DEEPSEEK: 'sk-deepseek-local-key',
-          },
+          provider: 'ELECTRONHUB' as const,
+          apiKey: 'ek-electronhub-local-key',
+          model: 'claude-sonnet-4-6',
         },
       },
     };
@@ -1413,18 +1416,17 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
         ...basePayload.settings,
         aiNewsConfig: {
           enabled: false,
-          provider: 'GEMINI' as const,
+          provider: 'ELECTRONHUB' as const,
           apiKey: '',
-          apiKeys: {},
+          model: '',
         },
       },
     };
 
     const merged = mergeCloudPayloads(local, remoteEmpty);
-    expect(merged.settings.aiNewsConfig?.provider).toBe('DEEPSEEK');
-    expect(merged.settings.aiNewsConfig?.apiKey).toBe('sk-deepseek-local-key');
-    expect(merged.settings.aiNewsConfig?.apiKeys?.GEMINI).toBe('AQ.gemini-local-key');
-    expect(merged.settings.aiNewsConfig?.apiKeys?.DEEPSEEK).toBe('sk-deepseek-local-key');
+    expect(merged.settings.aiNewsConfig?.provider).toBe('ELECTRONHUB');
+    expect(merged.settings.aiNewsConfig?.apiKey).toBe('ek-electronhub-local-key');
+    expect(merged.settings.aiNewsConfig?.model).toBe('claude-sonnet-4-6');
     expect(merged.settings.aiNewsConfig?.enabled).toBe(true);
   });
 

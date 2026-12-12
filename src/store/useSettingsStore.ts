@@ -91,49 +91,65 @@ const DEFAULT_CLOUD_SYNC: CloudSyncConfig = {
 
 const DEFAULT_AI_NEWS: AiNewsConfig = {
   enabled: false,
-  provider: 'GEMINI',
+  provider: 'ELECTRONHUB',
   apiKey: '',
-  apiKeys: {},
   model: '',
 };
+
+/**
+ * Normalizes any legacy multi-provider AI config (Gemini/DeepSeek/Yeta/Groq) cleanly to ElectronHub.
+ * Drops legacy non-ElectronHub keys (AQ./AIza/gsk_/etc.) so they are never sent to ElectronHub,
+ * while preserving valid ElectronHub keys and models.
+ */
+function normalizeElectronHubConfig(raw: Partial<AiNewsConfig> | undefined): AiNewsConfig {
+  if (!raw) return { ...DEFAULT_AI_NEWS };
+  const rawProvider = (raw.provider as string | undefined) ?? 'ELECTRONHUB';
+  const rawKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
+  const isElectronHubOrigin = rawProvider === 'ELECTRONHUB';
+  const looksLikeLegacyVendorKey =
+    rawKey.startsWith('AQ.') || rawKey.startsWith('AIza') || rawKey.startsWith('gsk_');
+
+  if (!isElectronHubOrigin) {
+    // Only keep key if it explicitly starts with ElectronHub's `ek-` prefix
+    const migratedKey = rawKey.startsWith('ek-') ? rawKey : '';
+    return {
+      ...DEFAULT_AI_NEWS,
+      enabled: Boolean(raw.enabled && migratedKey),
+      apiKey: migratedKey,
+      model: '',
+    };
+  }
+
+  const safeKey = looksLikeLegacyVendorKey ? '' : rawKey;
+  return {
+    ...DEFAULT_AI_NEWS,
+    ...raw,
+    provider: 'ELECTRONHUB',
+    apiKey: safeKey,
+    model: typeof raw.model === 'string' ? raw.model.trim() : '',
+    enabled: Boolean(raw.enabled),
+  };
+}
 
 function mergeAiNewsConfigSafe(
   local: AiNewsConfig | undefined,
   incoming: Partial<AiNewsConfig> | undefined,
 ): AiNewsConfig {
-  const base = { ...DEFAULT_AI_NEWS, ...(local ?? {}) };
+  const base = normalizeElectronHubConfig(local);
   if (!incoming) return base;
 
-  const mergedKeys: Partial<Record<AiNewsConfig['provider'], string>> = {
-    ...(base.apiKeys ?? {}),
-  };
-  if (base.apiKey.trim()) {
-    mergedKeys[base.provider] = base.apiKey.trim();
-  }
-  for (const [prov, val] of Object.entries(incoming.apiKeys ?? {})) {
-    const trimmed = typeof val === 'string' ? val.trim() : '';
-    if (trimmed) {
-      mergedKeys[prov as AiNewsConfig['provider']] = trimmed;
-    }
-  }
-
-  const nextProvider = incoming.provider ?? base.provider;
-  const incomingKey = typeof incoming.apiKey === 'string' ? incoming.apiKey.trim() : '';
-  if (incomingKey) {
-    mergedKeys[nextProvider] = incomingKey;
-  }
-
-  // Never wipe a non-empty local key with an empty incoming key from Cloud Sync / backup
-  const resolvedKey =
-    incomingKey || mergedKeys[nextProvider] || (nextProvider === base.provider ? base.apiKey : '');
+  const inc = normalizeElectronHubConfig(incoming);
+  // Never wipe a non-empty local ElectronHub API key with an empty incoming key from Cloud Sync / backup
+  const resolvedKey = inc.apiKey || base.apiKey;
+  const resolvedModel = inc.model || base.model || '';
 
   return {
     ...base,
-    ...incoming,
-    provider: nextProvider,
+    ...inc,
+    provider: 'ELECTRONHUB',
     apiKey: resolvedKey,
-    apiKeys: mergedKeys,
-    enabled: Boolean(incoming.enabled || (base.enabled && Boolean(resolvedKey))),
+    model: resolvedModel,
+    enabled: Boolean(inc.enabled || (base.enabled && Boolean(resolvedKey))),
   };
 }
 
@@ -217,34 +233,13 @@ export const useSettingsStore = create<SettingsState>()(
         })),
 
       updateAiNewsConfig: (partial) =>
-        set((state) => {
-          const prev = state.aiNewsConfig;
-          const nextProvider = partial.provider ?? prev.provider;
-          const nextKeys: Partial<Record<AiNewsConfig['provider'], string>> = {
-            ...(prev.apiKeys ?? {}),
-          };
-          if (prev.apiKey.trim()) {
-            nextKeys[prev.provider] = prev.apiKey.trim();
-          }
-
-          let nextKey = prev.apiKey;
-          if (partial.apiKey !== undefined) {
-            nextKey = partial.apiKey;
-            nextKeys[nextProvider] = partial.apiKey.trim();
-          } else if (partial.provider && partial.provider !== prev.provider) {
-            nextKey = nextKeys[nextProvider] ?? '';
-          }
-
-          return {
-            aiNewsConfig: {
-              ...prev,
-              ...partial,
-              provider: nextProvider,
-              apiKey: nextKey,
-              apiKeys: nextKeys,
-            },
-          };
-        }),
+        set((state) => ({
+          aiNewsConfig: {
+            ...state.aiNewsConfig,
+            ...partial,
+            provider: 'ELECTRONHUB',
+          },
+        })),
 
       toggleBeginnerMode: () =>
         set((state) => ({
@@ -321,10 +316,7 @@ export const useSettingsStore = create<SettingsState>()(
             ...DEFAULT_CLOUD_SYNC,
             ...(persisted.cloudSyncConfig ?? {}),
           },
-          aiNewsConfig: {
-            ...DEFAULT_AI_NEWS,
-            ...(persisted.aiNewsConfig ?? {}),
-          },
+          aiNewsConfig: normalizeElectronHubConfig(persisted.aiNewsConfig),
           demoCleanedV2: true,
         };
       },
@@ -363,10 +355,7 @@ export const useSettingsStore = create<SettingsState>()(
             ...DEFAULT_CLOUD_SYNC,
             ...(persisted.cloudSyncConfig ?? {}),
           },
-          aiNewsConfig: {
-            ...DEFAULT_AI_NEWS,
-            ...(persisted.aiNewsConfig ?? {}),
-          },
+          aiNewsConfig: normalizeElectronHubConfig(persisted.aiNewsConfig),
           demoCleanedV2: true,
           defaultWhalesSeededV1: true,
         };

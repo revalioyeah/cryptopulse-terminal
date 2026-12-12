@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Cloud,
@@ -18,7 +18,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
-import { testAiNewsConnection } from '../../services/adapters/aiNewsAdapter';
+import {
+  ELECTRONHUB_DEFAULT_MODELS,
+  ELECTRONHUB_QUICK_MODELS,
+  fetchElectronHubModels,
+  testAiNewsConnection,
+} from '../../services/adapters/aiNewsAdapter';
 import {
   detectTelegramChatId,
   testTelegramConnection,
@@ -86,6 +91,8 @@ export function SettingsBackupModal() {
   const [showGithubToken, setShowGithubToken] = useState(false);
   const [showAiKey, setShowAiKey] = useState(false);
   const [testingAi, setTestingAi] = useState(false);
+  const [ehModels, setEhModels] = useState<string[]>([]);
+  const [loadingEhModels, setLoadingEhModels] = useState(false);
   const [testing, setTesting] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [previewType, setPreviewType] = useState<FormatterTab>('FUTURES');
@@ -113,6 +120,28 @@ export function SettingsBackupModal() {
 
   const setActiveTab = (tab: SettingsModalTab) => {
     openSettingsModal(tab);
+  };
+
+  useEffect(() => {
+    if (!open || activeTab !== 'AI' || ehModels.length > 0) return;
+    let active = true;
+    void fetchElectronHubModels(false).then((list) => {
+      if (active) setEhModels(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, activeTab, ehModels.length]);
+
+  const handleRefreshEhModels = async () => {
+    setLoadingEhModels(true);
+    try {
+      const list = await fetchElectronHubModels(true);
+      setEhModels(list);
+      pushToast('Katalog Model Diperbarui', `${list.length} model chat ElectronHub siap dipilih.`, 'success');
+    } finally {
+      setLoadingEhModels(false);
+    }
   };
 
   const handleDetectChatId = async () => {
@@ -1132,14 +1161,16 @@ export function SettingsBackupModal() {
           {activeTab === 'AI' && (
             <div className="space-y-4">
               <div className="rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.06] p-3 text-xs text-[#D2E8F8]">
-                <p className="font-bold text-[#38BDF8]">AI Co-Pilot (Analisa, Setup, Screener &amp; Portofolio)</p>
+                <p className="font-bold text-[#38BDF8]">
+                  AI Co-Pilot Powered by ElectronHub (500+ Model dalam 1 API Key)
+                </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
-                  Satu API Key <strong>Gemini 4</strong>, <strong>DeepSeek</strong>, <strong>Yeta</strong>, atau <strong>Groq</strong> mengaktifkan tombol <strong>AI Co-Pilot</strong> (on-demand) di seluruh terminal: <strong>Ringkasan News AI</strong>, <strong>AI Second Opinion Analisa &amp; Setup</strong>, <strong>AI Top-3 Screener</strong>, dan <strong>AI Audit Portofolio &amp; Jurnal</strong>. Kunci disimpan terpisah per provider &amp; terlindungi saat Cloud Sync.
+                  Cukup 1 API Key <strong>ElectronHub</strong> (<code className="font-mono text-[#EAECEF]">ek-...</code>) untuk mengaktifkan seluruh fitur AI di terminal: <strong>Auto-Scanner Pro Tahap-2</strong>, <strong>Ringkasan News AI</strong>, <strong>Second Opinion Analisa &amp; Setup</strong>, <strong>Top-3 Screener</strong>, dan <strong>Audit Portofolio</strong>. Kunci terlindungi saat Cloud Sync.
                 </p>
               </div>
 
               <label className="flex min-h-[40px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3.5 py-2 text-xs text-[#EAECEF]">
-                <span>Aktifkan AI Co-Pilot (On-Demand)</span>
+                <span>Aktifkan AI Co-Pilot (ElectronHub)</span>
                 <input
                   type="checkbox"
                   checked={aiNewsConfig.enabled}
@@ -1148,108 +1179,101 @@ export function SettingsBackupModal() {
                 />
               </label>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs text-[#848E9C]">Provider AI</label>
-                  <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-1 sm:grid-cols-4">
-                    {(
-                      [
-                        { id: 'GEMINI', label: 'Gemini 4' },
-                        { id: 'DEEPSEEK', label: 'DeepSeek' },
-                        { id: 'YETA', label: 'Yeta' },
-                        { id: 'GROQ', label: 'Groq' },
-                      ] as const
-                    ).map((p) => {
-                      const hasSavedKey = Boolean(
-                        aiNewsConfig.apiKeys?.[p.id]?.trim() ||
-                          (aiNewsConfig.provider === p.id && aiNewsConfig.apiKey.trim()),
-                      );
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => updateAiNewsConfig({ provider: p.id, model: '' })}
-                          className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-bold transition ${
-                            aiNewsConfig.provider === p.id
-                              ? 'bg-[#F0B90B] text-[#0B0E11]'
-                              : 'text-[#848E9C] hover:text-[#EAECEF]'
-                          }`}
-                        >
-                          <span className="truncate">{p.label}</span>
-                          {hasSavedKey && (
-                            <span
-                              title="API key tersimpan"
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                aiNewsConfig.provider === p.id ? 'bg-[#0B0E11]' : 'bg-[#00C087]'
-                              }`}
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-[#848E9C]">
-                    Model Opsional (kosongkan = default)
-                  </label>
-                  <input
-                    type="text"
-                    value={aiNewsConfig.model ?? ''}
-                    onChange={(e) => updateAiNewsConfig({ model: e.target.value })}
-                    placeholder={
-                      aiNewsConfig.provider === 'GEMINI'
-                        ? 'gemini-4-hydrogen'
-                        : aiNewsConfig.provider === 'DEEPSEEK'
-                          ? 'deepseek-chat (atau deepseek-reasoner)'
-                          : aiNewsConfig.provider === 'YETA'
-                            ? 'deepseek-v4.1-flash'
-                            : 'llama-3.3-70b-versatile'
-                    }
-                    className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
-                  />
-                </div>
-              </div>
-
               <div>
                 <label className="mb-1 block text-xs text-[#848E9C]">
-                  {aiNewsConfig.provider === 'GEMINI'
-                    ? 'Gemini API Key (AI Studio)'
-                    : aiNewsConfig.provider === 'DEEPSEEK'
-                      ? 'DeepSeek API Key (platform.deepseek.com)'
-                      : aiNewsConfig.provider === 'YETA'
-                        ? 'Yeta Inference Key (platform.yeta.ai)'
-                        : 'Groq API Key (console.groq.com)'}
+                  ElectronHub API Key (<span className="font-mono text-[#EAECEF]">electronhub.ai</span>)
                 </label>
                 <div className="relative">
                   <input
+                    id="input-electronhub-key"
                     type={showAiKey ? 'text' : 'password'}
                     value={aiNewsConfig.apiKey}
                     onChange={(e) => updateAiNewsConfig({ apiKey: e.target.value })}
-                    placeholder={
-                      aiNewsConfig.provider === 'GEMINI'
-                        ? 'AQ.... atau AIzaSy...'
-                        : aiNewsConfig.provider === 'DEEPSEEK'
-                          ? 'sk-...'
-                          : aiNewsConfig.provider === 'YETA'
-                            ? 'Tempel Inference Key Yeta...'
-                            : 'gsk_...'
-                    }
+                    placeholder="ek-..."
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] pl-3 pr-10 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowAiKey((v) => !v)}
-                    aria-label="Toggle visibilitas API key AI"
+                    aria-label="Toggle visibilitas API key ElectronHub"
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#848E9C] hover:text-[#EAECEF]"
                   >
                     {showAiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
                 <p className="mt-1 text-[10px] text-[#848E9C]">
-                  API key hanya disimpan di browser lokal Anda dan hanya dipanggil saat Anda klik tombol analisa AI.
+                  API key hanya disimpan di browser lokal Anda &amp; dikirim langsung ke{' '}
+                  <span className="font-mono">api.electronhub.ai/v1</span> saat fitur AI dipanggil.
                 </p>
+              </div>
+
+              {/* Model Picker: Quick Presets + Searchable Live ElectronHub Catalog */}
+              <div className="space-y-2 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="input-electronhub-model" className="text-xs font-semibold text-[#EAECEF]">
+                    Pilih Model ElectronHub
+                  </label>
+                  <button
+                    type="button"
+                    disabled={loadingEhModels}
+                    onClick={() => void handleRefreshEhModels()}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 text-[10px] font-semibold text-[#848E9C] transition hover:border-[#38BDF8]/50 hover:text-[#38BDF8] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingEhModels ? 'animate-spin' : ''}`} />
+                    <span>
+                      {loadingEhModels
+                        ? 'Memuat...'
+                        : ehModels.length > 0
+                          ? `${ehModels.length} Model Live`
+                          : 'Muat Katalog'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {ELECTRONHUB_QUICK_MODELS.map((preset) => {
+                    const selected = (aiNewsConfig.model ?? '').trim() === preset.id;
+                    return (
+                      <button
+                        key={preset.id || 'default'}
+                        type="button"
+                        title={preset.hint}
+                        onClick={() => updateAiNewsConfig({ model: preset.id })}
+                        className={`min-h-[30px] rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+                          selected
+                            ? 'border-[#F0B90B] bg-[#F0B90B] text-[#0B0E11]'
+                            : 'border-[#2B3139] bg-[#161A1E] text-[#B7BDC6] hover:border-[#38BDF8]/50 hover:text-[#EAECEF]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <input
+                    id="input-electronhub-model"
+                    type="text"
+                    list="electronhub-models-list"
+                    value={aiNewsConfig.model ?? ''}
+                    onChange={(e) => updateAiNewsConfig({ model: e.target.value })}
+                    placeholder={`Kosongkan = Default (${ELECTRONHUB_DEFAULT_MODELS.join(' → ')})`}
+                    className="font-mono min-h-[40px] w-full rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF] placeholder-[#5E6673] focus:border-[#F0B90B] focus:outline-none"
+                  />
+                  <datalist id="electronhub-models-list">
+                    {ehModels.map((modelId) => (
+                      <option key={modelId} value={modelId} />
+                    ))}
+                  </datalist>
+                  <p className="mt-1 text-[10px] text-[#848E9C]">
+                    Ketik untuk mencari dari {ehModels.length > 0 ? ehModels.length : '500+'} model live ElectronHub. Jika model sedang penuh/429/503, sistem otomatis fallback ke{' '}
+                    <span className="font-mono text-[#B7BDC6]">
+                      {ELECTRONHUB_DEFAULT_MODELS.join(' → ')}
+                    </span>
+                    .
+                  </p>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1261,7 +1285,7 @@ export function SettingsBackupModal() {
                   className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#F0B90B] px-4 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>{testingAi ? 'Menguji Koneksi...' : 'Test Koneksi AI'}</span>
+                  <span>{testingAi ? 'Menguji ElectronHub...' : 'Test Koneksi ElectronHub'}</span>
                 </button>
 
                 {aiNewsConfig.lastTestedAt && (

@@ -291,19 +291,28 @@ export function mergeCloudPayloads(
         const l = local.settings.aiNewsConfig;
         const r = remote.settings.aiNewsConfig;
         if (!l && !r) return undefined;
-        const mergedKeys = {
-          ...(r?.apiKeys ?? {}),
-          ...(l?.apiKeys ?? {}),
+        const getSafeKey = (cfg: typeof l): string => {
+          if (!cfg) return '';
+          const k = (cfg.apiKey ?? '').trim();
+          const prov = (cfg.provider as string | undefined) ?? 'ELECTRONHUB';
+          if (prov !== 'ELECTRONHUB') return k.startsWith('ek-') ? k : '';
+          return k;
         };
-        if (r?.apiKey?.trim()) mergedKeys[r.provider] = mergedKeys[r.provider] || r.apiKey.trim();
-        if (l?.apiKey?.trim()) mergedKeys[l.provider] = l.apiKey.trim();
-        const preferLocal = Boolean(l?.apiKey?.trim() || (l?.enabled && !r?.apiKey?.trim()));
+        const localKey = getSafeKey(l);
+        const remoteKey = getSafeKey(r);
+        const resolvedKey = localKey || remoteKey;
+        const preferLocal = Boolean(localKey || (l?.enabled && !remoteKey));
         const primary = preferLocal ? (l ?? r!) : (r ?? l!);
-        const resolvedKey = primary.apiKey?.trim() || mergedKeys[primary.provider] || '';
+        const resolvedModel =
+          (primary.provider === 'ELECTRONHUB' ? primary.model?.trim() : '') ||
+          (l?.provider === 'ELECTRONHUB' ? l.model?.trim() : '') ||
+          (r?.provider === 'ELECTRONHUB' ? r.model?.trim() : '') ||
+          '';
         return {
           ...primary,
+          provider: 'ELECTRONHUB' as const,
           apiKey: resolvedKey,
-          apiKeys: mergedKeys,
+          model: resolvedModel,
           enabled: Boolean(primary.enabled || (resolvedKey && (l?.enabled || r?.enabled))),
         };
       })(),

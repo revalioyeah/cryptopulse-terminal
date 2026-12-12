@@ -139,20 +139,11 @@ export function AutoSignalBotPanel() {
   const [showAuditList, setShowAuditList] = useState(true);
   const [auditTierFilter, setAuditTierFilter] = useState<AuditTierFilter>('ALL');
 
-  const activeAiKey = (
-    aiNewsConfig.apiKey ||
-    aiNewsConfig.apiKeys?.[aiNewsConfig.provider] ||
-    ''
-  ).trim();
+  const activeAiKey = aiNewsConfig.apiKey.trim();
   const isAiKeyReady = aiNewsConfig.enabled && activeAiKey.length > 0;
-  const aiProviderName =
-    aiNewsConfig.provider === 'YETA'
-      ? 'Yeta'
-      : aiNewsConfig.provider === 'DEEPSEEK'
-        ? 'DeepSeek'
-        : aiNewsConfig.provider === 'GROQ'
-          ? 'Groq'
-          : 'Gemini';
+  const aiProviderName = aiNewsConfig.model?.trim()
+    ? `ElectronHub (${aiNewsConfig.model.trim()})`
+    : 'ElectronHub (Gemini 4)';
   const aiAutoRankOn = scannerConfig.aiAutoRank !== false;
   const aiGateOn = Boolean(scannerConfig.aiGateEnabled);
 

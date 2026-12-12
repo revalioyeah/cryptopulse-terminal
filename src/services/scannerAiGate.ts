@@ -31,8 +31,7 @@ export interface SpotSignalItem {
 export function isScannerAiReady(config: AutoSignalConfig, aiConfig: AiNewsConfig): boolean {
   if (config.aiAutoRank === false) return false;
   if (!aiConfig.enabled) return false;
-  const activeKey = (aiConfig.apiKey || aiConfig.apiKeys?.[aiConfig.provider] || '').trim();
-  return activeKey.length > 0;
+  return aiConfig.apiKey.trim().length > 0;
 }
 
 function normalizeSymbolKey(raw: string): string {
