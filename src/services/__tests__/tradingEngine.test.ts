@@ -1387,16 +1387,16 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     expect(readiness.longReadiness.strengths.some((s) => s.includes('DEMAND BOUNCE'))).toBe(true);
   });
 
-  it('preserves local ElectronHub API key & model when Cloud Sync merges an empty or legacy remote aiNewsConfig', async () => {
+  it('preserves local ZephRouter API key & model when Cloud Sync merges an empty or legacy remote aiNewsConfig', async () => {
     const { mergeCloudPayloads } = await import('../syncService');
     const { buildBackupPayload } = await import('../backupService');
-    const { ELECTRONHUB_DEFAULT_MODELS, parseRateLimitWaitSeconds } = await import(
+    const { ZEPHROUTER_DEFAULT_MODELS, parseRateLimitWaitSeconds } = await import(
       '../adapters/aiNewsAdapter'
     );
     const basePayload = buildBackupPayload(true);
 
-    expect(ELECTRONHUB_DEFAULT_MODELS[0]).toBe('deepseek-v4.1-flash:free');
-    expect(ELECTRONHUB_DEFAULT_MODELS).toContain('gemma-4-31b-it:free');
+    expect(ZEPHROUTER_DEFAULT_MODELS[0]).toBe('zr/deepseek-v4.1-flash-1214');
+    expect(ZEPHROUTER_DEFAULT_MODELS).toContain('zr/gemma-4-31b');
     expect(parseRateLimitWaitSeconds('Rate limit exceeded. Try again in 96 seconds.')).toBe(96);
 
     const local = {
@@ -1405,9 +1405,9 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
         ...basePayload.settings,
         aiNewsConfig: {
           enabled: true,
-          provider: 'ELECTRONHUB' as const,
-          apiKey: 'ek-electronhub-local-key',
-          model: 'claude-sonnet-4-6',
+          provider: 'ZEPHROUTER' as const,
+          apiKey: 'sk-zeph-local-test-key',
+          model: 'zr/gpt-5.6-sol',
         },
       },
     };
@@ -1417,7 +1417,7 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
         ...basePayload.settings,
         aiNewsConfig: {
           enabled: false,
-          provider: 'ELECTRONHUB' as const,
+          provider: 'ZEPHROUTER' as const,
           apiKey: '',
           model: '',
         },
@@ -1425,9 +1425,9 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     };
 
     const merged = mergeCloudPayloads(local, remoteEmpty);
-    expect(merged.settings.aiNewsConfig?.provider).toBe('ELECTRONHUB');
-    expect(merged.settings.aiNewsConfig?.apiKey).toBe('ek-electronhub-local-key');
-    expect(merged.settings.aiNewsConfig?.model).toBe('claude-sonnet-4-6');
+    expect(merged.settings.aiNewsConfig?.provider).toBe('ZEPHROUTER');
+    expect(merged.settings.aiNewsConfig?.apiKey).toBe('sk-zeph-local-test-key');
+    expect(merged.settings.aiNewsConfig?.model).toBe('zr/gpt-5.6-sol');
     expect(merged.settings.aiNewsConfig?.enabled).toBe(true);
   });
 

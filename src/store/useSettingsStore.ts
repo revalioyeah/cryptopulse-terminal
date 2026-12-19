@@ -91,27 +91,29 @@ const DEFAULT_CLOUD_SYNC: CloudSyncConfig = {
 
 const DEFAULT_AI_NEWS: AiNewsConfig = {
   enabled: false,
-  provider: 'ELECTRONHUB',
+  provider: 'ZEPHROUTER',
   apiKey: '',
   model: '',
 };
 
 /**
- * Normalizes any legacy multi-provider AI config (Gemini/DeepSeek/Yeta/Groq) cleanly to ElectronHub.
- * Drops legacy non-ElectronHub keys (AQ./AIza/gsk_/etc.) so they are never sent to ElectronHub,
- * while preserving valid ElectronHub keys and models.
+ * Normalizes any legacy AI config (ElectronHub/Gemini/DeepSeek/Yeta/Groq) cleanly to ZephRouter.
+ * Drops legacy non-ZephRouter keys (ek-/AQ./AIza/gsk_) so they are never sent to ZephRouter,
+ * while preserving valid ZephRouter keys and models.
  */
-function normalizeElectronHubConfig(raw: Partial<AiNewsConfig> | undefined): AiNewsConfig {
+function normalizeZephRouterConfig(raw: Partial<AiNewsConfig> | undefined): AiNewsConfig {
   if (!raw) return { ...DEFAULT_AI_NEWS };
-  const rawProvider = (raw.provider as string | undefined) ?? 'ELECTRONHUB';
+  const rawProvider = (raw.provider as string | undefined) ?? 'ZEPHROUTER';
   const rawKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
-  const isElectronHubOrigin = rawProvider === 'ELECTRONHUB';
+  const isZephOrigin = rawProvider === 'ZEPHROUTER';
   const looksLikeLegacyVendorKey =
-    rawKey.startsWith('AQ.') || rawKey.startsWith('AIza') || rawKey.startsWith('gsk_');
+    rawKey.startsWith('ek-') ||
+    rawKey.startsWith('AQ.') ||
+    rawKey.startsWith('AIza') ||
+    rawKey.startsWith('gsk_');
 
-  if (!isElectronHubOrigin) {
-    // Only keep key if it explicitly starts with ElectronHub's `ek-` prefix
-    const migratedKey = rawKey.startsWith('ek-') ? rawKey : '';
+  if (!isZephOrigin) {
+    const migratedKey = rawKey.startsWith('sk-zeph-') ? rawKey : '';
     return {
       ...DEFAULT_AI_NEWS,
       enabled: Boolean(raw.enabled && migratedKey),
@@ -124,7 +126,7 @@ function normalizeElectronHubConfig(raw: Partial<AiNewsConfig> | undefined): AiN
   return {
     ...DEFAULT_AI_NEWS,
     ...raw,
-    provider: 'ELECTRONHUB',
+    provider: 'ZEPHROUTER',
     apiKey: safeKey,
     model: typeof raw.model === 'string' ? raw.model.trim() : '',
     enabled: Boolean(raw.enabled),
@@ -135,18 +137,18 @@ function mergeAiNewsConfigSafe(
   local: AiNewsConfig | undefined,
   incoming: Partial<AiNewsConfig> | undefined,
 ): AiNewsConfig {
-  const base = normalizeElectronHubConfig(local);
+  const base = normalizeZephRouterConfig(local);
   if (!incoming) return base;
 
-  const inc = normalizeElectronHubConfig(incoming);
-  // Never wipe a non-empty local ElectronHub API key with an empty incoming key from Cloud Sync / backup
+  const inc = normalizeZephRouterConfig(incoming);
+  // Never wipe a non-empty local ZephRouter API key with an empty incoming key from Cloud Sync / backup
   const resolvedKey = inc.apiKey || base.apiKey;
   const resolvedModel = inc.model || base.model || '';
 
   return {
     ...base,
     ...inc,
-    provider: 'ELECTRONHUB',
+    provider: 'ZEPHROUTER',
     apiKey: resolvedKey,
     model: resolvedModel,
     enabled: Boolean(inc.enabled || (base.enabled && Boolean(resolvedKey))),
@@ -237,7 +239,7 @@ export const useSettingsStore = create<SettingsState>()(
           aiNewsConfig: {
             ...state.aiNewsConfig,
             ...partial,
-            provider: 'ELECTRONHUB',
+            provider: 'ZEPHROUTER',
           },
         })),
 
@@ -316,7 +318,7 @@ export const useSettingsStore = create<SettingsState>()(
             ...DEFAULT_CLOUD_SYNC,
             ...(persisted.cloudSyncConfig ?? {}),
           },
-          aiNewsConfig: normalizeElectronHubConfig(persisted.aiNewsConfig),
+          aiNewsConfig: normalizeZephRouterConfig(persisted.aiNewsConfig),
           demoCleanedV2: true,
         };
       },
@@ -355,7 +357,7 @@ export const useSettingsStore = create<SettingsState>()(
             ...DEFAULT_CLOUD_SYNC,
             ...(persisted.cloudSyncConfig ?? {}),
           },
-          aiNewsConfig: normalizeElectronHubConfig(persisted.aiNewsConfig),
+          aiNewsConfig: normalizeZephRouterConfig(persisted.aiNewsConfig),
           demoCleanedV2: true,
           defaultWhalesSeededV1: true,
         };

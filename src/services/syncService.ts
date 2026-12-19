@@ -294,8 +294,8 @@ export function mergeCloudPayloads(
         const getSafeKey = (cfg: typeof l): string => {
           if (!cfg) return '';
           const k = (cfg.apiKey ?? '').trim();
-          const prov = (cfg.provider as string | undefined) ?? 'ELECTRONHUB';
-          if (prov !== 'ELECTRONHUB') return k.startsWith('ek-') ? k : '';
+          const prov = (cfg.provider as string | undefined) ?? 'ZEPHROUTER';
+          if (prov !== 'ZEPHROUTER') return k.startsWith('sk-zeph-') ? k : '';
           return k;
         };
         const localKey = getSafeKey(l);
@@ -304,13 +304,13 @@ export function mergeCloudPayloads(
         const preferLocal = Boolean(localKey || (l?.enabled && !remoteKey));
         const primary = preferLocal ? (l ?? r!) : (r ?? l!);
         const resolvedModel =
-          (primary.provider === 'ELECTRONHUB' ? primary.model?.trim() : '') ||
-          (l?.provider === 'ELECTRONHUB' ? l.model?.trim() : '') ||
-          (r?.provider === 'ELECTRONHUB' ? r.model?.trim() : '') ||
+          (primary.provider === 'ZEPHROUTER' ? primary.model?.trim() : '') ||
+          (l?.provider === 'ZEPHROUTER' ? l.model?.trim() : '') ||
+          (r?.provider === 'ZEPHROUTER' ? r.model?.trim() : '') ||
           '';
         return {
           ...primary,
-          provider: 'ELECTRONHUB' as const,
+          provider: 'ZEPHROUTER' as const,
           apiKey: resolvedKey,
           model: resolvedModel,
           enabled: Boolean(primary.enabled || (resolvedKey && (l?.enabled || r?.enabled))),

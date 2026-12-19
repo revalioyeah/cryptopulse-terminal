@@ -114,11 +114,11 @@ async function runCachedCopilot(
   if (!config.enabled || !config.apiKey.trim()) {
     return {
       ok: false,
-      error: 'AI Co-Pilot belum aktif — isi API Key ElectronHub di Settings → AI Co-Pilot.',
+      error: 'AI Co-Pilot belum aktif — isi API Key ZephRouter di Settings → AI Co-Pilot.',
     };
   }
   const modelKey = config.model?.trim() || 'default';
-  const fullKey = `electronhub:${modelKey}:${cacheKey}`;
+  const fullKey = `zephrouter:${modelKey}:${cacheKey}`;
   const cached = copilotCache.get(fullKey);
   if (!forceRefresh && cached && Date.now() - cached.generatedAt < CACHE_TTL_MS) {
     return { ok: true, result: cached };

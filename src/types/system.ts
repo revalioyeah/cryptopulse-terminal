@@ -137,7 +137,7 @@ export interface CloudSyncConfig {
   lastSyncError?: string;
 }
 
-export type AiProviderId = 'ELECTRONHUB';
+export type AiProviderId = 'ZEPHROUTER';
 
 export interface AiNewsConfig {
   enabled: boolean;

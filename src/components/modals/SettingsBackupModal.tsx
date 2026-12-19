@@ -19,9 +19,9 @@ import {
 } from 'lucide-react';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import {
-  ELECTRONHUB_DEFAULT_MODELS,
-  ELECTRONHUB_QUICK_MODELS,
-  fetchElectronHubModels,
+  ZEPHROUTER_DEFAULT_MODELS,
+  ZEPHROUTER_QUICK_MODELS,
+  fetchZephRouterModels,
   testAiNewsConnection,
 } from '../../services/adapters/aiNewsAdapter';
 import {
@@ -91,8 +91,8 @@ export function SettingsBackupModal() {
   const [showGithubToken, setShowGithubToken] = useState(false);
   const [showAiKey, setShowAiKey] = useState(false);
   const [testingAi, setTestingAi] = useState(false);
-  const [ehModels, setEhModels] = useState<string[]>([]);
-  const [loadingEhModels, setLoadingEhModels] = useState(false);
+  const [zrModels, setZrModels] = useState<string[]>([]);
+  const [loadingZrModels, setLoadingZrModels] = useState(false);
   const [testing, setTesting] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [previewType, setPreviewType] = useState<FormatterTab>('FUTURES');
@@ -123,24 +123,30 @@ export function SettingsBackupModal() {
   };
 
   useEffect(() => {
-    if (!open || activeTab !== 'AI' || ehModels.length > 0) return;
+    const key = aiNewsConfig.apiKey.trim();
+    if (!open || activeTab !== 'AI' || !key || zrModels.length > 0) return;
     let active = true;
-    void fetchElectronHubModels(false).then((list) => {
-      if (active) setEhModels(list);
+    void fetchZephRouterModels(key, false).then((list) => {
+      if (active) setZrModels(list);
     });
     return () => {
       active = false;
     };
-  }, [open, activeTab, ehModels.length]);
+  }, [open, activeTab, aiNewsConfig.apiKey, zrModels.length]);
 
-  const handleRefreshEhModels = async () => {
-    setLoadingEhModels(true);
+  const handleRefreshZrModels = async () => {
+    const key = aiNewsConfig.apiKey.trim();
+    if (!key) {
+      pushToast('API Key Diperlukan', 'Isi API Key ZephRouter (sk-zeph-...) dulu untuk memuat katalog live.', 'warning');
+      return;
+    }
+    setLoadingZrModels(true);
     try {
-      const list = await fetchElectronHubModels(true);
-      setEhModels(list);
-      pushToast('Katalog Model Diperbarui', `${list.length} model chat ElectronHub siap dipilih.`, 'success');
+      const list = await fetchZephRouterModels(key, true);
+      setZrModels(list);
+      pushToast('Katalog Model Diperbarui', `${list.length} model chat ZephRouter siap dipilih.`, 'success');
     } finally {
-      setLoadingEhModels(false);
+      setLoadingZrModels(false);
     }
   };
 
@@ -1162,15 +1168,15 @@ export function SettingsBackupModal() {
             <div className="space-y-4">
               <div className="rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.06] p-3 text-xs text-[#D2E8F8]">
                 <p className="font-bold text-[#38BDF8]">
-                  AI Co-Pilot Powered by ElectronHub (500+ Model dalam 1 API Key)
+                  AI Co-Pilot Powered by ZephRouter (Multi-Model dalam 1 API Key)
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-[#B7BDC6]">
-                  Cukup 1 API Key <strong>ElectronHub</strong> (<code className="font-mono text-[#EAECEF]">ek-...</code>) untuk mengaktifkan seluruh fitur AI di terminal: <strong>Auto-Scanner Pro Tahap-2</strong>, <strong>Ringkasan News AI</strong>, <strong>Second Opinion Analisa &amp; Setup</strong>, <strong>Top-3 Screener</strong>, dan <strong>Audit Portofolio</strong>. Kunci terlindungi saat Cloud Sync.
+                  Cukup 1 API Key <strong>ZephRouter</strong> (<code className="font-mono text-[#EAECEF]">sk-zeph-...</code>) untuk mengaktifkan seluruh fitur AI di terminal: <strong>Auto-Scanner Pro Tahap-2</strong>, <strong>Ringkasan News AI</strong>, <strong>Second Opinion Analisa &amp; Setup</strong>, <strong>Top-3 Screener</strong>, dan <strong>Audit Portofolio</strong>. Kunci terlindungi saat Cloud Sync.
                 </p>
               </div>
 
               <label className="flex min-h-[40px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3.5 py-2 text-xs text-[#EAECEF]">
-                <span>Aktifkan AI Co-Pilot (ElectronHub)</span>
+                <span>Aktifkan AI Co-Pilot (ZephRouter)</span>
                 <input
                   type="checkbox"
                   checked={aiNewsConfig.enabled}
@@ -1181,21 +1187,21 @@ export function SettingsBackupModal() {
 
               <div>
                 <label className="mb-1 block text-xs text-[#848E9C]">
-                  ElectronHub API Key (<span className="font-mono text-[#EAECEF]">electronhub.ai</span>)
+                  ZephRouter API Key (<span className="font-mono text-[#EAECEF]">zephrouter.com</span>)
                 </label>
                 <div className="relative">
                   <input
-                    id="input-electronhub-key"
+                    id="input-zephrouter-key"
                     type={showAiKey ? 'text' : 'password'}
                     value={aiNewsConfig.apiKey}
                     onChange={(e) => updateAiNewsConfig({ apiKey: e.target.value })}
-                    placeholder="ek-..."
+                    placeholder="sk-zeph-..."
                     className="font-mono min-h-[42px] w-full rounded-xl border border-[#2B3139] bg-[#0B0E11] pl-3 pr-10 text-xs text-[#EAECEF] focus:border-[#F0B90B] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowAiKey((v) => !v)}
-                    aria-label="Toggle visibilitas API key ElectronHub"
+                    aria-label="Toggle visibilitas API key ZephRouter"
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#848E9C] hover:text-[#EAECEF]"
                   >
                     {showAiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -1203,35 +1209,35 @@ export function SettingsBackupModal() {
                 </div>
                 <p className="mt-1 text-[10px] text-[#848E9C]">
                   API key hanya disimpan di browser lokal Anda &amp; dikirim langsung ke{' '}
-                  <span className="font-mono">api.electronhub.ai/v1</span> saat fitur AI dipanggil.
+                  <span className="font-mono">api.zephrouter.com/v1</span> saat fitur AI dipanggil.
                 </p>
               </div>
 
-              {/* Model Picker: Quick Presets + Searchable Live ElectronHub Catalog */}
+              {/* Model Picker: Quick Presets + Searchable Live ZephRouter Catalog */}
               <div className="space-y-2 rounded-xl border border-[#2B3139] bg-[#0B0E11] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="input-electronhub-model" className="text-xs font-semibold text-[#EAECEF]">
-                    Pilih Model ElectronHub
+                  <label htmlFor="input-zephrouter-model" className="text-xs font-semibold text-[#EAECEF]">
+                    Pilih Model ZephRouter
                   </label>
                   <button
                     type="button"
-                    disabled={loadingEhModels}
-                    onClick={() => void handleRefreshEhModels()}
+                    disabled={loadingZrModels || !aiNewsConfig.apiKey.trim()}
+                    onClick={() => void handleRefreshZrModels()}
                     className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#2B3139] bg-[#161A1E] px-2 text-[10px] font-semibold text-[#848E9C] transition hover:border-[#38BDF8]/50 hover:text-[#38BDF8] disabled:opacity-50"
                   >
-                    <RefreshCw className={`h-3 w-3 ${loadingEhModels ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`h-3 w-3 ${loadingZrModels ? 'animate-spin' : ''}`} />
                     <span>
-                      {loadingEhModels
+                      {loadingZrModels
                         ? 'Memuat...'
-                        : ehModels.length > 0
-                          ? `${ehModels.length} Model Live`
+                        : zrModels.length > 0
+                          ? `${zrModels.length} Model Live`
                           : 'Muat Katalog'}
                     </span>
                   </button>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {ELECTRONHUB_QUICK_MODELS.map((preset) => {
+                  {ZEPHROUTER_QUICK_MODELS.map((preset) => {
                     const selected = (aiNewsConfig.model ?? '').trim() === preset.id;
                     return (
                       <button
@@ -1253,21 +1259,21 @@ export function SettingsBackupModal() {
 
                 <div>
                   <input
-                    id="input-electronhub-model"
+                    id="input-zephrouter-model"
                     type="text"
-                    list="electronhub-models-list"
+                    list="zephrouter-models-list"
                     value={aiNewsConfig.model ?? ''}
                     onChange={(e) => updateAiNewsConfig({ model: e.target.value })}
-                    placeholder={`Kosongkan = Default (${ELECTRONHUB_DEFAULT_MODELS.join(' → ')})`}
+                    placeholder={`Kosongkan = Default (${ZEPHROUTER_DEFAULT_MODELS.join(' → ')})`}
                     className="font-mono min-h-[40px] w-full rounded-xl border border-[#2B3139] bg-[#161A1E] px-3 text-xs text-[#EAECEF] placeholder-[#5E6673] focus:border-[#F0B90B] focus:outline-none"
                   />
-                  <datalist id="electronhub-models-list">
-                    {ehModels.map((modelId) => (
+                  <datalist id="zephrouter-models-list">
+                    {zrModels.map((modelId) => (
                       <option key={modelId} value={modelId} />
                     ))}
                   </datalist>
                   <p className="mt-1 text-[10px] text-[#848E9C]">
-                    Ketik untuk mencari dari {ehModels.length > 0 ? ehModels.length : '500+'} model live ElectronHub. Model bertanda <span className="font-mono text-[#00C087]">:free</span> gratis untuk akun Free maupun berbayar. Akun Free memiliki batas <strong>5 request/menit</strong> (cooldown otomatis bila HTTP 429).
+                    Ketik slug model ZephRouter (<span className="font-mono text-[#B7BDC6]">zr/...</span>) atau klik <strong>Muat Katalog</strong> setelah isi API Key untuk melihat {zrModels.length > 0 ? zrModels.length : 'semua'} model live. Pastikan model sesuai pool saldo aktif Anda (Main / Uncensored / Ultra).
                   </p>
                 </div>
               </div>
@@ -1281,7 +1287,7 @@ export function SettingsBackupModal() {
                   className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#F0B90B] px-4 text-xs font-bold text-[#0B0E11] transition hover:bg-[#F0B90B]/90 disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>{testingAi ? 'Menguji ElectronHub...' : 'Test Koneksi ElectronHub'}</span>
+                  <span>{testingAi ? 'Menguji ZephRouter...' : 'Test Koneksi ZephRouter'}</span>
                 </button>
 
                 {aiNewsConfig.lastTestedAt && (

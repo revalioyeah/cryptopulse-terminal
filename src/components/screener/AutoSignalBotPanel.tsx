@@ -142,8 +142,8 @@ export function AutoSignalBotPanel() {
   const activeAiKey = aiNewsConfig.apiKey.trim();
   const isAiKeyReady = aiNewsConfig.enabled && activeAiKey.length > 0;
   const aiProviderName = aiNewsConfig.model?.trim()
-    ? `ElectronHub (${aiNewsConfig.model.trim()})`
-    : 'ElectronHub (Free Aman)';
+    ? `ZephRouter (${aiNewsConfig.model.trim()})`
+    : 'ZephRouter (DeepSeek V4.1)';
   const aiAutoRankOn = scannerConfig.aiAutoRank !== false;
   const aiGateOn = Boolean(scannerConfig.aiGateEnabled);
 

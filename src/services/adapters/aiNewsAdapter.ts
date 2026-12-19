@@ -9,43 +9,44 @@ export interface AiNewsSynthesisResult {
   generatedAt: number;
 }
 
-export const ELECTRONHUB_API_BASE = 'https://api.electronhub.ai/v1';
+/**
+ * ZephRouter CORS-enabled OpenAI-compatible base URL.
+ * NOTE: `/v1/chat/completions` returns `access-control-allow-origin: *` for browser apps;
+ * `/chat/completions` without `/v1` does NOT include CORS headers.
+ */
+export const ZEPHROUTER_API_BASE = 'https://api.zephrouter.com/v1';
 
 /**
- * Default model cascade on ElectronHub (100% compatible with Free & Paid tiers):
- * Uses non-premium `:free` flagship models first so users never burn RPM on 402/403 retries.
- * Paid/Premium models (gemini-4-hydrogen, claude-sonnet-4-6, gpt-5.4-mini, auto) remain 1-click presets.
+ * Default model cascade on ZephRouter.
+ * If a model returns 404 or 5xx, falls back once to the secondary catalog model.
  */
-export const ELECTRONHUB_DEFAULT_MODELS = [
-  'deepseek-v4.1-flash:free',
-  'gemma-4-31b-it:free',
+export const ZEPHROUTER_DEFAULT_MODELS = [
+  'zr/deepseek-v4.1-flash-1214',
+  'zr/gemma-4-31b',
 ] as const;
 
-export const ELECTRONHUB_QUICK_MODELS: ReadonlyArray<{ id: string; label: string; hint: string }> = [
-  { id: '', label: 'Default (Free Aman)', hint: 'deepseek-v4.1-flash:free → gemma-4-31b-it:free (cocok Free & Paid)' },
-  { id: 'deepseek-v4.1-flash:free', label: 'DeepSeek V4.1 (Free)', hint: 'Gratis · cepat & tajam' },
-  { id: 'deepseek-v3.2:free', label: 'DeepSeek V3.2 (Free)', hint: 'Gratis · analisa mendalam' },
-  { id: 'gemma-4-31b-it:free', label: 'Gemma 4 31B (Free)', hint: 'Gratis · keluarga Google Gemma 4' },
-  { id: 'gpt-oss-120b:free', label: 'GPT OSS 120B (Free)', hint: 'Gratis · model besar 120B' },
-  { id: 'auto', label: 'Auto Router', hint: 'ElectronHub Auto Router (butuh saldo/plan)' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Premium · sangat tajam' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Lite', hint: 'Standard · sangat cepat' },
-  { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', hint: 'Premium · penalaran risiko rapi' },
-  { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', hint: 'Standard · JSON konsisten' },
+export const ZEPHROUTER_QUICK_MODELS: ReadonlyArray<{ id: string; label: string; hint: string }> = [
+  { id: '', label: 'Default (DeepSeek V4.1 Flash)', hint: 'zr/deepseek-v4.1-flash-1214 → zr/gemma-4-31b' },
+  { id: 'zr/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash', hint: 'Cepat & hemat saldo' },
+  { id: 'zr/deepseek-v4-pro-0813', label: 'DeepSeek V4 Pro', hint: 'Analisa teknikal mendalam' },
+  { id: 'zr/gemma-4-31b', label: 'Gemma 4 31B', hint: 'Keluarga Google Gemma 4' },
+  { id: 'zr/gpt-5.6-sol', label: 'GPT-5.6 Sol', hint: 'Struktur JSON sangat rapi' },
+  { id: 'zr/glm-5.3', label: 'GLM 5.3', hint: 'Cepat & stabil' },
+  { id: 'zr/uc-qwen3.6-plus', label: 'Qwen 3.6 Plus', hint: 'Alternatif pool Uncensored' },
 ];
 
 const NON_CHAT_MODEL_RE =
   /(embed|embedding|whisper|tts|audio|speech|realtime|transcribe|moderation|dall-e|flux|imagen|midjourney|sora|veo|kling|runway|luma|suno|udio|music|video|upscale|inpaint|rerank|ocr|vision-only)/i;
 
-const REASONING_NO_TEMP_RE = /(thinking|reasoner|deepseek-r1|^o[134](-|$))/i;
+const REASONING_NO_TEMP_RE = /(thinking|reasoner|deepseek-r1|^o[134](-|$)|\/o[134](-|$))/i;
 
 const synthesisCache = new Map<string, AiNewsSynthesisResult>();
-let cachedModels: { fetchedAt: number; models: string[] } | null = null;
+let cachedModels: { fetchedAt: number; keyHint: string; models: string[] } | null = null;
 const MODELS_CACHE_TTL_MS = 15 * 60_000;
-let electronHubRateLimitUntilMs = 0;
+let zephRateLimitUntilMs = 0;
 
 /**
- * Parses retry cooldown seconds from ElectronHub 429 messages (e.g. "Try again in 96 seconds.").
+ * Parses retry cooldown seconds from ZephRouter 429 headers/messages.
  */
 export function parseRateLimitWaitSeconds(message: string, retryAfterHeader?: string | null): number {
   const fromHeader = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : Number.NaN;
@@ -62,8 +63,8 @@ export function parseRateLimitWaitSeconds(message: string, retryAfterHeader?: st
   return 60;
 }
 
-export function resetElectronHubRateLimitGuard(): void {
-  electronHubRateLimitUntilMs = 0;
+export function resetZephRouterRateLimitGuard(): void {
+  zephRateLimitUntilMs = 0;
 }
 
 function stripThinkingTags(raw: string): string {
@@ -127,27 +128,41 @@ function parseAiJsonBlock(rawText: string): {
 }
 
 /**
- * Fetches the live chat-capable model catalog from ElectronHub (`GET /v1/models`).
- * Cached for 15 minutes in memory; falls back gracefully to curated presets on network failure.
+ * Fetches the live chat-capable model catalog from ZephRouter (`GET /v1/models`).
+ * ZephRouter requires Bearer auth on `/v1/models`; falls back gracefully to curated presets.
  */
-export async function fetchElectronHubModels(forceRefresh = false): Promise<string[]> {
-  const now = Date.now();
-  if (!forceRefresh && cachedModels && now - cachedModels.fetchedAt < MODELS_CACHE_TTL_MS) {
-    return cachedModels.models;
-  }
-
+export async function fetchZephRouterModels(
+  apiKey: string,
+  forceRefresh = false,
+): Promise<string[]> {
   const fallbackList = Array.from(
     new Set([
-      ...ELECTRONHUB_DEFAULT_MODELS,
-      ...ELECTRONHUB_QUICK_MODELS.map((m) => m.id).filter(Boolean),
+      ...ZEPHROUTER_DEFAULT_MODELS,
+      ...ZEPHROUTER_QUICK_MODELS.map((m) => m.id).filter(Boolean),
     ]),
   );
+  const trimmedKey = apiKey.trim();
+  if (!trimmedKey) return fallbackList;
+
+  const keyHint = trimmedKey.slice(-6);
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedModels &&
+    cachedModels.keyHint === keyHint &&
+    now - cachedModels.fetchedAt < MODELS_CACHE_TTL_MS
+  ) {
+    return cachedModels.models;
+  }
 
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), 10_000);
   try {
-    const res = await fetch(`${ELECTRONHUB_API_BASE}/models`, {
+    const res = await fetch(`${ZEPHROUTER_API_BASE}/models`, {
       method: 'GET',
+      headers: {
+        Authorization: `Bearer ${trimmedKey}`,
+      },
       signal: controller.signal,
     });
     if (!res.ok) return fallbackList;
@@ -165,7 +180,7 @@ export async function fetchElectronHubModels(forceRefresh = false): Promise<stri
       ...rawIds.filter((id) => !prioritySet.has(id)).sort((a, b) => a.localeCompare(b)),
     ];
 
-    cachedModels = { fetchedAt: now, models: prioritized };
+    cachedModels = { fetchedAt: now, keyHint, models: prioritized };
     return prioritized;
   } catch {
     return fallbackList;
@@ -185,45 +200,50 @@ export async function callAiProviderText(
   if (!apiKey) {
     return {
       ok: false,
-      error: 'API Key ElectronHub belum diisi di Settings → AI Co-Pilot.',
+      error: 'API Key ZephRouter belum diisi di Settings → AI Co-Pilot.',
+    };
+  }
+  if (apiKey.startsWith('ek-')) {
+    return {
+      ok: false,
+      error: 'Kunci "ek-" adalah API Key ElectronHub lama — silakan ganti dengan API Key ZephRouter (sk-zeph-...).',
     };
   }
   if (apiKey.startsWith('AQ.') || apiKey.startsWith('AIza')) {
     return {
       ok: false,
-      error: 'Kunci "AQ." / "AIza" adalah API Key Google Gemini lama — silakan ganti dengan API Key ElectronHub (ek-...).',
+      error: 'Kunci "AQ." / "AIza" adalah API Key Google Gemini lama — silakan ganti dengan API Key ZephRouter (sk-zeph-...).',
     };
   }
   if (apiKey.startsWith('gsk_')) {
     return {
       ok: false,
-      error: 'Kunci "gsk_" adalah API Key Groq lama — silakan ganti dengan API Key ElectronHub (ek-...).',
+      error: 'Kunci "gsk_" adalah API Key Groq lama — silakan ganti dengan API Key ZephRouter (sk-zeph-...).',
     };
   }
 
-  // Client-side cooldown guard so we never hammer ElectronHub during its 3-minute 429 lockout
+  // Client-side cooldown guard to prevent hammering ZephRouter during HTTP 429 cooldown
   const nowMs = Date.now();
-  if (electronHubRateLimitUntilMs > nowMs) {
-    const waitSec = Math.max(1, Math.ceil((electronHubRateLimitUntilMs - nowMs) / 1000));
+  if (zephRateLimitUntilMs > nowMs) {
+    const waitSec = Math.max(1, Math.ceil((zephRateLimitUntilMs - nowMs) / 1000));
     return {
       ok: false,
-      error: `Cooldown rate-limit ElectronHub masih aktif — tunggu ${waitSec} detik lagi agar tidak kena blokir ulang (Free tier maks 5 req/menit).`,
+      error: `Cooldown rate-limit ZephRouter masih aktif — tunggu ${waitSec} detik lagi sebelum klik ulang.`,
     };
   }
 
   const customModel = config.model?.trim() ?? '';
-  // Cap at max 2 attempts (or 1 for Test Koneksi) to protect ElectronHub's 5 RPM Free tier!
   const modelsToTry: string[] = singleAttempt
-    ? [customModel || ELECTRONHUB_DEFAULT_MODELS[0]]
+    ? [customModel || ZEPHROUTER_DEFAULT_MODELS[0]]
     : customModel
-      ? [customModel, ELECTRONHUB_DEFAULT_MODELS[0]].filter((m, idx, arr) => arr.indexOf(m) === idx)
-      : [...ELECTRONHUB_DEFAULT_MODELS];
+      ? [customModel, ZEPHROUTER_DEFAULT_MODELS[0]].filter((m, idx, arr) => arr.indexOf(m) === idx)
+      : [...ZEPHROUTER_DEFAULT_MODELS];
 
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    let lastErr = 'Gagal menghubungi ElectronHub API.';
+    let lastErr = 'Gagal menghubungi ZephRouter API.';
     for (const model of modelsToTry) {
       const isReasoning = REASONING_NO_TEMP_RE.test(model);
       const bodyPayload: Record<string, unknown> = {
@@ -242,7 +262,7 @@ export async function callAiProviderText(
         bodyPayload.temperature = 0.25;
       }
 
-      const res = await fetch(`${ELECTRONHUB_API_BASE}/chat/completions`, {
+      const res = await fetch(`${ZEPHROUTER_API_BASE}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -266,29 +286,29 @@ export async function callAiProviderText(
           // ignore non-json error body
         }
 
-        // CRITICAL: On HTTP 429 (account-wide RPM lockout), STOP IMMEDIATELY — NEVER loop fallback models!
+        // Stop immediately on 429 so we never spam retries during rate limit
         if (res.status === 429) {
           const waitSec = parseRateLimitWaitSeconds(rawMsg, res.headers.get('Retry-After'));
-          electronHubRateLimitUntilMs = Date.now() + waitSec * 1000;
+          zephRateLimitUntilMs = Date.now() + waitSec * 1000;
           return {
             ok: false,
-            error: `ElectronHub Rate Limit (HTTP 429) — tunggu ${waitSec} detik lagi sebelum klik ulang. (Free tier: maks 5 req/menit; jika terlampaui ada jeda otomatis 3 menit).`,
+            error: `ZephRouter Rate Limit (HTTP 429) — tunggu ${waitSec} detik lagi sebelum klik ulang.`,
           };
         }
 
-        // Stop immediately on auth / credit / tier errors (401/402/403) — do not burn RPM retrying
+        // Stop immediately on auth / balance / pool errors (401/402/403)
         if (res.status === 401 || res.status === 402 || res.status === 403) {
           const hint =
-            res.status === 402 || /credit|balance|premium|tier|plan/i.test(rawMsg)
-              ? ' Coba pilih model gratis (:free) seperti deepseek-v4.1-flash:free.'
+            res.status === 402 || /balance|saldo|pool|credit|insufficient/i.test(rawMsg)
+              ? ' Periksa saldo pool ZephRouter Anda (Main / Uncensored / Ultra) atau pilih model sesuai pool aktif.'
               : '';
           return {
             ok: false,
-            error: `ElectronHub HTTP ${res.status}${detail || ' — periksa API Key (ek-...) atau paket ElectronHub.'}${hint}`,
+            error: `ZephRouter HTTP ${res.status}${detail || ' — periksa API Key (sk-zeph-...) atau saldo ZephRouter.'}${hint}`,
           };
         }
 
-        lastErr = `ElectronHub HTTP ${res.status}${detail || ' — model sedang tidak tersedia.'}`;
+        lastErr = `ZephRouter HTTP ${res.status}${detail || ' — model sedang tidak tersedia.'}`;
         const shouldFallback = res.status === 404 || res.status >= 500;
         if (shouldFallback && modelsToTry.length > 1) {
           continue;
@@ -296,7 +316,8 @@ export async function callAiProviderText(
         return { ok: false, error: lastErr };
       }
 
-      const routedModel = res.headers.get('X-EH-Routed-Model')?.trim() || '';
+      const servedModel = res.headers.get('X-Model')?.trim() || '';
+      const costIdr = res.headers.get('X-Cost-Rupiah')?.trim() || '';
       const data = (await res.json()) as {
         model?: string;
         choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null } }>;
@@ -308,11 +329,12 @@ export async function callAiProviderText(
         return { ok: false, error: lastErr };
       }
 
-      const activeModelLabel = routedModel || data.model?.trim() || model;
+      const activeModelLabel = servedModel || data.model?.trim() || model;
+      const costSuffix = costIdr && costIdr !== '0' ? ` · Rp${costIdr}` : '';
       return {
         ok: true,
         text,
-        providerLabel: `ElectronHub (${activeModelLabel})`,
+        providerLabel: `ZephRouter (${activeModelLabel}${costSuffix})`,
       };
     }
 
@@ -320,8 +342,8 @@ export async function callAiProviderText(
   } catch (err) {
     const msg =
       err instanceof Error && err.name === 'AbortError'
-        ? 'Request ElectronHub timeout — silakan coba lagi.'
-        : 'Gagal menghubungi ElectronHub API (cek koneksi / API Key ek-...).';
+        ? 'Request ZephRouter timeout — silakan coba lagi.'
+        : 'Gagal menghubungi ZephRouter API (cek koneksi / API Key sk-zeph-...).';
     return { ok: false, error: msg };
   } finally {
     globalThis.clearTimeout(timer);
@@ -331,10 +353,9 @@ export async function callAiProviderText(
 export async function testAiNewsConnection(
   config: AiNewsConfig,
 ): Promise<{ ok: boolean; message: string }> {
-  // Always use singleAttempt=true (1 exact request) so Test Koneksi never triggers 5 RPM lockout
   const res = await callAiProviderText(
     config,
-    'Balas singkat dalam JSON: {"impact":"NEUTRAL","summary":"Koneksi AI ElectronHub CryptoPulse aktif.","setupTip":"Siap menganalisa pasar & berita kripto."}',
+    'Balas singkat dalam JSON: {"impact":"NEUTRAL","summary":"Koneksi AI ZephRouter CryptoPulse aktif.","setupTip":"Siap menganalisa pasar & berita kripto."}',
     15_000,
     400,
     true,
@@ -357,7 +378,7 @@ export async function synthesizeCoinNewsWithAi(input: {
   }
 
   const modelKey = config.model?.trim() || 'default';
-  const cacheKey = `electronhub:${modelKey}:${symbol}:${direction}:${newsCondition.regime}:${newsCondition.triggerHeadlines.map((h) => h.id).join('|')}`;
+  const cacheKey = `zephrouter:${modelKey}:${symbol}:${direction}:${newsCondition.regime}:${newsCondition.triggerHeadlines.map((h) => h.id).join('|')}`;
   const cached = synthesisCache.get(cacheKey);
   if (!forceRefresh && cached && Date.now() - cached.generatedAt < 300_000) {
     return { ok: true, result: cached };
