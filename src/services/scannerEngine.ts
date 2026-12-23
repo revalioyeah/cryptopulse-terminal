@@ -54,7 +54,12 @@ import {
   evaluateZoneReaction,
 } from './indicators';
 import { buildSmartFuturesLevels } from './setupAdvisor';
-import { evaluateSpotQuality, generateSpotDcaPlan } from './spotScoring';
+import {
+  SPOT_DCA_PROFILES,
+  evaluateSpotEntryRegime,
+  evaluateSpotQuality,
+  generateSpotDcaPlan,
+} from './spotScoring';
 import { formatCompactUsd, generateId } from '../utils/format';
 import {
   calculateFuturesRisk,
@@ -226,6 +231,7 @@ function evaluateFuturesDirectionScore(
   zoneReaction: ZoneReactionAnalysis,
   maxPoiDistB: number,
   fundingRate8h?: number,
+  btc1dTrend?: 'Bullish' | 'Bearish' | 'Sideways',
 ): {
   score: number;
   rsi14: number;
@@ -382,13 +388,15 @@ function evaluateFuturesDirectionScore(
 
   // 2. Multi-Regime POI Pattern Quality (max 16 pts + 3 sweep; FVG Only penalized -10 unless Sweep/Div)
   if (patternType === 'DEMAND_BOUNCE' || patternType === 'SUPPLY_REJECTION') {
-    score += isStrongBounce ? 18 : 13;
+    score += isStrongBounce ? 16 : 11;
     reasons.push(
       `${isLong ? 'Demand Bounce' : 'Supply Reject'} (${rejectionProofs.slice(0, 2).join(' + ')})`,
     );
-    // Give reversal credit so lagging EMA20/50 doesn't bury genuine demand/supply rejections
+    // Only give reversal credit when BTC is aligned (never over-boost counter-BTC bounces)
     if (!htfAligned && !htfRegime.isSideways) {
-      score += isStrongBounce ? 14 : 9;
+      if (btcAligned) {
+        score += isStrongBounce ? 6 : 3;
+      }
       warnings.push(
         `Counter-Trend ${isLong ? 'Demand Bounce' : 'Supply Reject'} — ambil TP1/TP2 realistis di EMA20/${isLong ? 'Supply' : 'Demand'} terdekat (Risk ${recommendedRiskPct}%)`,
       );
@@ -548,7 +556,7 @@ function evaluateFuturesDirectionScore(
 
   // 5. BTC Macro + Relative Strength vs BTC + Funding Rate (max 13 pts)
   if (btcAligned) {
-    score += 4;
+    score += symbol !== 'BTCUSDT' && btcHtfTrend === 'Sideways' ? 2 : 4;
   }
   if (symbol === 'BTCUSDT') {
     score += 2;
@@ -637,6 +645,22 @@ function evaluateFuturesDirectionScore(
       patternType === 'SR_FLIP' ||
       isBounceSetup ||
       hasSweepOrDiv);
+
+  // 1H Execution Guardrail: mirror setupAdvisor penalties so Scanner Pro doesn't over-score 1H noise
+  if (timeframe === '1h') {
+    score -= 10;
+    if (!hasSweepOrDiv) {
+      score -= 6;
+      warnings.unshift('TF 1H wajib konfirmasi Sweep/RSI Divergence agar tidak fakeout');
+    }
+    if (
+      btc1dTrend &&
+      ((isLong && btc1dTrend === 'Bearish') || (!isLong && btc1dTrend === 'Bullish'))
+    ) {
+      score -= 8;
+      warnings.unshift(`TF 1H melawan tren BTC 1D (${btc1dTrend}) — risiko fakeout tinggi`);
+    }
+  }
 
   return {
     score: Math.max(0, Math.min(100, Math.round(score))),
@@ -832,16 +856,27 @@ export async function runFuturesProScan(
   const rankedCandidates = Array.from(candidateMap.values()).slice(0, MAX_CANDIDATES);
 
   onProgress?.(`Cek HTF BTC (${htfTimeframe.toUpperCase()}), Funding & Konsensus Whale HL...`, 14);
-  const [{ candles: btcHtfRaw }, bulkPerpMap, hlSnaps] = await Promise.all([
+  const [{ candles: btcHtfRaw }, bulkPerpMap, hlSnaps, btc1dExtra] = await Promise.all([
     fetchBinanceKlines('BTCUSDT', htfTimeframe, 120, btcCoin?.price),
     fetchBulkPerpMetricsMap(),
     fetchHyperliquidWhaleSnapshots().catch(() => []),
+    config.timeframe === '1h'
+      ? fetchBinanceKlines('BTCUSDT', '1d', 120, btcCoin?.price)
+      : Promise.resolve(null),
   ]);
   const hlConsensusMap = new Map(
     computeHyperliquidConsensus(hlSnaps).map((row) => [row.symbol, row]),
   );
   const btcHtfClosed = btcHtfRaw.length > 2 ? btcHtfRaw.slice(0, -1) : btcHtfRaw;
   const btcHtfTrend = evaluateSingleTimeframeTrend(btcHtfClosed, htfTimeframe).trend;
+  const btc1dTrend: 'Bullish' | 'Bearish' | 'Sideways' | undefined =
+    config.timeframe === '1h'
+      ? btc1dExtra && btc1dExtra.candles.length > 2
+        ? evaluateSingleTimeframeTrend(btc1dExtra.candles.slice(0, -1), '1d').trend
+        : undefined
+      : htfTimeframe === '1d'
+        ? btcHtfTrend
+        : undefined;
 
   const calEvents = getMacroAndUnlockEvents(now);
   const imminentUnlockSymbols = new Set(
@@ -947,6 +982,7 @@ export async function runFuturesProScan(
         zoneReaction,
         preset.maxPoiDistB,
         fundingRate8h,
+        btc1dTrend,
       );
       const shortEval = evaluateFuturesDirectionScore(
         'SHORT',
@@ -961,6 +997,7 @@ export async function runFuturesProScan(
         zoneReaction,
         preset.maxPoiDistB,
         fundingRate8h,
+        btc1dTrend,
       );
 
       let chosenDir: TradeDirection = 'LONG';
@@ -994,6 +1031,9 @@ export async function runFuturesProScan(
         chosenEval.selectedPoi,
         coin.symbol,
         config.timeframe,
+        {
+          isCounterTrendBounce: chosenEval.isBounceSetup && !chosenEval.htfAligned,
+        },
       );
 
       // Run Multi-Strategy Best-Fit Directional Backtest on 1000 (4H) / 750 (1H) bars
@@ -1148,8 +1188,11 @@ export async function runFuturesProScan(
         }
       }
 
+      let effectiveRiskPct = chosenEval.recommendedRiskPct;
       if (imminentHighMacro) {
-        warnings.push(`Event Makro ${imminentHighMacro.title} <4j`);
+        adjustedScore -= 8;
+        effectiveRiskPct = Math.min(effectiveRiskPct, 0.5);
+        warnings.push(`Event Makro ${imminentHighMacro.title} <4j (-8 skor · Risk max 0.5%)`);
       }
 
       adjustedScore = Math.max(0, Math.min(100, Math.round(adjustedScore)));
@@ -1169,10 +1212,18 @@ export async function runFuturesProScan(
       const oosAcceptableForA =
         bt.oos.verdict === 'ROBUST' ||
         bt.oos.verdict === 'MODERATE' ||
-        chosenEval.isStrongBounce ||
         (preset.allowLimitedOosInA &&
           (bt.oos.verdict === 'LIMITED' ||
             (bt.oos.verdict === 'INSUFFICIENT' && bt.totalTrades >= preset.minBtTradesA && bt.profitFactor >= preset.minBtPfA)));
+      const counter1dOn1h =
+        config.timeframe === '1h' &&
+        Boolean(
+          btc1dTrend &&
+            ((chosenDir === 'LONG' && btc1dTrend === 'Bearish') ||
+              (chosenDir === 'SHORT' && btc1dTrend === 'Bullish')),
+        );
+      const blocked1hExecutable =
+        config.timeframe === '1h' && (!chosenEval.hasSweepOrDiv || counter1dOn1h);
 
       if (!fatalReject) {
         const meetsAPlus =
@@ -1180,6 +1231,7 @@ export async function runFuturesProScan(
           isStrongPattern &&
           chosenEval.htfAligned &&
           !counterBtcBlocked &&
+          !blocked1hExecutable &&
           absPoiDist <= preset.maxPoiDistAPlus &&
           rrToResistance >= preset.minRrToOppA &&
           GRADE_RANK[bt.grade] >= GRADE_RANK.A &&
@@ -1190,10 +1242,13 @@ export async function runFuturesProScan(
           adjustedScore >= preset.tierAMinScore &&
           !isUnconfirmedFvgOnly &&
           !counterBtcBlocked &&
+          !blocked1hExecutable &&
           absPoiDist <= preset.maxPoiDistA &&
           rrToResistance >= preset.minRrToOppA &&
           bt.oos.verdict !== 'OVERFIT' &&
-          (oosAcceptableForA || bt.totalTrades < preset.minBtTradesA ? bt.profitFactor >= preset.minBtPfA || bt.totalTrades === 0 : false);
+          oosAcceptableForA &&
+          bt.totalTrades >= preset.minBtTradesA &&
+          bt.profitFactor >= preset.minBtPfA;
 
         const meetsB =
           adjustedScore >= preset.tierBMinScore &&
@@ -1304,7 +1359,7 @@ export async function runFuturesProScan(
           { label: 'TP3', price: smartPoi.tp3, allocationPercent: 25 },
         ],
         accountEquity: config.defaultFuturesEquity,
-        riskPercent: config.defaultRiskPercent,
+        riskPercent: Math.min(config.defaultRiskPercent, effectiveRiskPct),
         leverage: Math.min(config.defaultLeverage, smartPoi.recommendedLeverage),
         symbol: coin.symbol,
         timeframe: config.timeframe,
@@ -1383,7 +1438,7 @@ export async function runFuturesProScan(
           { label: 'TP3', price: smartPoi.tp3, allocationPercent: 25 },
         ],
         accountEquity: config.defaultFuturesEquity,
-        riskPercent: config.defaultRiskPercent,
+        riskPercent: Math.min(config.defaultRiskPercent, effectiveRiskPct),
         leverage: Math.min(config.defaultLeverage, smartPoi.recommendedLeverage),
         riskAmountUsdt: risk.riskAmountUsdt,
         positionSizeUsdt: risk.positionSizeUsdt,
@@ -1501,6 +1556,7 @@ export async function runSpot100FunnelScan(
     fetchTop100Tokenomics(coins, forceRefreshTokenomics),
     fetchOnChainSpotWhaleAccumulations(coinsMap, 100_000, false).catch(() => []),
   ]);
+  const top100BySym = new Map(top100.map((r) => [r.symbol, r]));
 
   const spotWhaleAccBySym = new Map<string, number>();
   for (const ev of spotWhaleEvents) {
@@ -1551,8 +1607,11 @@ export async function runSpot100FunnelScan(
     const outperformanceScore = Math.max(0, Math.min(100, Math.round(rawOutperf)));
 
     const isBtcAnchor = rec.symbol === 'BTCUSDT';
+    const isAbsoluteFreefall =
+      !isBtcAnchor && rec.change7dPercent < -12 && rec.change30dPercent < -18;
     const passedOutperformance =
       quoteVolume24h >= 2_000_000 &&
+      !isAbsoluteFreefall &&
       (isBtcAnchor
         ? rec.change7dPercent >= -3 || change24h >= 0
         : compositeAlpha > 0.3 || beatWindows >= 2);
@@ -1598,7 +1657,9 @@ export async function runSpot100FunnelScan(
       rejectReason =
         quoteVolume24h < 2_000_000
           ? 'Likuiditas Binance < $2M'
-          : `Underperform BTC (7D ${rsVsBtc7d >= 0 ? '+' : ''}${rsVsBtc7d}%, 30D ${rsVsBtc30d >= 0 ? '+' : ''}${rsVsBtc30d}%)`;
+          : isAbsoluteFreefall
+            ? `Sedang jatuh bebas (7D ${rec.change7dPercent.toFixed(1)}%, 30D ${rec.change30dPercent.toFixed(1)}%) — hindari tangkap pisau jatuh`
+            : `Underperform BTC (7D ${rsVsBtc7d >= 0 ? '+' : ''}${rsVsBtc7d}%, 30D ${rsVsBtc30d >= 0 ? '+' : ''}${rsVsBtc30d}%)`;
     } else if (!passedTokenomics) {
       if (rec.mcapToFdvRatio < config.minMcapFdvRatio) {
         rejectReason = `Float MCap/FDV ${floatPct}% < batas ${Math.round(config.minMcapFdvRatio * 100)}% (risiko dilusi)`;
@@ -1668,6 +1729,10 @@ export async function runSpot100FunnelScan(
     45,
   );
 
+  const { candles: btc1dRaw } = await fetchBinanceKlines('BTCUSDT', '1d', 200, btcCoin?.price);
+  const btc1dClosed = btc1dRaw.length > 35 ? btc1dRaw.slice(0, -1) : btc1dRaw;
+  const btcTrend1d = evaluateSingleTimeframeTrend(btc1dClosed, '1d').trend;
+
   let trendDone = 0;
   const signals: Array<{ log: AutoSignalLog; spotSetup: SpotSetup }> = [];
 
@@ -1728,42 +1793,52 @@ export async function runSpot100FunnelScan(
     cand.trendScore = trendScore;
 
     // Stage 3 Gate:
-    // Path A (Uptrend Continuation): 1D Bullish/Sideways + 4H not Bearish + not overextended
-    // Path B (Early Accumulation Base during macro correction): 4H Bullish + 4H HH/HL or BOS + 1D RSI >= 38 + strong RS vs BTC
+    // Block 1D Bearish falling knives; tighten requirement when BTC 1D is Bearish.
     const isOverextended = sum1d.rsi14 > 75 || distAboveEma20Pct > 22;
     const isUptrendPass =
-      mtf1d.trend !== 'Bearish' &&
-      mtf4h.trend !== 'Bearish' &&
-      !(lastClose1d < sum1d.ema50 && struct1d.structure === 'DOWNTREND_LH_LL') &&
-      trendScore >= 56;
-    const isEarlyAccumulationBase =
-      btcBench30d < -8 &&
-      mtf4h.trend === 'Bullish' &&
-      (struct4h.structure === 'UPTREND_HH_HL' || struct4h.bosBullish || lastClose1d >= sum1d.ema20 * 0.96) &&
-      sum1d.rsi14 >= 38 &&
-      sum1d.rsi14 <= 68 &&
-      cand.rsVsBtc7d >= 4 &&
-      cand.rsVsBtc30d >= 0 &&
-      trendScore >= 46;
+      btcTrend1d === 'Bearish'
+        ? mtf1d.trend === 'Bullish' && mtf4h.trend === 'Bullish' && trendScore >= 66
+        : mtf1d.trend !== 'Bearish' &&
+          mtf4h.trend !== 'Bearish' &&
+          !(lastClose1d < sum1d.ema50 && struct1d.structure === 'DOWNTREND_LH_LL') &&
+          trendScore >= 56;
 
-    cand.passedTrend = !isOverextended && (isUptrendPass || isEarlyAccumulationBase);
+    cand.passedTrend = !isOverextended && isUptrendPass;
 
     if (!cand.passedTrend) {
       cand.stageReached = 'FAILED_TREND';
       cand.rejectReason = isOverextended
         ? `Terlalu tinggi / FOMO (RSI 1D ${cand.rsi1d}, +${distAboveEma20Pct.toFixed(1)}% dari EMA20)`
         : mtf1d.trend === 'Bearish'
-          ? `Struktur 1D Bearish & belum ada konfirmasi reversal 4H cukup kuat (${mtf1d.emaAlignment})`
-          : `Skor Trend 1D/4H ${trendScore}/100 belum cukup kuat`;
+          ? `Struktur 1D Bearish (${mtf1d.emaAlignment}) — hindari tangkap pisau jatuh`
+          : btcTrend1d === 'Bearish'
+            ? `BTC 1D Bearish — wajib 1D & 4H Bullish (Skor Trend ${trendScore}/100 < 66)`
+            : `Skor Trend 1D/4H ${trendScore}/100 belum cukup kuat`;
       cand.finalScore = Math.round(
         cand.outperformanceScore * 0.25 + cand.tokenomicsScore * 0.25 + trendScore * 0.5,
       );
       return;
     }
 
-    // Stage 4: Layak Watchlist + Real 1D Support 3-Layer DCA & Moonbag Plan
+    // Stage 4: Layak Watchlist + Real 1D Regime-Aware 3-Layer DCA & Moonbag Plan
+    const spotRegime = evaluateSpotEntryRegime(cand.price, d1Closed, h4Closed, btc1dClosed);
+    if (spotRegime.regime === 'MODE_BERTAHAN') {
+      cand.passedTrend = false;
+      cand.stageReached = 'FAILED_TREND';
+      cand.rejectReason = spotRegime.headline;
+      cand.finalScore = Math.round(
+        cand.outperformanceScore * 0.25 + cand.tokenomicsScore * 0.25 + trendScore * 0.5,
+      );
+      return;
+    }
+
     const spotQuality = liveCoin
-      ? evaluateSpotQuality(liveCoin, d1Closed)
+      ? evaluateSpotQuality(liveCoin, d1Closed, {
+          tokenomics: top100BySym.get(cand.symbol),
+          btcBench7d,
+          btcBench30d,
+          h4Candles: h4Closed,
+        })
       : { totalScore: 68, tier: 'Growth' as const, verdict: '', pillars: [] };
 
     const whaleAccUsd = spotWhaleAccBySym.get(cand.symbol) ?? 0;
@@ -1793,21 +1868,35 @@ export async function runSpot100FunnelScan(
     cand.tier = tier;
 
     const { supports, resistances } = detectSupportResistance(d1Closed);
-    const plan = generateSpotDcaPlan(cand.price, config.defaultSpotBudget, supports, resistances);
+    const regimeBudget = Math.max(
+      25,
+      Math.round(config.defaultSpotBudget * spotRegime.budgetMultiplier),
+    );
+    const regimeWeights = SPOT_DCA_PROFILES[spotRegime.recommendedProfile].weights;
+    const plan = generateSpotDcaPlan(
+      cand.price,
+      regimeBudget,
+      supports,
+      resistances,
+      regimeWeights,
+      {
+        regime: spotRegime.regime,
+        demandPoiPrice: spotRegime.demandPoiPrice,
+      },
+    );
     cand.projectedAvgEntry = plan.projectedAvgEntry;
     cand.tp1 = plan.tp1;
     cand.tp2 = plan.tp2;
     cand.tp3 = plan.tp3;
     cand.sellPercentAtTp2 = plan.sellPercentAtTp2ForBreakEven;
 
-    const trendTag = isEarlyAccumulationBase && !isUptrendPass
-      ? `Early Accumulation (4H Reversal · 1D RSI ${cand.rsi1d})`
-      : `1D ${mtf1d.trend} · 4H ${mtf4h.trend} · RSI ${cand.rsi1d}`;
+    const trendTag = `1D ${mtf1d.trend} · 4H ${mtf4h.trend} · RSI ${cand.rsi1d}`;
 
     const highlights = [
       ...(whaleAccUsd >= 150_000
         ? [`💰 Bandar Akumulasi +${formatCompactUsd(whaleAccUsd)} On-Chain`]
         : []),
+      spotRegime.badgeLabel,
       `Outperform BTC 7D ${cand.rsVsBtc7d >= 0 ? '+' : ''}${cand.rsVsBtc7d}%`,
       `Float ${Math.round(cand.mcapFdvRatio * 100)}% MCap/FDV`,
       trendTag,
@@ -1821,7 +1910,7 @@ export async function runSpot100FunnelScan(
       // Emit log/Telegram/Journal for qualified winners not in cooldown
       const offCooldown = now - (cooldowns[cand.symbol] ?? 0) >= cooldownMs;
       if (offCooldown) {
-        const summary = `Funnel 100→Watchlist | RS 7D ${cand.rsVsBtc7d >= 0 ? '+' : ''}${cand.rsVsBtc7d}% vs BTC | Float ${Math.round(cand.mcapFdvRatio * 100)}% | 1D ${mtf1d.trend} (RSI ${cand.rsi1d}) | DCA Avg ${plan.projectedAvgEntry.toPrecision(5)}`;
+        const summary = `Funnel 100→Watchlist | ${spotRegime.badgeLabel} | RS 7D ${cand.rsVsBtc7d >= 0 ? '+' : ''}${cand.rsVsBtc7d}% vs BTC | Float ${Math.round(cand.mcapFdvRatio * 100)}% | 1D ${mtf1d.trend} (RSI ${cand.rsi1d}) | DCA Avg ${plan.projectedAvgEntry.toPrecision(5)}`;
 
         const log: AutoSignalLog = {
           id: generateId('sig'),
@@ -1854,7 +1943,7 @@ export async function runSpot100FunnelScan(
           id: generateId('spot'),
           symbol: cand.symbol,
           baseAsset: cand.baseAsset,
-          budgetUsdt: config.defaultSpotBudget,
+          budgetUsdt: regimeBudget,
           qualityScore: finalScore,
           tier,
           layers: plan.layers,

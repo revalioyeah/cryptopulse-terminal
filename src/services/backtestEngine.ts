@@ -212,7 +212,7 @@ export function runBacktest(candles: Candle[], params: BacktestParams): Backtest
   const minSlPct = getMinSlPercent(params.symbol, params.timeframe) / 100;
   const effectiveAtrMul = Math.max(
     params.atrMultiplier,
-    params.timeframe === '1h' ? 1.8 : 1.5,
+    params.timeframe === '1h' ? 2.15 : params.timeframe === '4h' ? 1.85 : 1.5,
   );
   const riskPerTradePct = 1.0; // 1% account risk per backtest trade
   const feeRate = params.feeRate || 0.001; // 0.1%

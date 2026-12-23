@@ -1692,6 +1692,122 @@ describe('News-Aware Analysis & Defense-First Adaptive Setup Engine', () => {
     expect(spotRanked.report.candidates[0].aiTopPickRank).toBe(1);
     expect(spotRanked.report.aiSummary?.picks[0].symbol).toBe('AAVEUSDT');
   });
+
+  it('hardens Spot 1D regime, counter-trend bounce TP cap, and 1H vs 1D briefing gates', async () => {
+    const { evaluateSpotEntryRegime } = await import('../spotScoring');
+    const { buildSmartFuturesLevels } = await import('../setupAdvisor');
+    const { buildCoinMarketBriefing } = await import('../coinBriefing');
+    const { buildTechnicalSummary } = await import('../indicators');
+    const { calculateFuturesRisk } = await import('../../utils/riskCalc');
+
+    // Synthetic Bearish 1D, Bullish 4H, Sideways BTC 1D
+    const makeTrendCandles = (dir: 'UP' | 'DOWN' | 'FLAT', count = 90) => {
+      const out: Candle[] = [];
+      let p = 100;
+      const start = 1_700_000_000_000;
+      for (let i = 0; i < count; i++) {
+        const step = dir === 'UP' ? 1.006 : dir === 'DOWN' ? 0.992 : i % 2 === 0 ? 1.002 : 0.998;
+        const open = p;
+        const close = p * step;
+        const high = Math.max(open, close) * 1.004;
+        const low = Math.min(open, close) * 0.996;
+        out.push({ time: start + i * 3600_000 * 4, open, high, low, close, volume: 1000 });
+        p = close;
+      }
+      return out;
+    };
+
+    const down1d = makeTrendCandles('DOWN');
+    const up4h = makeTrendCandles('UP');
+    const flat1d = makeTrendCandles('FLAT');
+
+    const spotRegime = evaluateSpotEntryRegime(
+      down1d[down1d.length - 1].close,
+      down1d,
+      up4h,
+      flat1d,
+    );
+    expect(spotRegime.regime).toBe('MODE_BERTAHAN');
+    expect(spotRegime.regime).not.toBe('AKUMULASI_IDEAL');
+
+    // Counter-trend bounce TP3 must stay capped <= 2.9R
+    const bounceLevels = buildSmartFuturesLevels(
+      up4h.slice(0, -1),
+      up4h[up4h.length - 1].close,
+      'LONG',
+      undefined,
+      'POI_LIMIT',
+      undefined,
+      'SOLUSDT',
+      '4h',
+      { isCounterTrendBounce: true },
+    );
+    const bounceRisk = calculateFuturesRisk({
+      direction: 'LONG',
+      entries: [
+        { price: bounceLevels.entry1, weightPercent: 40 },
+        { price: bounceLevels.entry2, weightPercent: 35 },
+        { price: bounceLevels.entry3, weightPercent: 25 },
+      ],
+      stopLoss: bounceLevels.stopLoss,
+      takeProfits: [
+        { label: 'TP1', price: bounceLevels.tp1, allocationPercent: 40 },
+        { label: 'TP2', price: bounceLevels.tp2, allocationPercent: 35 },
+        { label: 'TP3', price: bounceLevels.tp3, allocationPercent: 25 },
+      ],
+      accountEquity: 100,
+      riskPercent: 1,
+      leverage: 5,
+      symbol: 'SOLUSDT',
+      timeframe: '4h',
+    });
+    expect(bounceRisk.rrTp3).toBeLessThanOrEqual(2.9);
+
+    // 1H briefing must SKIP when opposing 1D macro trend
+    const upPrice = up4h[up4h.length - 1].close;
+    const summary = buildTechnicalSummary(up4h.slice(0, -1));
+    const briefing1h = buildCoinMarketBriefing({
+      coin: {
+        symbol: 'ENAUSDT',
+        baseAsset: 'ENA',
+        name: 'Ethena',
+        sector: 'DeFi',
+        marketCapRank: 40,
+        price: upPrice,
+        priceChange24h: 2,
+        priceChangePercent24h: 2,
+        high24h: upPrice * 1.03,
+        low24h: upPrice * 0.97,
+        volume24h: 10_000_000,
+        quoteVolume24h: 100_000_000,
+        hasFutures: true,
+        fundingRate: 0.01,
+        oiChange24h: 1,
+        volumeSpikeRatio: 1,
+        rsi14: 55,
+        nearBreakout: false,
+        lastUpdated: Date.now(),
+      },
+      timeframe: '1h',
+      candles: up4h,
+      htfCandles: up4h,
+      candles1d: down1d,
+      btcHtfTrend: 'Bullish',
+      btc1dCandles: down1d,
+      mtfItems: [
+        { timeframe: '15m', trend: 'Bullish', rsi: 55, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1h', trend: 'Bullish', rsi: 55, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '4h', trend: 'Bullish', rsi: 55, emaAlignment: 'EMA20 > EMA50' },
+        { timeframe: '1d', trend: 'Bearish', rsi: 38, emaAlignment: 'EMA20 < EMA50' },
+      ],
+      summary,
+      rsVsBtc24h: 1.0,
+      liqClusters: [],
+    });
+    expect(briefing1h).not.toBeNull();
+    expect(briefing1h!.futuresGate).toBe('SKIP');
+    expect(briefing1h!.futuresGateLabel).toContain('1H LAWAN 1D');
+  });
 });
 
 

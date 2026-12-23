@@ -130,6 +130,7 @@ export function buildSmartFuturesLevels(
   newsOptions?: {
     slBufferMultiplier?: number;
     maxLeverageCap?: number;
+    isCounterTrendBounce?: boolean;
   },
 ): SmartFuturesLevels {
   const safePrice = Math.max(livePrice, 1e-8);
@@ -243,15 +244,74 @@ export function buildSmartFuturesLevels(
   const minGrossRrTp1 = Math.max(1.5, 1.45 * (1 + feeRoundTripOnStop) + feeRoundTripOnStop);
 
   // Smart TP1/TP2/TP3: guarantee clean monotonic fee-adjusted R:R ladder
-  let tp1 = isLong
-    ? avgEntry + effSlDist * Math.max(1.6, minGrossRrTp1)
-    : avgEntry - effSlDist * Math.max(1.6, minGrossRrTp1);
-  let tp2 = isLong ? avgEntry + effSlDist * 2.6 : avgEntry - effSlDist * 2.6;
-  let tp3 = isLong ? avgEntry + effSlDist * 3.9 : avgEntry - effSlDist * 3.9;
-
+  const isCounterTrendBounce = Boolean(newsOptions?.isCounterTrendBounce);
+  const ema20ArrForTp = isCounterTrendBounce ? calculateEMA(closedCandles, 20) : [];
+  const ema20ForTp = ema20ArrForTp[ema20ArrForTp.length - 1]?.value ?? avgEntry;
   const opposingPoi = isLong ? poiAnalysis.bestShortPoi : poiAnalysis.bestLongPoi;
 
-  if (isLong) {
+  let tp1 = isLong
+    ? avgEntry + effSlDist * Math.max(isCounterTrendBounce ? 1.3 : 1.6, minGrossRrTp1)
+    : avgEntry - effSlDist * Math.max(isCounterTrendBounce ? 1.3 : 1.6, minGrossRrTp1);
+  let tp2 = isLong
+    ? avgEntry + effSlDist * (isCounterTrendBounce ? 2.0 : 2.6)
+    : avgEntry - effSlDist * (isCounterTrendBounce ? 2.0 : 2.6);
+  let tp3 = isLong
+    ? avgEntry + effSlDist * (isCounterTrendBounce ? 2.6 : 3.9)
+    : avgEntry - effSlDist * (isCounterTrendBounce ? 2.6 : 3.9);
+
+  if (isCounterTrendBounce) {
+    const minBounceTp1R = 1.05;
+    const maxBounceTp1R = 1.85;
+    if (isLong) {
+      const candidates = [ema20ForTp, opposingPoi.entryPrice, resistances[0]]
+        .filter(
+          (v): v is number =>
+            typeof v === 'number' &&
+            v >= avgEntry + effSlDist * minBounceTp1R &&
+            v <= avgEntry + effSlDist * maxBounceTp1R,
+        )
+        .sort((a, b) => a - b);
+      tp1 = candidates[0] ? candidates[0] * 0.998 : avgEntry + effSlDist * 1.3;
+      const minTp1 = avgEntry + effSlDist * minBounceTp1R;
+      const maxTp1 = avgEntry + effSlDist * maxBounceTp1R;
+      tp1 = Math.min(Math.max(tp1, minTp1), maxTp1);
+
+      const minTp2 = Math.max(tp1 + effSlDist * 0.35, avgEntry + effSlDist * 1.7);
+      const maxTp2 = avgEntry + effSlDist * 2.3;
+      const supResTp2 = [opposingPoi.entryPrice, resistances[0], resistances[1]]
+        .filter((v): v is number => typeof v === 'number' && v >= avgEntry + effSlDist * 1.6 && v <= maxTp2)
+        .sort((a, b) => a - b)[0];
+      tp2 = supResTp2 ? Math.max(supResTp2 * 0.998, minTp2) : avgEntry + effSlDist * 2.0;
+      tp2 = Math.min(Math.max(tp2, Math.max(tp1 + effSlDist * 0.25, avgEntry + effSlDist * 1.6)), maxTp2);
+
+      const maxTp3Cap = avgEntry + effSlDist * 2.8;
+      tp3 = Math.min(Math.max(tp2 + effSlDist * 0.35, avgEntry + effSlDist * 2.4), maxTp3Cap);
+    } else {
+      const candidates = [ema20ForTp, opposingPoi.entryPrice, supports[0]]
+        .filter(
+          (v): v is number =>
+            typeof v === 'number' &&
+            v <= avgEntry - effSlDist * minBounceTp1R &&
+            v >= avgEntry - effSlDist * maxBounceTp1R,
+        )
+        .sort((a, b) => b - a);
+      tp1 = candidates[0] ? candidates[0] * 1.002 : avgEntry - effSlDist * 1.3;
+      const maxTp1 = avgEntry - effSlDist * minBounceTp1R;
+      const minTp1 = avgEntry - effSlDist * maxBounceTp1R;
+      tp1 = Math.max(Math.min(tp1, maxTp1), minTp1);
+
+      const maxTp2 = Math.min(tp1 - effSlDist * 0.35, avgEntry - effSlDist * 1.7);
+      const minTp2 = avgEntry - effSlDist * 2.3;
+      const supResTp2 = [opposingPoi.entryPrice, supports[0], supports[1]]
+        .filter((v): v is number => typeof v === 'number' && v <= avgEntry - effSlDist * 1.6 && v >= minTp2)
+        .sort((a, b) => b - a)[0];
+      tp2 = supResTp2 ? Math.min(supResTp2 * 1.002, maxTp2) : avgEntry - effSlDist * 2.0;
+      tp2 = Math.max(Math.min(tp2, Math.min(tp1 - effSlDist * 0.25, avgEntry - effSlDist * 1.6)), minTp2);
+
+      const minTp3Cap = avgEntry - effSlDist * 2.8;
+      tp3 = Math.max(Math.min(tp2 - effSlDist * 0.35, avgEntry - effSlDist * 2.4), minTp3Cap);
+    }
+  } else if (isLong) {
     if (
       opposingPoi.entryPrice >= avgEntry + effSlDist * minGrossRrTp1 &&
       opposingPoi.entryPrice <= avgEntry + effSlDist * 1.95
@@ -358,6 +418,8 @@ function evaluateSingleDirectionReadiness(params: {
   htfTrend: 'Bullish' | 'Bearish' | 'Sideways';
   htfRegime: HtfRegimeAnalysis;
   btcHtfTrend: 'Bullish' | 'Bearish' | 'Sideways';
+  d1Trend?: 'Bullish' | 'Bearish' | 'Sideways';
+  btc1dTrend?: 'Bullish' | 'Bearish' | 'Sideways';
   lastClose: number;
   ema20: number;
   ema50: number;
@@ -388,6 +450,8 @@ function evaluateSingleDirectionReadiness(params: {
     htfTrend,
     htfRegime,
     btcHtfTrend,
+    d1Trend,
+    btc1dTrend,
     lastClose,
     ema20,
     ema50,
@@ -622,6 +686,9 @@ function evaluateSingleDirectionReadiness(params: {
     const btcAligned1h =
       (isLong && btcHtfTrend === 'Bullish') || (!isLong && btcHtfTrend === 'Bearish');
     const hasExtra1hConfirm = hasSweepConfirm || hasDivConfirm;
+    const counter1dOn1h =
+      (isLong && (d1Trend === 'Bearish' || btc1dTrend === 'Bearish')) ||
+      (!isLong && (d1Trend === 'Bullish' || btc1dTrend === 'Bullish'));
     cappedScore = Math.max(0, cappedScore - 10);
     if (!hasExtra1hConfirm) {
       cappedScore = Math.max(0, cappedScore - 6);
@@ -633,10 +700,17 @@ function evaluateSingleDirectionReadiness(params: {
         `TF 1H rawan noise (WR historis rendah) — gunakan SL 2.15× ATR (min 2.2% altcoin) & pertimbangkan risiko 0.5%.`,
       );
     }
-    if (!(htfAligned && btcAligned1h && hasExtra1hConfirm) && cappedScore >= 70) {
-      cappedScore = 69;
+    if (counter1dOn1h) {
+      cappedScore = Math.max(0, cappedScore - 8);
+      const macro1d = d1Trend === 'Bearish' || d1Trend === 'Bullish' ? d1Trend : btc1dTrend;
+      warnings.unshift(
+        `Melawan tren makro 1D (${macro1d}) — 1H rawan jebakan dead-cat bounce.`,
+      );
+    }
+    if (counter1dOn1h || (!(htfAligned && btcAligned1h && hasExtra1hConfirm) && cappedScore >= 70)) {
+      cappedScore = Math.min(cappedScore, 69);
       warnings.push(
-        `Grade 1H dibatasi maks. B karena belum lengkap (HTF 4H + BTC searah + Sweep/Divergence).`,
+        `Grade 1H dibatasi maks. B karena belum lengkap (HTF 4H + BTC + 1D searah + Sweep/Divergence).`,
       );
     }
   }
@@ -664,6 +738,8 @@ export function analyzeFuturesSetupReadiness(params: {
   primaryCandles: Candle[];
   htfCandles: Candle[];
   btcHtfCandles: Candle[];
+  d1Trend?: 'Bullish' | 'Bearish' | 'Sideways';
+  btc1dTrend?: 'Bullish' | 'Bearish' | 'Sideways';
   isLiquidationBeforeSl: boolean;
   blendedNetRR: number;
   newsCondition?: CoinNewsCondition;
@@ -676,6 +752,8 @@ export function analyzeFuturesSetupReadiness(params: {
     primaryCandles,
     htfCandles,
     btcHtfCandles,
+    d1Trend,
+    btc1dTrend,
     isLiquidationBeforeSl,
     blendedNetRR,
     newsCondition,
@@ -795,6 +873,8 @@ export function analyzeFuturesSetupReadiness(params: {
     htfTrend,
     htfRegime,
     btcHtfTrend,
+    d1Trend,
+    btc1dTrend,
     lastClose,
     ema20,
     ema50,

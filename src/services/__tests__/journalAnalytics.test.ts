@@ -152,4 +152,16 @@ describe('analyzeFuturesJournal', () => {
     expect(res.verdictLabel).toBe('EDGE SEHAT');
     expect(res.bestTfSummary).toContain('4H');
   });
+
+  it('flags outlier risk sizing >= 2.5x median risk', () => {
+    const t0 = 1_700_000_000_000;
+    const setups: TradeSetup[] = [
+      makeSetup({ id: 'r1', riskAmountUsdt: 1.0, status: 'Hit SL', realizedPnlUsdt: -1.0, createdAt: t0 }),
+      makeSetup({ id: 'r2', riskAmountUsdt: 1.0, status: 'Hit TP', realizedPnlUsdt: 2.0, createdAt: t0 + 1000 }),
+      makeSetup({ id: 'r3', riskAmountUsdt: 1.0, status: 'Hit SL', realizedPnlUsdt: -1.0, createdAt: t0 + 2000 }),
+      makeSetup({ id: 'r4', riskAmountUsdt: 6.0, status: 'Hit TP', realizedPnlUsdt: 2.07, createdAt: t0 + 3000 }),
+    ];
+    const res = analyzeFuturesJournal(setups);
+    expect(res.leaks.some((l) => l.includes('≥2.5× normal'))).toBe(true);
+  });
 });

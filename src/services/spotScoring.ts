@@ -283,15 +283,12 @@ export function evaluateSpotEntryRegime(
     };
   }
 
-  // 2) Falling Knife Gate -> 1D & 4H both Bearish (or BTC 1D Bearish + coin 1D Bearish)
-  if (
-    (trend1d === 'Bearish' && trend4h === 'Bearish') ||
-    (trend1d === 'Bearish' && btcTrend1d === 'Bearish')
-  ) {
+  // 2) Falling Knife Gate -> 1D Bearish must NEVER receive AKUMULASI_IDEAL or SIDEWAYS_RANGE
+  if (trend1d === 'Bearish') {
     return {
       regime: 'MODE_BERTAHAN',
       badgeLabel: 'MODE BERTAHAN · HINDARI PISAU JATUH',
-      headline: `Tren 1D (${trend1d}) & 4H (${trend4h}) masih turun — pangkas budget 40% & antre hanya di Support dalam.`,
+      headline: `Tren 1D (${trend1d}) masih turun (4H ${trend4h} · BTC 1D ${btcTrend1d}) — pangkas budget 40% & antre hanya di Support dalam.`,
       recommendedProfile: 'CONSERVATIVE',
       budgetMultiplier: 0.6,
       demandPoiPrice,
@@ -303,16 +300,20 @@ export function evaluateSpotEntryRegime(
       distFromEma20Atr,
       actionSteps: [
         'Jangan masuk sekaligus; lebarkan antrean 3-Layer lebih dalam (-5% / -12% / -20%) dengan bobot 20/30/50.',
-        'Tunggu candle 4H tutup kembali di atas EMA20 sebelum menambah porsi penuh.',
+        'Tunggu candle 1D tutup kembali di atas EMA20/EMA50 sebelum menambah porsi penuh.',
         'Wajib patuhi Batas Invalidasi 1D Close agar tidak nyangkut terlalu dalam.',
       ],
     };
   }
 
-  // 3) Ideal Accumulation Gate -> 1D Bullish pullback OR early 4H reversal with healthy RSI
+  // 3) Ideal Accumulation Gate -> 1D non-Bearish & BTC 1D non-Bearish with healthy RSI
   if (
-    (trend1d === 'Bullish' && rsi1d >= 36 && rsi1d <= 65) ||
-    (trend4h === 'Bullish' && rsi1d >= 35 && rsi1d <= 62 && btcTrend1d !== 'Bearish')
+    (trend1d === 'Bullish' && rsi1d >= 36 && rsi1d <= 65 && btcTrend1d !== 'Bearish') ||
+    (trend1d === 'Sideways' &&
+      trend4h === 'Bullish' &&
+      rsi1d >= 35 &&
+      rsi1d <= 62 &&
+      btcTrend1d !== 'Bearish')
   ) {
     return {
       regime: 'AKUMULASI_IDEAL',
@@ -479,7 +480,7 @@ export function computeSpotTargetsAndMoonbag(
 
   const lowestLayerPrice = Math.min(...layers.map((l) => l.price).filter((p) => p > 0));
   const invalidationPrice = Number(
-    (Number.isFinite(lowestLayerPrice) ? lowestLayerPrice * 0.92 : projectedAvgEntry * 0.78).toPrecision(6),
+    (Number.isFinite(lowestLayerPrice) ? lowestLayerPrice * 0.94 : projectedAvgEntry * 0.82).toPrecision(6),
   );
   const valueAtInvalidation = totalEstimatedQty * invalidationPrice;
   const maxInvalidationLossUsdt = Number(Math.max(0, budgetUsdt - valueAtInvalidation).toFixed(2));

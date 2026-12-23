@@ -298,6 +298,23 @@ export function analyzeFuturesJournal(futuresSetups: TradeSetup[]): JournalAnaly
         `Expectancy negatif (${expectancyR.toFixed(2)}R · PF ${profitFactor.toFixed(2)}) — tahan entry setup Grade B dan hanya ambil Tier A/A+.`,
       );
     }
+    const positiveRisks = closed
+      .map((s) => s.riskAmountUsdt)
+      .filter((r) => Number.isFinite(r) && r > 0)
+      .sort((a, b) => a - b);
+    if (positiveRisks.length >= 3) {
+      const mid = Math.floor(positiveRisks.length / 2);
+      const medianRisk =
+        positiveRisks.length % 2 === 1
+          ? positiveRisks[mid]
+          : (positiveRisks[mid - 1] + positiveRisks[mid]) / 2;
+      const outlierRiskCount = positiveRisks.filter((r) => r >= medianRisk * 2.5).length;
+      if (outlierRiskCount >= 1 && medianRisk > 0) {
+        leaks.push(
+          `${outlierRiskCount}x trade memakai risiko melonjak ≥2.5× normal (median ${formatUsd(medianRisk)}) — jaga ukuran risiko seragam 0.5%–1%.`,
+        );
+      }
+    }
   } else if (correlatedClusters > 0) {
     leaks.push(
       `Sedang aktif ≥3 posisi searah bersamaan — kurangi eksposur ke maksimal 2 posisi searah.`,

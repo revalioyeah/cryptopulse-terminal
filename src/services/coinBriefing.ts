@@ -21,6 +21,7 @@ import {
   detectPoiZones,
   detectRsiDivergence,
   evaluateHtfRegime,
+  evaluateSingleTimeframeTrend,
   evaluateZoneReaction,
 } from './indicators';
 import { type CoinNewsCondition, evaluateCoinNewsCondition } from './newsIntelligence';
@@ -165,6 +166,14 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
   const htfTimeframe = getHigherTimeframeForSetup(timeframe);
   const htfClosed = htfCandles.length > 32 ? htfCandles.slice(0, -1) : closed;
   const htfRegime = evaluateHtfRegime(htfClosed, htfTimeframe);
+  const d1Trend =
+    candles1d && candles1d.length > 35
+      ? evaluateSingleTimeframeTrend(candles1d.slice(0, -1), '1d').trend
+      : mtfItems.find((m) => m.timeframe === '1d')?.trend;
+  const btc1dTrend =
+    btc1dCandles && btc1dCandles.length > 35
+      ? evaluateSingleTimeframeTrend(btc1dCandles.slice(0, -1), '1d').trend
+      : undefined;
 
   const structure = detectMarketStructure(closed);
   const adxRes = calculateADX(closed, 14);
@@ -212,6 +221,13 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
       nowMs,
     });
 
+  const htfAligned =
+    (isLong && htfRegime.trend === 'Bullish') || (!isLong && htfRegime.trend === 'Bearish');
+  const counter1dOn1h =
+    timeframe === '1h' &&
+    ((isLong && (d1Trend === 'Bearish' || btc1dTrend === 'Bearish')) ||
+      (!isLong && (d1Trend === 'Bullish' || btc1dTrend === 'Bullish')));
+
   const smartFutures = buildSmartFuturesLevels(
     closed,
     livePrice,
@@ -224,6 +240,7 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     {
       slBufferMultiplier: newsCondition.futuresAdjustment.slBufferMultiplier,
       maxLeverageCap: newsCondition.futuresAdjustment.maxLeverageCap,
+      isCounterTrendBounce: isActiveBounce && !htfAligned,
     },
   );
   const activePoi = isLong ? poi.bestLongPoi : poi.bestShortPoi;
@@ -236,8 +253,6 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     (isLong && divergence === 'BULLISH') || (!isLong && divergence === 'BEARISH');
   const isUnconfirmedFvgOnly = activePoi.kind === 'FVG' && !hasSweepConfirm && !hasDivConfirm;
 
-  const htfAligned =
-    (isLong && htfRegime.trend === 'Bullish') || (!isLong && htfRegime.trend === 'Bearish');
   const atRangeExtreme =
     (isLong && htfRegime.isAtRangeBottom) || (!isLong && htfRegime.isAtRangeTop);
   const htfMiddleChop = htfRegime.isSideways && !atRangeExtreme;
@@ -546,7 +561,26 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     actionTone = 'warn';
     actionHeadline = newsCondition.headline;
     actionOneLiner = newsCondition.actionAdvice;
-  } else if (isActiveBounce && !fundingCrowded) {
+  } else if (counter1dOn1h) {
+    const macroLabel = d1Trend === 'Bearish' || d1Trend === 'Bullish' ? d1Trend : btc1dTrend;
+    futuresGate = 'SKIP';
+    futuresGateLabel = 'SKIP · 1H LAWAN 1D';
+    actionBadge = '1H LAWAN TREN 1D';
+    actionTone = 'warn';
+    actionHeadline = `1H ${leanDirection} Melawan Tren Besar 1D (${macroLabel}) — Hindari Jebakan`;
+    actionOneLiner = `Arah ${leanDirection} di 1H bertabrakan dengan tren makro 1D (${macroLabel}). Pindah analisa ke 4H atau tunggu struktur 1D searah sebelum masuk.`;
+  } else if (counterBtc) {
+    futuresGate = 'SKIP';
+    futuresGateLabel = 'SKIP · LAWAN BTC';
+    actionBadge = 'WASPADA LAWAN BTC';
+    actionTone = 'warn';
+    actionHeadline = `Hati-hati: ${assetLabel} Melawan Tren BTC (${btcHtfTrend})`;
+    actionOneLiner = `Arah ${leanDirection} berlawanan dengan tren besar BTC (${btcHtfTrend}). Lebih aman tunggu setup searah BTC atau pangkas risiko ke 0.5%.`;
+  } else if (
+    isActiveBounce &&
+    !fundingCrowded &&
+    (timeframe !== '1h' || isStrongBounce)
+  ) {
     futuresGate = 'LAYAK_LIMIT';
     futuresGateLabel = bounceBadge ?? `DEMAND BOUNCE · ${leanDirection}`;
     actionBadge = isLong ? 'DEMAND BOUNCE (LONG)' : 'SUPPLY REJECT (SHORT)';
@@ -576,13 +610,6 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     actionTone = 'warn';
     actionHeadline = `Market Sideways — Hindari Paksa Entry Futures`;
     actionOneLiner = `Tren belum kuat (ADX ${adxRes.adx}, HTF ${htfRegime.trend}). Tunggu harga mencapai pinggir Support ${formatPrice(summary.supports[0] ?? htfRegime.rangeLow)} atau Resistance ${formatPrice(summary.resistances[0] ?? htfRegime.rangeHigh)}.`;
-  } else if (counterBtc) {
-    futuresGate = 'SKIP';
-    futuresGateLabel = 'SKIP · LAWAN BTC';
-    actionBadge = 'WASPADA LAWAN BTC';
-    actionTone = 'warn';
-    actionHeadline = `Hati-hati: ${assetLabel} Melawan Tren BTC (${btcHtfTrend})`;
-    actionOneLiner = `Arah ${leanDirection} berlawanan dengan tren besar BTC (${btcHtfTrend}). Lebih aman tunggu setup searah BTC atau pangkas risiko ke 0.5%.`;
   } else if (isUnconfirmedFvgOnly) {
     futuresGate = 'TUNGGU_PULLBACK';
     futuresGateLabel = 'TUNGGU KONFIRMASI';
@@ -603,14 +630,23 @@ export function buildCoinMarketBriefing(input: BuildCoinBriefingInput): CoinMark
     !isOverextended &&
     !fundingCrowded
   ) {
-    futuresGate = 'LAYAK_LIMIT';
-    futuresGateLabel = `LAYAK ${leanDirection} (LIMIT POI)`;
-    actionBadge = `FOKUS ${leanDirection} LIMIT`;
-    actionTone = isLong ? 'bull' : 'bear';
-    actionHeadline = isLong
-      ? `Arahan: Fokus Antre LONG di ${poiQualityName}`
-      : `Arahan: Fokus Antre SHORT saat Retest ${poiQualityName}`;
-    actionOneLiner = `Tren ${htfTimeframe.toUpperCase()} & ${timeframe.toUpperCase()} searah (ADX ${adxRes.adx}). Antre Limit di ${formatPrice(smartFutures.entry1)}, SL aman ${formatPrice(smartFutures.stopLoss)} (${smartFutures.slPercent}%), ambil 40% di TP1 lalu geser SL ke BEP.`;
+    if (timeframe === '1h' && !(hasSweepConfirm || hasDivConfirm)) {
+      futuresGate = 'TUNGGU_PULLBACK';
+      futuresGateLabel = '1H TUNGGU SWEEP/DIV';
+      actionBadge = '1H WAJIB KONFIRMASI';
+      actionTone = 'warn';
+      actionHeadline = `TF 1H Belum Ada Sweep / RSI Divergence — Tahan Entry`;
+      actionOneLiner = `TF 1H rawan fakeout tanpa konfirmasi ekstra. Tunggu Liquidity Sweep atau RSI Divergence di ${poiQualityName} (${formatPrice(smartFutures.entry1)}), atau pindah ke 4H.`;
+    } else {
+      futuresGate = 'LAYAK_LIMIT';
+      futuresGateLabel = `LAYAK ${leanDirection} (LIMIT POI)`;
+      actionBadge = `FOKUS ${leanDirection} LIMIT`;
+      actionTone = isLong ? 'bull' : 'bear';
+      actionHeadline = isLong
+        ? `Arahan: Fokus Antre LONG di ${poiQualityName}`
+        : `Arahan: Fokus Antre SHORT saat Retest ${poiQualityName}`;
+      actionOneLiner = `Tren ${htfTimeframe.toUpperCase()} & ${timeframe.toUpperCase()} searah (ADX ${adxRes.adx}). Antre Limit di ${formatPrice(smartFutures.entry1)}, SL aman ${formatPrice(smartFutures.stopLoss)} (${smartFutures.slPercent}%), ambil 40% di TP1 lalu geser SL ke BEP.`;
+    }
   } else if (isLong) {
     actionTone = 'bull';
     actionBadge = isOverextended ? 'BULLISH · JANGAN FOMO' : 'CONDONG LONG';

@@ -46,6 +46,7 @@ import {
   formatUsd,
   generateId,
 } from '../../utils/format';
+import { analyzeFuturesJournal } from '../../utils/journalAnalytics';
 import {
   calculateFuturesRisk,
   evaluateBtcBetaAlignment,
@@ -674,6 +675,30 @@ export function FuturesSetupForm({
       setConfirmSaveGuard({
         title: `Peringatan Kritis News: Hindari LONG ${coin.baseAsset}!`,
         description: `${newsCondition.headline}. ${newsCondition.actionAdvice} Sistem sangat menyarankan SKIP LONG atau tunggu berita mereda. Tetap paksa simpan setup LONG ini?`,
+      });
+      return;
+    }
+
+    const journalAudit = analyzeFuturesJournal(futuresSetups);
+    const sameDirActive = futuresSetups.filter(
+      (s) =>
+        s.symbol !== coin.symbol &&
+        s.direction === direction &&
+        (s.status === 'Waiting' || s.status === 'Running'),
+    ).length;
+
+    if (journalAudit.currentLossStreak >= 3) {
+      setConfirmSaveGuard({
+        title: `Peringatan Loss Streak (${journalAudit.currentLossStreak}x SL Beruntun)`,
+        description: `Jurnal mencatat ${journalAudit.currentLossStreak}x SL beruntun saat ini. Disarankan jeda entry baru atau turunkan risiko ke 0.5% sampai ada 2 setup Tier A/A+ bersih. Tetap simpan setup ${direction} ${coin.baseAsset}?`,
+      });
+      return;
+    }
+
+    if (sameDirActive >= 2) {
+      setConfirmSaveGuard({
+        title: `Peringatan Klaster Korelasi (${sameDirActive} Posisi ${direction} Aktif)`,
+        description: `Sudah ada ${sameDirActive} posisi ${direction} lain yang aktif (Waiting/Running). Membuka posisi ke-${sameDirActive + 1} searah rawan kena SL serentak saat BTC berbalik. Tetap simpan setup ${direction} ${coin.baseAsset}?`,
       });
       return;
     }
