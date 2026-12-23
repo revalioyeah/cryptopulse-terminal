@@ -653,13 +653,13 @@ describe('Upgraded Futures Anti-Wick & Spot Regime Protection Strategies', () =>
     expect(computeFuturesOutcomePnl(setupLike, 'TP1_BE')).toBeGreaterThan(0);
   });
 
-  it('enforces timeframe-aware minSLPercent (1.8% 1H / 2.5% 4H altcoin) and caps TP3 <= 6.0R', async () => {
+  it('enforces timeframe-aware minSLPercent (2.2% 1H / 2.5% 4H altcoin) and caps TP3 <= 6.0R', async () => {
     const { buildSmartFuturesLevels } = await import('../setupAdvisor');
     const { calculateFuturesRisk, getMinSlPercent } = await import('../../utils/riskCalc');
     const candles = buildSyntheticCandles(240);
     const livePrice = candles[candles.length - 1].close;
 
-    expect(getMinSlPercent('STRKUSDT', '1h')).toBe(1.8);
+    expect(getMinSlPercent('STRKUSDT', '1h')).toBe(2.2);
     expect(getMinSlPercent('STRKUSDT', '4h')).toBe(2.5);
     expect(getMinSlPercent('BTCUSDT', '4h')).toBe(1.6);
 
@@ -685,7 +685,7 @@ describe('Upgraded Futures Anti-Wick & Spot Regime Protection Strategies', () =>
     );
 
     expect(alt4h.slPercent).toBeGreaterThanOrEqual(2.5);
-    expect(alt1h.slPercent).toBeGreaterThanOrEqual(1.8);
+    expect(alt1h.slPercent).toBeGreaterThanOrEqual(2.2);
 
     const risk4h = calculateFuturesRisk({
       direction: 'SHORT',
@@ -943,7 +943,7 @@ describe('Coin Market Briefing Engine (Analysis Page Upgrade)', () => {
     expect(briefing4h!.plainSummaries.mtf.length).toBeGreaterThan(20);
     expect(briefing4h!.plainSummaries.liquidation.length).toBeGreaterThan(20);
 
-    // 1H altcoin guardrail is 1.8%
+    // 1H altcoin guardrail is 2.2%
     const briefing1h = buildCoinMarketBriefing({
       coin: sampleCoin,
       timeframe: '1h',
@@ -960,8 +960,8 @@ describe('Coin Market Briefing Engine (Analysis Page Upgrade)', () => {
       rsVsBtc24h: 0.4,
       liqClusters,
     });
-    expect(briefing1h!.minSafeSlPct).toBe(1.8);
-    expect(briefing1h!.smartFutures.slPercent).toBeGreaterThanOrEqual(1.8);
+    expect(briefing1h!.minSafeSlPct).toBe(2.2);
+    expect(briefing1h!.smartFutures.slPercent).toBeGreaterThanOrEqual(2.2);
   });
 
   it('sorts danger watchpoints first (counter-BTC & Whale conflict) and finds Hyperliquid consensus per symbol', async () => {

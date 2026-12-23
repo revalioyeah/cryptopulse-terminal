@@ -20,6 +20,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useTradingStore } from '../../store/useTradingStore';
 import { exportTradingJournalCsv } from '../../utils/csvExport';
 import { formatDateTime, formatPercent, formatPrice, formatUsd } from '../../utils/format';
+import { analyzeFuturesJournal, isClosedSetupStatus } from '../../utils/journalAnalytics';
 import { computeFuturesOutcomePnl } from '../../utils/riskCalc';
 import { formatFuturesSetupTelegram, formatSpotSetupTelegram } from '../../utils/telegramFormatters';
 import { ConfirmModal } from '../ui/ConfirmModal';
@@ -37,9 +38,7 @@ const STATUS_SORT_ORDER: Record<SetupStatus, number> = {
   'Hit SL': 4,
 };
 
-function isClosedStatus(status: SetupStatus): boolean {
-  return status === 'Hit TP' || status === 'Breakeven' || status === 'Hit SL';
-}
+const isClosedStatus = isClosedSetupStatus;
 
 function matchesStatusFilter(status: SetupStatus, filter: JournalStatusFilter): boolean {
   if (filter === 'ALL') return true;
@@ -192,176 +191,12 @@ export function ActiveSetupJournal() {
       );
   }, [spotSetups, statusFilter]);
 
-  // Upgraded Summary Statistics + Strategy Optimizer (True Win vs Breakeven vs Loss, Payoff Ratio, Avg SL%, Leak Detector)
+  // Upgraded Summary Statistics + Strategy Optimizer (True Win vs BE vs Loss, TF/POI/HTF/Source Leak Detector)
   const stats = useMemo(() => {
-    const closed = futuresSetups.filter((s) => isClosedStatus(s.status));
-    const beps = closed.filter(
-      (s) => s.status === 'Breakeven' || (s.realizedPnlUsdt ?? 0) === 0,
-    );
-    const wins = closed.filter(
-      (s) => s.status !== 'Breakeven' && (s.realizedPnlUsdt ?? 0) > 0,
-    );
-    const losses = closed.filter(
-      (s) => s.status !== 'Breakeven' && (s.realizedPnlUsdt ?? 0) < 0,
-    );
-
-    const winRate = closed.length > 0 ? (wins.length / closed.length) * 100 : 0;
-    const decidedCount = wins.length + losses.length;
-    const decidedWinRate = decidedCount > 0 ? (wins.length / decidedCount) * 100 : 0;
-    const nonLossRate = closed.length > 0 ? ((wins.length + beps.length) / closed.length) * 100 : 0;
-    const activeRiskUsdt = futuresSetups
-      .filter((s) => s.status === 'Waiting' || s.status === 'Running')
-      .reduce((acc, s) => acc + s.riskAmountUsdt, 0);
-
-    const grossProfit = wins.reduce((acc, s) => acc + (s.realizedPnlUsdt ?? 0), 0);
-    const grossLoss = Math.abs(losses.reduce((acc, s) => acc + (s.realizedPnlUsdt ?? 0), 0));
-    const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 3.5 : 0;
-    const totalRealizedPnl = closed.reduce((acc, s) => acc + (s.realizedPnlUsdt ?? 0), 0);
-
-    const avgWinUsdt = wins.length > 0 ? grossProfit / wins.length : 0;
-    const avgLossUsdt = losses.length > 0 ? grossLoss / losses.length : 0;
-    const payoffRatio = avgLossUsdt > 0 ? avgWinUsdt / avgLossUsdt : avgWinUsdt > 0 ? 3.0 : 0;
-
-    const avgSlPct =
-      closed.length > 0
-        ? closed.reduce((acc, s) => {
-            const pct = s.avgEntry > 0 ? (Math.abs(s.avgEntry - s.stopLoss) / s.avgEntry) * 100 : 0;
-            return acc + pct;
-          }, 0) / closed.length
-        : 0;
-
-    const tightSlLosses = losses.filter((s) => {
-      const pct = s.avgEntry > 0 ? (Math.abs(s.avgEntry - s.stopLoss) / s.avgEntry) * 100 : 0;
-      const isMajor = s.symbol === 'BTCUSDT' || s.symbol === 'ETHUSDT';
-      return pct < (isMajor ? 1.3 : 1.7);
-    }).length;
-
-    const totalR = closed.reduce((acc, s) => {
-      const r = s.riskAmountUsdt > 0 ? (s.realizedPnlUsdt ?? 0) / s.riskAmountUsdt : 0;
-      return acc + r;
-    }, 0);
-    const expectancyR = closed.length > 0 ? totalR / closed.length : 0;
-
-    const longs = closed.filter((s) => s.direction === 'LONG');
-    const shorts = closed.filter((s) => s.direction === 'SHORT');
-    const longWr =
-      longs.length > 0
-        ? (longs.filter((s) => (s.realizedPnlUsdt ?? 0) > 0).length / longs.length) * 100
-        : 0;
-    const shortWr =
-      shorts.length > 0
-        ? (shorts.filter((s) => (s.realizedPnlUsdt ?? 0) > 0).length / shorts.length) * 100
-        : 0;
-    const longPnl = longs.reduce((acc, s) => acc + (s.realizedPnlUsdt ?? 0), 0);
-    const shortPnl = shorts.reduce((acc, s) => acc + (s.realizedPnlUsdt ?? 0), 0);
-    const counterTrendLosses = closed.filter(
-      (s) => !s.btcBetaAligned && (s.realizedPnlUsdt ?? 0) < 0,
-    ).length;
-
-    // Detect correlated same-direction clustering (>=3 active setups now OR >=3 opened within 30m historically)
-    const activeLongCount = futuresSetups.filter(
-      (s) => (s.status === 'Waiting' || s.status === 'Running') && s.direction === 'LONG',
-    ).length;
-    const activeShortCount = futuresSetups.filter(
-      (s) => (s.status === 'Waiting' || s.status === 'Running') && s.direction === 'SHORT',
-    ).length;
-    let correlatedClusters = activeLongCount >= 3 || activeShortCount >= 3 ? 1 : 0;
-    if (correlatedClusters === 0) {
-      for (const dir of ['LONG', 'SHORT'] as const) {
-        const dirTimes = futuresSetups
-          .filter((s) => s.direction === dir)
-          .map((s) => s.createdAt)
-          .sort((a, b) => a - b);
-        for (let i = 0; i <= dirTimes.length - 3; i++) {
-          if (dirTimes[i + 2] - dirTimes[i] <= 30 * 60 * 1000) {
-            correlatedClusters += 1;
-            break;
-          }
-        }
-      }
-    }
-
-    // Best Timeframe & Source breakdown
-    const tfPerfMap = new Map<string, { trades: number; wins: number; pnl: number }>();
-    for (const s of closed) {
-      const tfKey = s.timeframe.toUpperCase();
-      const cur = tfPerfMap.get(tfKey) ?? { trades: 0, wins: 0, pnl: 0 };
-      cur.trades += 1;
-      if ((s.realizedPnlUsdt ?? 0) > 0) cur.wins += 1;
-      cur.pnl += s.realizedPnlUsdt ?? 0;
-      tfPerfMap.set(tfKey, cur);
-    }
-    const bestTfEntry = Array.from(tfPerfMap.entries())
-      .filter(([, v]) => v.trades >= 2)
-      .sort((a, b) => b[1].pnl - a[1].pnl)[0];
-
-    const leaks: string[] = [];
-    if (closed.length >= 2) {
-      if (tightSlLosses >= 2) {
-        leaks.push(
-          `${tightSlLosses}x kena SL sempit (<1.7% di altcoin) — pakai TF 4H & SL Anti-Wick 1.85× ATR agar tidak gampang tersapu ekor candle.`,
-        );
-      }
-      if (beps.length >= 2) {
-        leaks.push(
-          `${beps.length}x close Breakeven ($0) — ambil profit 40% dulu di TP1 (≥1.5R) sebelum geser SL ke BEP supaya tetap cetak +0.6R.`,
-        );
-      }
-      if (correlatedClusters > 0) {
-        leaks.push(
-          `Terdeteksi buka ≥3 posisi searah bersamaan — batasi maksimal 2 posisi searah agar tidak kena SL serentak saat BTC mantul.`,
-        );
-      }
-      if (counterTrendLosses > 0) {
-        leaks.push(
-          `${counterTrendLosses}x rugi pada setup melawan tren BTC — wajib searah tren HTF BTC.`,
-        );
-      }
-    } else if (correlatedClusters > 0) {
-      leaks.push(
-        `Sedang aktif ≥3 posisi searah bersamaan — kurangi eksposur atau jaga maksimal 2 posisi searah agar aman dari korelasi BTC.`,
-      );
-    }
-
-    let recommendation =
-      'Catat minimal 3–5 trade selesai agar Strategy Optimizer memetakan pola edge & kebocoran PnL Anda.';
-    if (closed.length >= 2) {
-      if (leaks.length > 0) {
-        recommendation = leaks[0];
-      } else if (expectancyR < 0) {
-        recommendation = `Expectancy ${expectancyR.toFixed(2)}R (negatif). Seleksi ketat hanya Grade A / A+ (PF ≥ 1.40, OOS ROBUST) & minimal TP1 ≥ 1.5R.`;
-      } else if (longWr > shortWr + 15) {
-        recommendation = `Edge LONG (${longWr.toFixed(0)}% WR, ${formatUsd(longPnl, true)}) unggul atas SHORT (${shortWr.toFixed(0)}% WR). Fokus risiko utama di LONG searah HTF.`;
-      } else if (shortWr > longWr + 15) {
-        recommendation = `Eksekusi SHORT (${shortWr.toFixed(0)}% WR, ${formatUsd(shortPnl, true)}) lebih tajam. Perketat konfirmasi sebelum masuk LONG.`;
-      } else {
-        recommendation = `Konsistensi solid (PF ${profitFactor.toFixed(2)} · Payoff ${payoffRatio.toFixed(1)}x · Expectancy ${expectancyR >= 0 ? '+' : ''}${expectancyR.toFixed(2)}R). Pertahankan TP1 40%+BE & disiplin risiko.`;
-      }
-    }
-
+    const futuresStats = analyzeFuturesJournal(futuresSetups);
     return {
+      ...futuresStats,
       totalCount: futuresSetups.length + spotSetups.length,
-      winCount: wins.length,
-      bepCount: beps.length,
-      lossCount: losses.length,
-      winRate,
-      decidedWinRate,
-      nonLossRate,
-      profitFactor,
-      payoffRatio,
-      avgSlPct,
-      expectancyR,
-      totalRealizedPnl,
-      activeRiskUsdt,
-      longWr,
-      shortWr,
-      longPnl,
-      shortPnl,
-      bestTfSummary: bestTfEntry
-        ? `${bestTfEntry[0]} (${Math.round((bestTfEntry[1].wins / bestTfEntry[1].trades) * 100)}% WR · ${formatUsd(bestTfEntry[1].pnl, true)})`
-        : null,
-      leaks,
-      recommendation,
     };
   }, [futuresSetups, spotSetups]);
 
@@ -508,7 +343,17 @@ export function ActiveSetupJournal() {
           </div>
           <div className="cp-card p-3.5">
             <span className="text-[11px] text-[#848E9C]">Win Rate Murni</span>
-            <p className="font-mono tabular-nums mt-1 text-xl font-bold text-[#00C087]">
+            <p
+              className={`font-mono tabular-nums mt-1 text-xl font-bold ${
+                stats.closedCount === 0
+                  ? 'text-[#EAECEF]'
+                  : stats.winRate >= 45
+                    ? 'text-[#00C087]'
+                    : stats.winRate >= 30
+                      ? 'text-[#F0B90B]'
+                      : 'text-[#F6465D]'
+              }`}
+            >
               {stats.winRate.toFixed(1)}%
             </p>
             <span
@@ -543,32 +388,101 @@ export function ActiveSetupJournal() {
 
         <div className="cp-card p-4 xl:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <BrainCircuit className="h-4 w-4 text-[#F0B90B]" />
-              <h3 className="text-sm font-semibold text-[#EAECEF]">AI Strategy Optimizer</h3>
+              <h3 className="text-sm font-semibold text-[#EAECEF]">Strategy Optimizer &amp; Audit</h3>
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                  stats.verdictTone === 'good'
+                    ? 'border-[#00C087]/40 bg-[#00C087]/10 text-[#00C087]'
+                    : stats.verdictTone === 'warn'
+                      ? 'border-[#F0B90B]/40 bg-[#F0B90B]/10 text-[#F0B90B]'
+                      : stats.verdictTone === 'danger'
+                        ? 'border-[#F6465D]/40 bg-[#F6465D]/15 text-[#F6465D]'
+                        : 'border-[#2B3139] bg-[#0B0E11] text-[#848E9C]'
+                }`}
+              >
+                {stats.verdictLabel}
+              </span>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               {stats.bestTfSummary && (
                 <span className="font-mono tabular-nums rounded bg-[#0B0E11] px-2 py-0.5 text-[11px] text-[#38BDF8]">
                   Top TF: {stats.bestTfSummary}
                 </span>
               )}
-              <span className="font-mono tabular-nums text-[#00C087]">
+              {stats.worstTfSummary && (
+                <span className="font-mono tabular-nums rounded bg-[#F6465D]/10 px-2 py-0.5 text-[11px] text-[#F6465D]">
+                  Cut TF: {stats.worstTfSummary}
+                </span>
+              )}
+              <span
+                className={`font-mono tabular-nums ${
+                  stats.longPnl >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
+                }`}
+              >
                 LONG: {stats.longWr.toFixed(0)}% ({formatUsd(stats.longPnl, true)})
               </span>
-              <span className="font-mono tabular-nums text-[#F6465D]">
+              <span
+                className={`font-mono tabular-nums ${
+                  stats.shortPnl >= 0 ? 'text-[#00C087]' : 'text-[#F6465D]'
+                }`}
+              >
                 SHORT: {stats.shortWr.toFixed(0)}% ({formatUsd(stats.shortPnl, true)})
               </span>
             </div>
           </div>
-          {stats.leaks.length > 0 ? (
+
+          {stats.leaks.length > 0 && (
             <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-[#EAECEF]/90">
-              {stats.leaks.slice(0, 3).map((leak) => (
+              {stats.leaks.slice(0, 5).map((leak) => (
                 <li key={leak}>{leak}</li>
               ))}
             </ul>
-          ) : (
-            <p className="mt-2 text-xs leading-relaxed text-[#848E9C]">{stats.recommendation}</p>
+          )}
+
+          <p
+            className={`mt-2 rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed ${
+              stats.verdictTone === 'danger'
+                ? 'border-[#F6465D]/35 bg-[#F6465D]/10 text-[#EAECEF]'
+                : stats.verdictTone === 'warn'
+                  ? 'border-[#F0B90B]/30 bg-[#F0B90B]/10 text-[#EAECEF]'
+                  : 'border-[#2B3139] bg-[#0B0E11]/70 text-[#848E9C]'
+            }`}
+          >
+            <strong className="text-[#EAECEF]">Saran: </strong>
+            {stats.recommendation}
+          </p>
+
+          {stats.closedCount >= 2 && (stats.poiBreakdown.length > 0 || stats.htfBreakdown.length > 0) && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {stats.poiBreakdown.map((b) => (
+                <span
+                  key={`poi-${b.key}`}
+                  className={`font-mono tabular-nums rounded border px-2 py-0.5 text-[10px] ${
+                    b.pnlUsdt < 0
+                      ? 'border-[#F6465D]/35 bg-[#F6465D]/10 text-[#F6465D]'
+                      : 'border-[#00C087]/35 bg-[#00C087]/10 text-[#00C087]'
+                  }`}
+                >
+                  POI {b.label}: {b.wins}W/{b.losses}L ({formatUsd(b.pnlUsdt, true)})
+                </span>
+              ))}
+              {stats.htfBreakdown
+                .filter((b) => b.key === 'Sideways' || b.trades >= 2)
+                .map((b) => (
+                  <span
+                    key={`htf-${b.key}`}
+                    className={`font-mono tabular-nums rounded border px-2 py-0.5 text-[10px] ${
+                      b.pnlUsdt < 0
+                        ? 'border-[#F6465D]/35 bg-[#F6465D]/10 text-[#F6465D]'
+                        : 'border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]'
+                    }`}
+                  >
+                    HTF {b.label}: {b.wins}W/{b.losses}L ({formatUsd(b.pnlUsdt, true)})
+                  </span>
+                ))}
+            </div>
           )}
         </div>
       </div>

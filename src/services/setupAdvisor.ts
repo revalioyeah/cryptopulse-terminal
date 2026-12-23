@@ -138,7 +138,7 @@ export function buildSmartFuturesLevels(
   const effectiveAtrMul =
     Math.max(
       atrMultiplier ?? getRecommendedAtrMultiplier(timeframe),
-      timeframe === '1h' ? 1.85 : 1.75,
+      timeframe === '1h' ? 2.15 : 1.75,
     ) * newsSlMul;
   const minSlPct = (getMinSlPercent(symbol, timeframe) / 100) * newsSlMul;
   const maxSlPct =
@@ -352,6 +352,7 @@ export function buildSmartFuturesLevels(
 function evaluateSingleDirectionReadiness(params: {
   direction: TradeDirection;
   symbol: string;
+  timeframe?: Timeframe;
   livePrice: number;
   htfTf: string;
   htfTrend: 'Bullish' | 'Bearish' | 'Sideways';
@@ -381,6 +382,7 @@ function evaluateSingleDirectionReadiness(params: {
   const {
     direction,
     symbol,
+    timeframe = '4h',
     livePrice,
     htfTf,
     htfTrend,
@@ -613,7 +615,33 @@ function evaluateSingleDirectionReadiness(params: {
     );
   }
 
-  const finalScore = Math.max(0, Math.min(100, Math.round(score)));
+  // 1H Execution Guardrail: live journal shows 1H suffers heavy fakeouts & tight-wick stops.
+  // Require extra confirmation (Liquidity Sweep or RSI Divergence + HTF & BTC alignment) for Grade A/A+.
+  let cappedScore = Math.max(0, Math.min(100, Math.round(score)));
+  if (timeframe === '1h') {
+    const btcAligned1h =
+      (isLong && btcHtfTrend === 'Bullish') || (!isLong && btcHtfTrend === 'Bearish');
+    const hasExtra1hConfirm = hasSweepConfirm || hasDivConfirm;
+    cappedScore = Math.max(0, cappedScore - 10);
+    if (!hasExtra1hConfirm) {
+      cappedScore = Math.max(0, cappedScore - 6);
+      warnings.unshift(
+        `TF 1H wajib konfirmasi ekstra (Liquidity Sweep / RSI Divergence) — tanpa itu skor ditahan agar tidak fakeout.`,
+      );
+    } else {
+      warnings.unshift(
+        `TF 1H rawan noise (WR historis rendah) — gunakan SL 2.15× ATR (min 2.2% altcoin) & pertimbangkan risiko 0.5%.`,
+      );
+    }
+    if (!(htfAligned && btcAligned1h && hasExtra1hConfirm) && cappedScore >= 70) {
+      cappedScore = 69;
+      warnings.push(
+        `Grade 1H dibatasi maks. B karena belum lengkap (HTF 4H + BTC searah + Sweep/Divergence).`,
+      );
+    }
+  }
+
+  const finalScore = Math.max(0, Math.min(100, cappedScore));
   return {
     direction,
     score: finalScore,
@@ -761,6 +789,7 @@ export function analyzeFuturesSetupReadiness(params: {
 
   const common = {
     symbol,
+    timeframe,
     livePrice,
     htfTf,
     htfTrend,

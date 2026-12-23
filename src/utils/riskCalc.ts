@@ -10,16 +10,16 @@ export function getMinSlPercent(symbol?: string, timeframe: Timeframe = '4h'): n
     return isMajor ? 1.6 : 2.5;
   }
   if (timeframe === '1h') {
-    return isMajor ? 1.25 : 1.8;
+    return isMajor ? 1.5 : 2.2;
   }
   return isMajor ? 1.0 : 1.5;
 }
 
 /**
- * Timeframe-aware Anti-Wick ATR multiplier (1H requires wider 1.95x ATR buffer vs 4H 1.85x ATR).
+ * Timeframe-aware Anti-Wick ATR multiplier (1H requires wider 2.15x ATR buffer vs 4H 1.85x ATR).
  */
 export function getRecommendedAtrMultiplier(timeframe: Timeframe = '4h'): number {
-  if (timeframe === '1h') return 1.95;
+  if (timeframe === '1h') return 2.15;
   return 1.85;
 }
 
